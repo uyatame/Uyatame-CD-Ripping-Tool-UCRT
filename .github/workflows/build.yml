@@ -61,6 +61,15 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      # デバッグ版の署名(keystores/debug.keystore)を表示する。どこでビルドしても同じ SHA-256 になっているかの確認用
+      - name: Show debug APK signing certificate
+        run: |
+          apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          for f in app/build/outputs/apk/debug/*.apk legacy/build/outputs/apk/debug/*.apk; do
+            echo "== $f"
+            "$apksigner" verify --print-certs "$f" | grep -E "SHA-256|DN"
+          done
+
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
