@@ -94,6 +94,8 @@ GitHubへのプッシュとプルリクエストのたびに、GitHub Actionsが
 
 プロジェクト直下に `keystore.properties` を置くと、その鍵でリリース版に署名します（このファイルと鍵はGitに含めないでください）。ファイルがない場合は、デバッグ鍵で署名します。
 
+デバッグ版は、リポジトリに入っている共通のデバッグ鍵（`keystores/debug.keystore`、パスワードは `android`）で署名します。どこでビルドしても同じ署名になるので、ほかの環境でビルドしたデバッグ版の上にそのまま上書きでインストールできます。この鍵は公開用ではありません。
+
 ```properties
 storeFile=/path/to/ucrt-release.jks
 storePassword=********
