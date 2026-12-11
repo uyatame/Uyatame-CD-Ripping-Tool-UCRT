@@ -10,6 +10,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <!-- ロック画面: 画面が消えたときに、ロック画面を先に出しておくため(Android 10 から、裏から画面を開くのに要る。利用者が設定で許可したときだけ) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- サイレント DAP モード: おやすみモードにする(利用者が設定で許可したときだけ。許可が無ければ音量を 0 にする方式) -->
@@ -25,6 +26,8 @@
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+    <!-- アプリの中での更新(リリースの APK を、確かめてから Android のインストーラーに渡す。最後は Android の確認の画面で更新する) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 「アプリ」タブ(ホーム画面として使うとき)で、ランチャーに出るアプリの一覧を作るため。すべてのアプリを見る権限(QUERY_ALL_PACKAGES)は使わない -->
     <queries>
@@ -395,6 +398,10 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
+        <!-- アプリの中での更新: インストーラーからの知らせ(確認の画面を出す・結果) -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
         <!-- ホーム画面のウィジェット(縦長・横長) -->
         <receiver
             android:name=".PlayerWidgetTall"
@@ -435,6 +442,12 @@
             android:name=".KeepAliveService"
             android:exported="false"
             android:foregroundServiceType="connectedDevice|mediaPlayback" />
+
+        <!-- AirPlay 送信中はフォアグラウンドに居続ける (裏に回ると通信制限で UDP が止まるため) -->
+        <service
+            android:name=".airplay.AirPlaySendService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <!-- 内蔵 DAC の調べ物: メーカーのライブラリを読み込めるかを、別のプロセスで試す(万一そこで落ちても、アプリ本体は落ちない) -->
         <service

@@ -1,7 +1,7 @@
 package com.uyatame.ucrt
 
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.material3.LocalContentColor
+import com.uyatame.ucrt.fluent.LocalContentColor
 import android.os.Build
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -19,13 +19,16 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
@@ -60,10 +63,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /*
- * リキッドグラス(設定の「表示」で選ぶ見た目。Apple の iOS 26 のデザインに近づけたもの)。
+ * リキッドグラス(設定の「表示」で選ぶ見た目)。Fluent 2 の Acrylic(アクリル)の素材で描く。
  *
- * 下のタブとミニプレーヤーなどを、中身の上に浮かぶガラスにする。ガラスの後ろには、その下にある中身をぼかして
- * (Android 12 から)鮮やかさを少し上げて映し、ふちに光の反射(上は明るく、下は薄く)を描く。
+ * 下のタブとミニプレーヤーなどを、中身の上に浮かぶアクリルの面にする。面の後ろには、その下にある中身を強くぼかして
+ * (Android 12 から)映し、ガラスの色を重ね、細かいノイズ(アクリルの手ざわり)と、上が明るく下が暗い細い縁を描く。
  * 中身はガラスの下までスクロールでき、いちばん下はガラスに隠れない分だけ余白を足す(LocalBarInset)。
  * Android 11 までは、ぼかさずに半透明のガラスにする
  */
@@ -110,7 +113,7 @@ val LocalGlassStyle = compositionLocalOf { GlassStyle() }
 @Composable
 fun glassTint(): Color {
     val st = LocalGlassStyle.current
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val dark = FluentTheme.colors.background1.luminance() < 0.5f
     return st.tint ?: if (dark) Color(0xFF1F1F23) else Color(0xFFFAFAFC)
 }
 
@@ -127,28 +130,53 @@ private fun contrast(a: Color, b: Color): Float {
  */
 @Composable
 fun glassContent(alpha: Float = LocalGlassStyle.current.opacity): Color {
-    val scheme = MaterialTheme.colorScheme
+    val scheme = FluentTheme.colors
     val tint = glassTint()
     // ガラスの見た目の色 ≒ 後ろ(背景)の上に、ガラスの色を濃さの分だけ重ねた色
-    val bg = androidx.compose.ui.graphics.lerp(scheme.background, tint.copy(alpha = 1f), alpha.coerceIn(0f, 1f))
-    val want = scheme.onSurface
+    val bg = androidx.compose.ui.graphics.lerp(scheme.background1, tint.copy(alpha = 1f), alpha.coerceIn(0f, 1f))
+    val want = scheme.foreground1
     return if (contrast(want, bg) >= 3.5f) want else if (bg.luminance() > 0.4f) Color(0xFF141418) else Color.White
 }
 
-/** 鮮やかさを上げる色の行列(Apple のガラスの「にじむ色」) */
-private val vibrancy = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(1.6f) })
+/** アクリルのノイズ(Fluent のアクリルの細かいざらつき)。96×96 の灰色の点を敷き詰めて使う */
+private val acrylicNoise: androidx.compose.ui.graphics.ImageBitmap by lazy {
+    val n = 96
+    val bmp = androidx.compose.ui.graphics.ImageBitmap(n, n)
+    val canvas = androidx.compose.ui.graphics.Canvas(bmp)
+    val rnd = java.util.Random(7)
+    val paint = androidx.compose.ui.graphics.Paint()
+    for (y in 0 until n) for (x in 0 until n) {
+        val v = rnd.nextFloat()
+        paint.color = if (v < 0.5f) Color.Black.copy(alpha = (0.5f - v) * 2f) else Color.White.copy(alpha = (v - 0.5f) * 2f)
+        canvas.drawRect(x.toFloat(), y.toFloat(), x + 1f, y + 1f, paint)
+    }
+    bmp
+}
+
+/** アクリルのノイズを敷く筆 */
+internal val noiseBrush: Brush by lazy {
+    androidx.compose.ui.graphics.ShaderBrush(
+        androidx.compose.ui.graphics.ImageShader(acrylicNoise, TileMode.Repeated, TileMode.Repeated),
+    )
+}
+
+/** アクリルの縁(Fluent の浮かぶ面の縁: 上は明るく、下は暗い 1dp の線) */
+fun acrylicStroke(dark: Boolean): Brush = Brush.verticalGradient(
+    0f to Color.White.copy(alpha = if (dark) 0.14f else 0.75f),
+    1f to Color.Black.copy(alpha = if (dark) 0.32f else 0.10f),
+)
 
 /**
- * ガラスの面。後ろの中身をぼかして映し、薄い色を重ね、ふちに光の反射を描く。
- * shape の形に切り取り、少し影を付けて浮かせる
+ * アクリルの面(Fluent 2 の Acrylic)。後ろの中身を強くぼかして映し、ガラスの色を重ね、ノイズと縁を描く。
+ * (透ける面なので影は付けない。Android の影は不透明な面の下に描く前提で、透けると影の形が見えてしまう)
  */
 @Composable
 fun GlassSurface(modifier: Modifier, shape: Shape, content: @Composable BoxScope.() -> Unit) {
     val b = LocalBackdrop.current
     val blur = rememberGraphicsLayer()
     val pos = remember { floatArrayOf(0f, 0f) }
-    val scheme = MaterialTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.5f
+    val scheme = FluentTheme.colors
+    val dark = scheme.background1.luminance() < 0.5f
     val canBlur = Build.VERSION.SDK_INT >= 31 && b != null
     // ガラスの色(後ろが透ける)。ぼかせない端末では、透け方を控えめにして読みやすくする
     // (後ろに映す中身が無いところ(再生画面など)は、なめらかな壁紙の上なので、ぼかさずに同じだけ透かす)
@@ -156,28 +184,23 @@ fun GlassSurface(modifier: Modifier, shape: Shape, content: @Composable BoxScope
     val alpha = LocalGlassStyle.current.opacity.let { if (clear) it else maxOf(it, 0.88f) }
     val tint = glassTint().copy(alpha = alpha)
     val fg = glassContent(alpha)
-    val rim = glassRim(dark)
-    val sheen = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = if (dark) 0.10f else 0.30f),
-        0.5f to Color.Transparent,
-    )
+    val rim = acrylicStroke(dark)
     Box(
         modifier
-            .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.18f), spotColor = Color.Black.copy(alpha = 0.22f))
             .clip(shape)
             .onGloballyPositioned { val p = it.positionInRoot(); pos[0] = p.x; pos[1] = p.y }
             .drawBehind {
                 if (canBlur && b != null) {
-                    val r = 22.dp.toPx()
+                    // (Fluent のアクリルのぼかしの強さ。Fluent UI Android の AcrylicPane と同じくらい)
+                    val r = 30.dp.toPx()
                     blur.renderEffect = BlurEffect(r, r, TileMode.Clamp)
-                    blur.colorFilter = vibrancy
                     blur.record(IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))) {
                         translate(b.origin.x - pos[0], b.origin.y - pos[1]) { drawLayer(b.layer) }
                     }
                     drawLayer(blur)
                 }
                 drawRect(tint)
-                drawRect(sheen)
+                drawRect(noiseBrush, alpha = if (dark) 0.035f else 0.025f)
             }
             .border(1.dp, rim, shape),
     ) {
@@ -186,33 +209,25 @@ fun GlassSurface(modifier: Modifier, shape: Shape, content: @Composable BoxScope
     }
 }
 
-/** 下のタブ(浮かぶガラスのカプセル)。選んでいるタブの後ろに、ガラスのレンズが動いてくる */
+/**
+ * 下のタブ(浮かぶアクリルの面)。選んでいるタブはブランドの色になり、その下の短い線(Fluent の選択の印)が
+ * 選んだタブへすべって動く
+ */
 @Composable
 fun GlassTabBar(tabs: List<Triple<ImageVector, String, Int>>, selected: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
     val idx = tabs.indexOfFirst { it.third == selected }.coerceAtLeast(0)
-    val at by animateFloatAsState(idx.toFloat(), spring(dampingRatio = 0.72f, stiffness = 420f), label = "lens")
-    val accent = MaterialTheme.colorScheme.primary
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    GlassSurface(modifier.fillMaxWidth().height(64.dp), RoundedCornerShape(32.dp)) {
-        // 両端のタブの文字が、丸い角にかからないように内側に余白を取る
-        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 10.dp, vertical = 4.dp)) {
+    val at by animateFloatAsState(idx.toFloat(), spring(dampingRatio = 0.8f, stiffness = 500f), label = "indicator")
+    val accent = FluentTheme.colors.brandForeground1
+    GlassSurface(modifier.fillMaxWidth().height(60.dp), RoundedCornerShape(FluentTheme.corners.surface)) {
+        BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 4.dp)) {
             val w = maxWidth / tabs.size
-            // 選んでいるタブのレンズ(少し明るいガラス)
-            Box(
-                Modifier.offset(x = w * at).width(w).fillMaxHeight().clip(RoundedCornerShape(28.dp))
-                    .drawBehind {
-                        drawRect(accent.copy(alpha = if (dark) 0.22f else 0.13f))
-                        drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.10f else 0.35f), 1f to Color.Transparent))
-                    }
-                    .border(0.8.dp, Color.White.copy(alpha = if (dark) 0.18f else 0.6f), RoundedCornerShape(28.dp)),
-            )
-            Row(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxSize().selectableGroup()) {
                 tabs.forEach { (icon, label, i) ->
                     val sel = i == selected
-                    val col = if (sel) accent else LocalContentColor.current.copy(alpha = 0.8f)
+                    val col = if (sel) accent else LocalContentColor.current.copy(alpha = 0.78f)
                     Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(28.dp))
-                            .clickable(remember { MutableInteractionSource() }, null) { onTab(i) }
+                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(FluentTheme.corners.control))
+                            .selectable(sel, role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) }
                             .padding(horizontal = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -220,41 +235,49 @@ fun GlassTabBar(tabs: List<Triple<ImageVector, String, Int>>, selected: Int, onT
                         Icon(icon, label, Modifier.size(24.dp), tint = col)
                         // 長い名前(アップサンプルなど)は、選んでいるときは流して全部見せ、それ以外は省略する
                         Text(
-                            label, color = col, fontSize = 10.sp, maxLines = 1, softWrap = false,
-                            overflow = if (sel) TextOverflow.Clip else TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall,
+                            label, color = col, maxLines = 1, softWrap = false,
+                            overflow = if (sel) TextOverflow.Clip else TextOverflow.Ellipsis, style = FluentTheme.typography.caption2,
                             modifier = if (sel) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1200) else Modifier,
                         )
                     }
                 }
             }
+            // 選択の印(ブランドの色の短い線。選んだタブへすべって動く)
+            Box(
+                Modifier.align(Alignment.BottomStart).offset(x = w * at + (w - 20.dp) / 2).size(width = 20.dp, height = 3.dp)
+                    .clip(RoundedCornerShape(2.dp)).background(accent),
+            )
         }
     }
 }
 
-/** 横向きの左のレール(縦長の浮かぶガラス) */
+/** 横向きの左のレール(縦長のアクリルの面)。選んでいるタブには、左に Fluent の選択の印(縦の短い線) */
 @Composable
 fun GlassRail(tabs: List<Triple<ImageVector, String, Int>>, selected: Int, onTab: (Int) -> Unit, modifier: Modifier = Modifier) {
-    val accent = MaterialTheme.colorScheme.primary
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    GlassSurface(modifier.width(76.dp), RoundedCornerShape(38.dp)) {
-        Column(Modifier.padding(vertical = 8.dp, horizontal = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    val accent = FluentTheme.colors.brandForeground1
+    val dark = FluentTheme.colors.background1.luminance() < 0.5f
+    GlassSurface(modifier.width(76.dp), RoundedCornerShape(FluentTheme.corners.surface)) {
+        Column(Modifier.padding(vertical = 8.dp, horizontal = 4.dp).selectableGroup(), horizontalAlignment = Alignment.CenterHorizontally) {
             tabs.forEach { (icon, label, i) ->
                 val sel = i == selected
-                val col = if (sel) accent else LocalContentColor.current.copy(alpha = 0.8f)
-                Column(
-                    Modifier.fillMaxWidth().height(64.dp).clip(RoundedCornerShape(30.dp))
-                        .drawBehind {
-                            if (sel) {
-                                drawRect(accent.copy(alpha = if (dark) 0.22f else 0.13f))
-                                drawRect(Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.10f else 0.35f), 1f to Color.Transparent))
-                            }
-                        }
-                        .clickable(remember { MutableInteractionSource() }, null) { onTab(i) },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                ) {
-                    Icon(icon, label, Modifier.size(24.dp), tint = col)
-                    Text(label, color = col, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+                val col = if (sel) accent else LocalContentColor.current.copy(alpha = 0.78f)
+                Box(Modifier.fillMaxWidth().height(60.dp)) {
+                    Column(
+                        Modifier.fillMaxSize().clip(RoundedCornerShape(FluentTheme.corners.control))
+                            .background(if (sel) (if (dark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)) else Color.Transparent)
+                            .selectable(sel, role = androidx.compose.ui.semantics.Role.Tab) { onTab(i) },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
+                    ) {
+                        Icon(icon, label, Modifier.size(24.dp), tint = col)
+                        Text(label, color = col, maxLines = 1, overflow = TextOverflow.Ellipsis, style = FluentTheme.typography.caption2)
+                    }
+                    if (sel) {
+                        Box(
+                            Modifier.align(Alignment.CenterStart).size(width = 3.dp, height = 16.dp)
+                                .clip(RoundedCornerShape(2.dp)).background(accent),
+                        )
+                    }
                 }
             }
         }
@@ -270,12 +293,11 @@ fun BarSurface(onClick: () -> Unit, color: Color? = null, content: @Composable (
     if (LocalGlass.current) {
         GlassSurface(
             Modifier.padding(horizontal = 12.dp, vertical = 4.dp).fillMaxWidth().clickable(onClick = onClick),
-            RoundedCornerShape(24.dp),
+            RoundedCornerShape(FluentTheme.corners.surface),
         ) {
             // 色付きの帯(取り込み中など)は、ガラスにその色を薄く重ねる
             if (color != null) Box(Modifier.matchParentSize().drawBehind { drawRect(color.copy(alpha = 0.35f)) })
-            // 角が大きく丸いので、端のボタンや文字が角にかからないよう、内側に余白を取る
-            Box(Modifier.padding(horizontal = 8.dp, vertical = 2.dp)) { content() }
+            Box(Modifier.padding(horizontal = 4.dp, vertical = 2.dp)) { content() }
         }
     } else {
         // テーマの帯の形(標準・浮いた丸いカード・平らな面と線)
@@ -283,22 +305,14 @@ fun BarSurface(onClick: () -> Unit, color: Color? = null, content: @Composable (
     }
 }
 
-/** ガラスのふちの光(左上が明るく、真ん中は薄く、右下に少し返る) */
-fun glassRim(dark: Boolean): Brush = Brush.linearGradient(
-    0f to Color.White.copy(alpha = if (dark) 0.30f else 0.80f),
-    0.45f to Color.White.copy(alpha = if (dark) 0.05f else 0.18f),
-    1f to Color.White.copy(alpha = if (dark) 0.16f else 0.45f),
-    start = Offset(0f, 0f), end = Offset.Infinite,
-)
-
 /**
- * カード。標準の見た目では今まで通りの Card、リキッドグラスでは角の大きい半透明のガラス
- * (後ろの壁紙の色が透け、ふちに光、上に薄いつや)
+ * カード。標準の見た目では Fluent のカード、リキッドグラスではアクリルのカード
+ * (後ろの壁紙の色が透け、細かいノイズと、上が明るく下が暗い細い縁)
  */
 @Composable
 fun UCard(
     modifier: Modifier = Modifier,
-    colors: androidx.compose.material3.CardColors? = null,
+    colors: com.uyatame.ucrt.fluent.CardColors? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
     if (!LocalGlass.current) {
@@ -306,17 +320,18 @@ fun UCard(
         themedCard(modifier, colors, content)
         return
     }
-    val scheme = MaterialTheme.colorScheme
-    val dark = scheme.surface.luminance() < 0.5f
-    val shape = RoundedCornerShape(22.dp)
+    val scheme = FluentTheme.colors
+    val dark = scheme.background1.luminance() < 0.5f
+    val shape = RoundedCornerShape(FluentTheme.corners.surface)
     val st = LocalGlassStyle.current
     val base = colors?.containerColor ?: glassTint()
     val alpha = if (Build.VERSION.SDK_INT >= 31) (st.opacity * 0.95f).coerceIn(0.08f, 0.95f) else maxOf(st.opacity, 0.85f)
-    val sheen = Brush.verticalGradient(0f to Color.White.copy(alpha = if (dark) 0.07f else 0.25f), 0.35f to Color.Transparent)
-    androidx.compose.material3.Card(
-        modifier.clip(shape).border(1.dp, glassRim(dark), shape).drawBehind { drawRect(sheen) },
+    com.uyatame.ucrt.fluent.Card(
+        modifier.clip(shape).border(1.dp, acrylicStroke(dark), shape).drawBehind { drawRect(noiseBrush, alpha = if (dark) 0.035f else 0.025f) },
         shape = shape,
-        colors = androidx.compose.material3.CardDefaults.cardColors(
+        elevation = 0.dp,
+        border = null,
+        colors = com.uyatame.ucrt.fluent.CardDefaults.cardColors(
             containerColor = base.copy(alpha = alpha),
             contentColor = colors?.contentColor ?: glassContent(alpha),
         ),

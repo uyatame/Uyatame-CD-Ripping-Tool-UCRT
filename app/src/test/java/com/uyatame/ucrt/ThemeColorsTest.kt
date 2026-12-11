@@ -1,12 +1,13 @@
 package com.uyatame.ucrt
 
 import androidx.compose.ui.graphics.Color
+import com.uyatame.ucrt.fluent.DefaultBrandRamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.abs
 
-/** テーマの色から作る色の組み合わせを確かめる */
+/** テーマの色から作る色(Fluent 2 のブランドの色の段)を確かめる */
 class ThemeColorsTest {
     private fun rgb(c: Color): Int =
         (Math.round(c.red * 255) shl 16) or (Math.round(c.green * 255) shl 8) or Math.round(c.blue * 255)
@@ -22,23 +23,36 @@ class ThemeColorsTest {
     }
 
     @Test
-    fun standardPurpleMatchesMaterialBaseline() {
-        // Material 3 の標準の紫(#6750A4)を元にすると、ライトテーマの主の色はその色になる
-        val s = ThemeColors.scheme(0xFF6750A4.toInt(), dark = false)
-        val p = rgb(s.primary)
-        val want = 0x6750A4
+    fun standardColorIsFluentCommunicationBlue() {
+        // 標準(0)は Fluent の青の段そのもの。同じ青をテーマの色に選ぶと、Color80 がその色になる
+        assertEquals(DefaultBrandRamp, ThemeColors.brandRamp(0))
+        val p = rgb(ThemeColors.brandRamp(ThemeColors.DEFAULT_SEED)[7])
+        val want = 0x0F6CBD
         for (shift in intArrayOf(16, 8, 0)) {
-            assertTrue("primary = %06X".format(p), abs(((p shr shift) and 0xFF) - ((want shr shift) and 0xFF)) <= 2)
+            assertTrue("Color80 = %06X".format(p), abs(((p shr shift) and 0xFF) - ((want shr shift) and 0xFF)) <= 3)
+        }
+    }
+
+    @Test
+    fun rampGoesFromDarkToLight() {
+        for (seed in ThemeColors.presets) {
+            val ramp = ThemeColors.brandRamp(seed)
+            assertEquals(16, ramp.size)
+            for (i in 1 until ramp.size) {
+                assertTrue("%08X 段 %d".format(seed, i), contrast(ramp[i], Color.Black) >= contrast(ramp[i - 1], Color.Black))
+            }
         }
     }
 
     @Test
     fun textIsReadableForEveryPreset() {
-        for (seed in ThemeColors.presets.filter { it != 0 }) for (dark in listOf(false, true)) {
-            val s = ThemeColors.scheme(seed, dark)
+        for (seed in ThemeColors.presets) for (dark in listOf(false, true)) {
+            val c = ThemeColors.colors(seed, dark)
             val name = "%08X %s".format(seed, if (dark) "dark" else "light")
-            assertTrue("$name: 背景の上の文字", contrast(s.onSurface, s.surface) >= 4.5)
-            assertTrue("$name: 主の色の上の文字", contrast(s.onPrimary, s.primary) >= 4.5)
+            assertTrue("$name: 背景の上の文字", contrast(c.foreground1, c.background1) >= 4.5)
+            assertTrue("$name: 背景の上の控えめな文字", contrast(c.foreground2, c.background1) >= 4.5)
+            assertTrue("$name: ブランドの色の上の文字", contrast(c.foregroundOnColor, c.brandBackground1) >= 4.5)
+            assertTrue("$name: ブランドの色の文字", contrast(c.brandForeground1, c.background1) >= 3.0)
         }
     }
 

@@ -33,6 +33,13 @@ android {
         if (f.exists()) f.inputStream().use { load(it) }
     }
     signingConfigs {
+        // デバッグ版の署名鍵は、どこでビルドしても同じになるようリポジトリに入れたものを使う(上書き更新できるように)。公開用の鍵ではない
+        getByName("debug") {
+            storeFile = rootProject.file("keystores/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keyProps.getProperty("storeFile") != null) {
             create("release") {
                 storeFile = file(keyProps.getProperty("storeFile"))
@@ -143,8 +150,11 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
     implementation(platform("androidx.compose:compose-bom:2025.04.01"))
     implementation("androidx.compose.ui:ui")
-    implementation("androidx.compose.material3:material3")
-    implementation("androidx.compose.material:material-icons-core")
+    // 画面の部品は Fluent 2 にならった自前のもの(app/src/main/java/com/uyatame/ucrt/fluent)。foundation だけで作る
+    implementation("androidx.compose.foundation:foundation")
+    // 起動を速くする: Compose などが持っている「よく使う処理の一覧」(ベースラインプロファイル)を、
+    // Play ストアを通さずに入れたときも Android に渡して、先に機械語にしておいてもらう
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.datastore:datastore-preferences:1.1.4")
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")

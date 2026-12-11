@@ -1,9 +1,8 @@
 package com.uyatame.ucrt
 
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import com.uyatame.ucrt.fluent.DefaultBrandRamp
+import com.uyatame.ucrt.fluent.FluentColors
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -12,16 +11,20 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * 選んだ 1 色(テーマの色)から、画面全体の色の組み合わせを作る(ダイナミックカラーを使わないとき)。
- * Material 3 の作り方にならい、色相と鮮やかさはそのままに、明るさ(L*)だけを変えた色を役割ごとに使う
+ * 選んだ 1 色(テーマの色)から、画面全体の色を作る。
+ * Fluent 2 の作り方にならい、テーマの色からブランドの色の 16 段(暗い Color10 〜 明るい Color160)を作り、
+ * 段ごとの明るさは Fluent の標準の青と同じにする(どの色を選んでも、文字が読める明るさの差を保つ)
  */
 object ThemeColors {
-    /** 選べる色の見本(0 は標準の紫) */
+    /** 選べる色の見本(0 は標準の青 = Fluent の Communication Blue) */
     val presets = listOf(
         0, 0xFF3F51B5.toInt(), 0xFF1E88E5.toInt(), 0xFF00897B.toInt(), 0xFF43A047.toInt(),
         0xFFC0CA33.toInt(), 0xFFFFB300.toInt(), 0xFFF4511E.toInt(), 0xFFE53935.toInt(), 0xFFD81B60.toInt(), 0xFF8E24AA.toInt(),
         0xFF6D4C41.toInt(), 0xFF546E7A.toInt(),
     )
+
+    /** 標準のテーマの色(Fluent の Brand Color80) */
+    const val DEFAULT_SEED = 0xFF0F6CBD.toInt()
 
     /** 色相(0〜360)と鮮やかさ(0〜1)から見本の色を作る(明るさは中くらい) */
     fun fromHue(hue: Float, sat: Float): Int = toArgb(55.0, 90.0 * sat, Math.toRadians(hue.toDouble()))
@@ -33,40 +36,39 @@ object ThemeColors {
         return deg.toFloat() to (c / 90.0).coerceIn(0.0, 1.0).toFloat()
     }
 
-    fun scheme(seed: Int, dark: Boolean): ColorScheme {
+    /** Fluent の標準の青の、段ごとの明るさ(L*)と鮮やかさ */
+    private val baseLch by lazy { DefaultBrandRamp.map { lch(argbOf(it)) } }
+
+    /**
+     * テーマの色からブランドの色の 16 段を作る(0 なら Fluent の標準の青そのもの)。
+     * 色相はテーマの色、明るさは標準の青と同じ段、鮮やかさはテーマの色の鮮やかさに合わせて増減する
+     */
+    fun brandRamp(seed: Int): List<Color> {
+        if (seed == 0) return DefaultBrandRamp
         val (_, c0, h) = lch(seed)
-        // 役割ごとの鮮やかさ(主の色は元の色に近く、ほかは控えめに)
-        val pc = c0.coerceAtLeast(30.0)
-        val sc = (c0 / 3).coerceAtMost(16.0)
-        val tc = (c0 / 2).coerceAtMost(24.0).coerceAtLeast(12.0)
-        val th = h + Math.toRadians(60.0)
-        val nc = (c0 / 12).coerceAtMost(4.0)
-        val nvc = (c0 / 6).coerceAtMost(8.0)
-        fun p(t: Int) = Color(toArgb(t.toDouble(), pc, h))
-        fun s(t: Int) = Color(toArgb(t.toDouble(), sc, h))
-        fun t(t: Int) = Color(toArgb(t.toDouble(), tc, th))
-        fun n(t: Int) = Color(toArgb(t.toDouble(), nc, h))
-        fun nv(t: Int) = Color(toArgb(t.toDouble(), nvc, h))
-        return if (!dark) lightColorScheme(
-            primary = p(40), onPrimary = p(100), primaryContainer = p(90), onPrimaryContainer = p(10), inversePrimary = p(80),
-            secondary = s(40), onSecondary = s(100), secondaryContainer = s(90), onSecondaryContainer = s(10),
-            tertiary = t(40), onTertiary = t(100), tertiaryContainer = t(90), onTertiaryContainer = t(10),
-            background = n(98), onBackground = n(10), surface = n(98), onSurface = n(10),
-            surfaceVariant = nv(90), onSurfaceVariant = nv(30), surfaceTint = p(40),
-            inverseSurface = n(20), inverseOnSurface = n(95), outline = nv(50), outlineVariant = nv(80),
-            surfaceBright = n(98), surfaceDim = n(87), surfaceContainerLowest = n(100), surfaceContainerLow = n(96),
-            surfaceContainer = n(94), surfaceContainerHigh = n(92), surfaceContainerHighest = n(90),
-        ) else darkColorScheme(
-            primary = p(80), onPrimary = p(20), primaryContainer = p(30), onPrimaryContainer = p(90), inversePrimary = p(40),
-            secondary = s(80), onSecondary = s(20), secondaryContainer = s(30), onSecondaryContainer = s(90),
-            tertiary = t(80), onTertiary = t(20), tertiaryContainer = t(30), onTertiaryContainer = t(90),
-            background = n(6), onBackground = n(90), surface = n(6), onSurface = n(90),
-            surfaceVariant = nv(30), onSurfaceVariant = nv(80), surfaceTint = p(80),
-            inverseSurface = n(90), inverseOnSurface = n(20), outline = nv(60), outlineVariant = nv(30),
-            surfaceBright = n(24), surfaceDim = n(6), surfaceContainerLowest = n(4), surfaceContainerLow = n(10),
-            surfaceContainer = n(12), surfaceContainerHigh = n(17), surfaceContainerHighest = n(22),
-        )
+        val key = baseLch[7].second
+        val scale = (c0 / key).coerceIn(0.0, 2.0)
+        return baseLch.map { (l, c, _) -> Color(toArgb(l, c * scale, h)) }
     }
+
+    /**
+     * 2 つめの差し色の 16 段(グラフの線・印・リキッドグラスの壁紙など)。
+     * ブランドの色の色相を 60° ずらした色(Fluent の Shared colors のように、ブランドの色と並べて使う)
+     */
+    fun paletteRamp(seed: Int): List<Color> {
+        val base = if (seed == 0) DEFAULT_SEED else seed
+        val (_, c0, h) = lch(base)
+        val key = baseLch[7].second
+        val scale = (c0 / key).coerceIn(0.35, 1.6)
+        val h2 = h + Math.toRadians(60.0)
+        return baseLch.map { (l, c, _) -> Color(toArgb(l, c * scale, h2)) }
+    }
+
+    /** 画面全体の色 */
+    fun colors(seed: Int, dark: Boolean): FluentColors = FluentColors.of(brandRamp(seed), paletteRamp(seed), dark)
+
+    private fun argbOf(c: Color): Int =
+        (0xFF shl 24) or (Math.round(c.red * 255) shl 16) or (Math.round(c.green * 255) shl 8) or Math.round(c.blue * 255)
 
     // ---- 色の変換(sRGB ⇔ CIE L*a*b* の極座標 LCh) ----
 

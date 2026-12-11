@@ -1,19 +1,14 @@
 package com.uyatame.ucrt
 
-import android.Manifest
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
     private val vm: MainViewModel by viewModels()
-    private val notifPerm = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -24,28 +19,38 @@ class MainActivity : ComponentActivity() {
         } else if (android.os.Build.VERSION.SDK_INT >= 28) {
             window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES }
         }
-        if (android.os.Build.VERSION.SDK_INT >= 33 &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
-            != PackageManager.PERMISSION_GRANTED
-        ) notifPerm.launch(Manifest.permission.POST_NOTIFICATIONS)
-        // 画面のいちばん上で戻るボタンを押したとき: 再生中(や CD の取り込み中)は、終了せずに裏へ回す。
-        // (Android 11 以前は戻るボタンで画面が終了し、再生も一緒に止まってしまう。ホームボタンと同じ動きにする。
-        // 画面の中の戻る操作は、あとから登録される画面側の処理が先に受け取る)
+        // 通知の許可は、起動するたびには求めない(最初の設定の案内で、何に使うかを説明してから求める)
+        // 画面のいちばん上で戻るボタンを押したときは、いつも終了せずに裏へ回す(ホームボタンと同じ。Android 12 以降の標準と同じ動き)。
+        // 再生しているかどうかで動きを変えない(押す前に結果が分かるように)。止めるのは、通知の × か 設定 > アプリを終了。
+        // 画面の中の戻る操作は、あとから登録される画面側の処理が先に受け取る
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 // ホーム画面として使っているときは、戻るボタンでは何もしない(ホームは、いちばん下の画面。閉じたり裏に回したりしない)
                 if (HomeApps.isDefaultHome(this@MainActivity)) return
-                if (vm.player.isPlaying || vm.busy) {
-                    moveTaskToBack(true)
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
+                // 初めてのときだけ、裏へ回したことと、止め方を知らせる
+                val hints = getSharedPreferences("ui_hints", MODE_PRIVATE)
+                if (!hints.getBoolean("backToBackground", false)) {
+                    hints.edit().putBoolean("backToBackground", true).apply()
+                    android.widget.Toast.makeText(this@MainActivity, S(R.string.back_hint), android.widget.Toast.LENGTH_LONG).show()
                 }
+                moveTaskToBack(true)
             }
         })
         // ホームボタンで起動された(UCRT がホーム画面のとき)ら、前の画面を戻さず、最初の画面(ライブラリのトップ)から
-        if (intent?.hasCategory(Intent.CATEGORY_HOME) == true) vm.goHome()
+        // (記録: 起動の速さ。初期化にかかった時間と、最初の画面が出るまでの時間をログに残す)
+        val created = android.os.SystemClock.elapsedRealtime()
+        val model = vm
+        val vmMs = android.os.SystemClock.elapsedRealtime() - created
+        if (intent?.hasCategory(Intent.CATEGORY_HOME) == true) model.goHome()
+        if (savedInstanceState == null) {
+            android.view.Choreographer.getInstance().postFrameCallback {
+                window.decorView.post {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    val proc = if (android.os.Build.VERSION.SDK_INT >= 24) now - android.os.Process.getStartElapsedRealtime() else -1L
+                    model.log("startup: first frame ${now - created} ms after the screen was created (process ${proc} ms, init ${vmMs} ms)")
+                }
+            }
+        }
         setContent {
             // 解像度の低い端末(短い辺が 360dp 未満)では、画面全体を同じ割合で縮めて、並びが崩れないようにする(0.75 倍まで)。
             // 文字の大きさの設定は 1.3 倍までにする(大きすぎると、ボタンや曲名が収まらなくなるため)

@@ -7,6 +7,8 @@
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
     <!-- 曲情報(MusicBrainz)・ジャケット・歌詞・更新の確認 -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- アプリの中での更新(リリースの APK を、確かめてからインストーラーに渡す。最後は Android の確認の画面で更新する) -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- キャスト(Chromecast)で、同じネットワークの機器を探し、音を送る(Android 17 から必要) -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
     <!-- 取り込んだ曲を保存する(Android 9 まで。Android 10 は requestLegacyExternalStorage) -->
@@ -96,6 +98,10 @@
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <!-- イヤホン・Bluetooth のボタン(Android 4.x) -->
+        <!-- アプリの中での更新: インストーラーからの知らせ(確認の画面を出す・結果。Android 5.0 から) -->
+        <receiver
+            android:name=".update.UpdateInstallReceiver"
+            android:exported="false" />
         <receiver
             android:name=".legacy.MediaButtonReceiver"
             android:exported="true">

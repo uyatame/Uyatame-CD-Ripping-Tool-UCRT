@@ -27,6 +27,8 @@ class LegacyApp : Application() {
         Ui.init(this)
         Art.init(this)
         com.uyatame.ucrt.legacy.compat.Tls.install(this)
+        // 前にダウンロードした更新の APK は消す(入れ終わった・やめたもの)
+        com.uyatame.ucrt.update.ApkUpdate.cleanup(this)
         prefs = Prefs(this)
         store = Store(this)
         lib = Lib(this, prefs)

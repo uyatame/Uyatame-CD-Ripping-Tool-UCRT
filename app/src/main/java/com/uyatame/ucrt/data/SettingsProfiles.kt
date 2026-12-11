@@ -30,7 +30,7 @@ object SettingsProfiles {
     private const val VERSION = 1
 
     /** プロファイルに入れない(この端末だけの)設定 */
-    private val DEVICE_ONLY = setOf("outputUri", "libraryFolders", "upOutUri", "outputDevice", "contactEmail", "usbVolume", "appVolumeStep")
+    private val DEVICE_ONLY = setOf("outputUri", "libraryFolders", "upOutUri", "outputDevice", "contactEmail", "usbVolume", "appVolumeStep", "setupDone", "lbToken")
 
     class Profile(val id: String, val name: String, val savedAt: Long)
 

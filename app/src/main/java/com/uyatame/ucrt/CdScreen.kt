@@ -1,7 +1,6 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,30 +21,23 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ElevatedCard
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.RadioButton
+import com.uyatame.ucrt.fluent.AssistChip
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.CardDefaults
+import com.uyatame.ucrt.fluent.Checkbox
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.ListItem
+import com.uyatame.ucrt.fluent.ListItemDefaults
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -60,12 +52,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uyatame.ucrt.data.AppSettings
-import androidx.compose.material3.HorizontalDivider
+import com.uyatame.ucrt.fluent.HorizontalDivider
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.ImeAction
 import com.uyatame.ucrt.library.UNKNOWN_ALBUM
 import com.uyatame.ucrt.library.UNKNOWN_ARTIST
@@ -108,7 +100,7 @@ fun CdScreen(vm: MainViewModel, s: AppSettings, onOpenSettings: () -> Unit) {
         item {
             ScreenHeader(S(R.string.disc)) {
                 IconButton({ vm.refreshDisc() }, enabled = vm.connected && !vm.busy && !vm.discBusy) {
-                    Icon(Icons.Filled.Refresh, S(R.string.reload_disc))
+                    Icon(FluentIcons.ArrowClockwise, S(R.string.reload_disc))
                 }
                 IconButton({ vm.eject() }, enabled = vm.connected && !vm.busy) { Icon(AppIcons.Eject, S(R.string.eject)) }
             }
@@ -126,7 +118,7 @@ fun CdScreen(vm: MainViewModel, s: AppSettings, onOpenSettings: () -> Unit) {
                     Column(Modifier.fillMaxWidth().padding(vertical = 48.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                         LinearProgressIndicator(Modifier.width(160.dp))
                         Spacer(Modifier.size(16.dp))
-                        Text(S(R.string.reading_disc), style = MaterialTheme.typography.bodyLarge)
+                        Text(S(R.string.reading_disc), style = FluentTheme.typography.body1)
                     }
                 } else {
                     val loading = vm.discText == S(R.string.loading_disc)
@@ -144,7 +136,7 @@ fun CdScreen(vm: MainViewModel, s: AppSettings, onOpenSettings: () -> Unit) {
                 item { AlbumHeader(vm, s, { showEdit = true }, { showQuality = true }, onOpenSettings, requestRip) }
                 item {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(S(R.string.tracks_4), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Text(S(R.string.tracks_4), style = FluentTheme.typography.body1Strong, modifier = Modifier.weight(1f))
                         val all = audio.all { vm.selected[it.number] == true }
                         TextButton({ vm.selectAll(!all) }, enabled = !vm.busy) { Text(if (all) S(R.string.deselect_all) else S(R.string.select_all)) }
                     }
@@ -172,11 +164,11 @@ fun CdScreen(vm: MainViewModel, s: AppSettings, onOpenSettings: () -> Unit) {
                                 if (vm.busy && pr > 0f && pr < 1f) {
                                     UProgress({ pr }, Modifier.fillMaxWidth().padding(top = 6.dp))
                                 } else if (st.isNotEmpty()) {
-                                    Text(st, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
+                                    Text(st, style = FluentTheme.typography.caption2, color = FluentTheme.colors.brandForeground1)
                                 }
                             }
                         },
-                        trailingContent = { Text(fmtTime(t.endLba - t.startLba), style = MaterialTheme.typography.labelLarge) },
+                        trailingContent = { Text(fmtTime(t.endLba - t.startLba), style = FluentTheme.typography.body2Strong) },
                     )
                 }
             }
@@ -184,8 +176,8 @@ fun CdScreen(vm: MainViewModel, s: AppSettings, onOpenSettings: () -> Unit) {
         if (vm.connected) {
             item {
                 Text(
-                    vm.driveName, style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 16.dp, start = 4.dp),
+                    vm.driveName, style = FluentTheme.typography.caption1,
+                    color = FluentTheme.colors.foreground2, modifier = Modifier.padding(top = 16.dp, start = 4.dp),
                 )
             }
         }
@@ -252,28 +244,28 @@ private fun AlbumHeader(
                 Spacer(Modifier.width(16.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        vm.albumTitle, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        vm.albumTitle, style = FluentTheme.typography.title2, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.clickable(enabled = !vm.busy) { vm.openChooser() },
                     )
                     Text(
-                        vm.albumArtist, style = MaterialTheme.typography.bodyLarge, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        vm.albumArtist, style = FluentTheme.typography.body1, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = FluentTheme.colors.foreground2,
                     )
                     Text(
                         listOf(year, S(R.string.tracks, audio.size), fmtTime(totalSec)).filter { it.isNotEmpty() }.joinToString(S(R.string.label_5)),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                     )
                     if (vm.metaSearching) LinearProgressIndicator(Modifier.width(120.dp).padding(top = 4.dp))
                     if (vm.metaStatus.isNotEmpty()) {
                         Text(
-                            vm.metaStatus, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                            vm.metaStatus, style = FluentTheme.typography.caption2, color = FluentTheme.colors.brandForeground1,
                             modifier = Modifier.clickable(enabled = !vm.busy) { vm.openChooser() },
                         )
                     }
                     if (!vm.metaSearching && !vm.busy) {
                         Text(
                             S(R.string.tap_to_choose_different_track),
-                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption2, color = FluentTheme.colors.foreground2,
                             modifier = Modifier.clickable { vm.openChooser() },
                         )
                     }
@@ -286,7 +278,7 @@ private fun AlbumHeader(
                     Text(S(R.string.rip))
                 }
                 UTonalButton({ vm.playCd() }, Modifier.weight(1f), enabled = !vm.busy) {
-                    Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+                    Icon(FluentIcons.Play, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(S(R.string.play))
                 }
@@ -310,21 +302,21 @@ private fun AlbumHeader(
                 // 自分で入力した曲情報(MusicBrainz から取ったものでないとき)は、MusicBrainz に登録できる
                 if (vm.meta != null && vm.meta?.releaseId == null) {
                     if (vm.mbUploadBusy) {
-                        androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp).padding(2.dp), strokeWidth = 2.dp)
+                        com.uyatame.ucrt.fluent.CircularProgressIndicator(Modifier.size(20.dp).padding(2.dp), strokeWidth = 2.dp)
                     } else {
                         IconButton({ vm.uploadToMusicBrainz() }, enabled = !vm.busy && !vm.metaSearching) {
                             Icon(AppIcons.Upload, S(R.string.mb_upload))
                         }
                     }
                 }
-                IconButton(onEdit, enabled = !vm.busy) { Icon(Icons.Filled.Edit, S(R.string.edit_track_info)) }
-                IconButton({ vm.openChooser() }, enabled = !vm.busy) { Icon(Icons.Filled.Search, S(R.string.matches_and_search)) }
+                IconButton(onEdit, enabled = !vm.busy) { Icon(FluentIcons.Edit, S(R.string.edit_track_info)) }
+                IconButton({ vm.openChooser() }, enabled = !vm.busy) { Icon(FluentIcons.Search, S(R.string.matches_and_search)) }
             }
             if (s.outputUri == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        S(R.string.no_save_folder_set), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f),
+                        S(R.string.no_save_folder_set), style = FluentTheme.typography.caption1,
+                        color = FluentTheme.colors.dangerForeground1, modifier = Modifier.weight(1f),
                     )
                     TextButton(onOpenSettings) { Text(S(R.string.set_up)) }
                 }
@@ -341,17 +333,17 @@ internal fun CandidateRow(c: ReleaseCandidate, cdTracks: Int, enabled: Boolean, 
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         overlineContent = {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("MusicBrainz", style = MaterialTheme.typography.labelSmall)
+                Text("MusicBrainz", style = FluentTheme.typography.caption2)
                 if (inUse) {
                     Text(
-                        S(R.string.in_use), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.Bold,
+                        S(R.string.in_use), style = FluentTheme.typography.caption2,
+                        color = FluentTheme.colors.brandForegroundTint, fontWeight = FontWeight.Bold,
                     )
                 }
                 if (c.exact) {
                     Text(
-                        S(R.string.disc_match), style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                        S(R.string.disc_match), style = FluentTheme.typography.caption2,
+                        color = FluentTheme.colors.brandForeground1, fontWeight = FontWeight.Bold,
                     )
                 }
             }
@@ -360,11 +352,11 @@ internal fun CandidateRow(c: ReleaseCandidate, cdTracks: Int, enabled: Boolean, 
         supportingContent = {
             Column {
                 Text(c.meta.artist, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(c.summary, style = MaterialTheme.typography.bodySmall)
+                Text(c.summary, style = FluentTheme.typography.caption1)
                 if (!countOk && c.trackCount > 0) {
                     Text(
                         S(R.string.track_count_differs_cd_has, cdTracks),
-                        style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                        style = FluentTheme.typography.caption2, color = FluentTheme.colors.dangerForeground1,
                     )
                 }
             }
@@ -394,14 +386,14 @@ private fun MetaChooserDialog(vm: MainViewModel) {
             ) {
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(S(R.string.choose_track_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        Text(S(R.string.choose_track_info), style = FluentTheme.typography.title2, modifier = Modifier.weight(1f))
                         TextButton({ vm.closeChooser() }) { Text(S(R.string.close)) }
                     }
                 }
                 item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            S(R.string.matches_for_this_disc), style = MaterialTheme.typography.titleSmall,
+                            S(R.string.matches_for_this_disc), style = FluentTheme.typography.body2Strong,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton({ vm.fetchMeta(openChooserAlways = true) }, enabled = !vm.metaSearching && !busy) {
@@ -415,22 +407,22 @@ private fun MetaChooserDialog(vm: MainViewModel) {
                     item {
                         Text(
                             S(R.string.couldnt_search_due_to_network),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                            style = FluentTheme.typography.body2, color = FluentTheme.colors.dangerForeground1,
                         )
-                        Text(vm.metaError, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        Text(vm.metaError, style = FluentTheme.typography.caption1, modifier = Modifier.padding(top = 4.dp))
                     }
                 } else if (vm.candidates.isEmpty()) {
                     item {
                         Text(
                             S(R.string.no_matches_found_you_can),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                         )
                     }
                 }
                 items(vm.candidates) { c -> CandidateRow(c, cdTracks, !busy, inUse(c)) { vm.applyCandidate(c) } }
                 item {
                     HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Text(S(R.string.search_by_name), style = MaterialTheme.typography.titleSmall)
+                    Text(S(R.string.search_by_name), style = FluentTheme.typography.body2Strong)
                 }
                 item {
                     OutlinedTextField(
@@ -454,7 +446,7 @@ private fun MetaChooserDialog(vm: MainViewModel) {
                             { vm.searchByName(album, artist) },
                             enabled = !vm.searchBusy && !busy && (album.isNotBlank() || artist.isNotBlank()),
                         ) {
-                            Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
+                            Icon(FluentIcons.Search, null, Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(S(R.string.search))
                         }
@@ -464,7 +456,7 @@ private fun MetaChooserDialog(vm: MainViewModel) {
                         }
                     }
                     if (vm.searchMessage.isNotEmpty()) {
-                        Text(vm.searchMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp))
+                        Text(vm.searchMessage, style = FluentTheme.typography.caption1, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
                 items(vm.searchResults) { c -> CandidateRow(c, cdTracks, !busy, inUse(c)) { vm.applyCandidate(c) } }
@@ -488,9 +480,9 @@ internal fun MbExistingDialog(vm: MainViewModel) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(e.message)
-                Text(e.title, style = MaterialTheme.typography.titleMedium)
+                Text(e.title, style = FluentTheme.typography.body1Strong)
                 if (e.summary.isNotBlank()) {
-                    Text(e.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(e.summary, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
                 if (e.releaseUrl != null) {
                     TextButton({ open(e.releaseUrl) }) { Text(S(R.string.mb_open_release)) }
@@ -567,21 +559,21 @@ private fun RipConfirmDialog(vm: MainViewModel, s: AppSettings, plan: MainViewMo
                 Text(S(R.string.tracks_2, plan.count, s.qualityLabel()))
                 Text(
                     S(R.string.save_to) + plan.dest,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 Text(
                     S(R.string.size_about) + String.format(java.util.Locale.US, "%.0f MB", plan.sizeBytes / 1048576.0) +
                         S(R.string.make_sure_you_have_enough),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 if (plan.existing.isNotEmpty()) {
                     Text(
                         S(R.string.files_with_same_name_already, plan.existing.size),
-                        color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                        color = FluentTheme.colors.dangerForeground1, style = FluentTheme.typography.body2,
                     )
                     Text(
                         plan.existing.take(5).joinToString("\n") + if (plan.existing.size > 5) "\n…" else "",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                     )
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { skip = true },

@@ -1,7 +1,8 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -21,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -30,28 +32,17 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.FilledIconButton
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -95,7 +86,7 @@ private val HiResInk = Color(0xFF2E2200)
 fun QualityBadge(text: String, q: QualityClass, modifier: Modifier = Modifier, onDark: Boolean = false) {
     if (text.isEmpty()) return
     val shape = RoundedCornerShape(4.dp)
-    val base = if (onDark) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val base = if (onDark) Color.White.copy(alpha = 0.75f) else FluentTheme.colors.foreground2
     val m = when (q) {
         QualityClass.HiRes -> modifier.background(HiResGold, shape)
         else -> modifier.border(0.8.dp, base.copy(alpha = 0.6f), shape)
@@ -121,10 +112,10 @@ fun ListHeading(text: String, modifier: Modifier = Modifier, action: (@Composabl
         val st = LocalUiTheme.current.sectionTitle
         Text(
             if (st == "caps") text.uppercase() else text,
-            style = when (st) { "caps" -> MaterialTheme.typography.labelMedium; "bold" -> MaterialTheme.typography.titleLarge; else -> MaterialTheme.typography.titleMedium },
+            style = when (st) { "caps" -> FluentTheme.typography.caption1Strong; "bold" -> FluentTheme.typography.title2; else -> FluentTheme.typography.body1Strong },
             fontWeight = when (st) { "caps" -> FontWeight.Bold; "bold" -> FontWeight.Black; else -> FontWeight.SemiBold },
             letterSpacing = if (st == "caps") 1.5.sp else androidx.compose.ui.unit.TextUnit.Unspecified,
-            color = if (st == "caps") MaterialTheme.colorScheme.onSurfaceVariant else androidx.compose.ui.graphics.Color.Unspecified,
+            color = if (st == "caps") FluentTheme.colors.foreground2 else androidx.compose.ui.graphics.Color.Unspecified,
             modifier = Modifier.weight(1f),
         )
         action?.invoke()
@@ -158,13 +149,13 @@ fun TrackRow(
     ) {
         if (handle != null) handle()
         if (selected != null) {
-            androidx.compose.material3.Checkbox(selected, { tap() })
+            com.uyatame.ucrt.fluent.Checkbox(selected, { tap() })
             Spacer(Modifier.width(4.dp))
         }
         when {
             number != null -> Box(Modifier.width(30.dp), contentAlignment = Alignment.CenterEnd) {
-                if (playing) Icon(AppIcons.Bars, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                else Text(number, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (playing) Icon(AppIcons.Bars, null, Modifier.size(18.dp), tint = FluentTheme.colors.brandForeground1)
+                else Text(number, style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
             }
             showArt -> Box {
                 TrackArt(vm, t, Modifier.size(48.dp), 6.dp, 48.dp)
@@ -179,25 +170,25 @@ fun TrackRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                t.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                t.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontWeight = if (playing) FontWeight.SemiBold else null,
-                color = if (playing) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                color = if (playing) FluentTheme.colors.brandForegroundTint else FluentTheme.colors.foreground1,
             )
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TrackBadge(t)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    sub ?: t.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    sub ?: t.artist, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = FluentTheme.colors.foreground2,
                 )
             }
         }
         Text(
-            trailingText ?: fmtMs(t.durationMs), style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp),
+            trailingText ?: fmtMs(t.durationMs), style = FluentTheme.typography.caption1Strong,
+            color = FluentTheme.colors.foreground2, modifier = Modifier.padding(start = 8.dp),
         )
         IconButton({ vm.showTrackMenu(t, playlist) }) {
-            Icon(Icons.Filled.MoreVert, S(R.string.more_options), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(FluentIcons.MoreVertical, S(R.string.more_options), tint = FluentTheme.colors.foreground2)
         }
     }
 }
@@ -221,15 +212,15 @@ fun AlbumTile(vm: MainViewModel, a: LibAlbum, modifier: Modifier = Modifier, sub
             FilledIconButton(
                 { vm.playAlbum(a, 0, order = order) },
                 Modifier.align(Alignment.BottomEnd).padding(8.dp).size(38.dp),
-            ) { Icon(Icons.Filled.PlayArrow, S(R.string.play)) }
+            ) { Icon(FluentIcons.Play, S(R.string.play)) }
         }
         Text(
-            a.title, style = MaterialTheme.typography.titleSmall, maxLines = 1,
+            a.title, style = FluentTheme.typography.body2Strong, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 4.dp, top = 8.dp),
         )
         Text(
-            sub ?: a.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-            overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            sub ?: a.artist, style = FluentTheme.typography.caption1, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, color = FluentTheme.colors.foreground2,
             modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
         )
     }
@@ -247,18 +238,18 @@ fun AlbumListRow(vm: MainViewModel, a: LibAlbum, sub: String? = null, order: Mai
         ArtImage(a.key, a.first.uri, a.first.coverUri, Modifier.size(56.dp), 8.dp, 56.dp)
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(a.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(a.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 QualityBadge(Quality.badge(a), Quality.classOf(a))
                 Spacer(Modifier.width(6.dp))
                 Text(
                     sub ?: (a.artist + S(R.string.songs_5, a.tracks.size)),
-                    style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = FluentTheme.colors.foreground2,
                 )
             }
         }
-        IconButton({ vm.playAlbum(a, 0, order = order) }) { Icon(Icons.Filled.PlayArrow, S(R.string.play)) }
+        IconButton({ vm.playAlbum(a, 0, order = order) }) { Icon(FluentIcons.Play, S(R.string.play)) }
     }
 }
 
@@ -278,8 +269,8 @@ fun GroupRow(
         leading()
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            Text(title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1)
         }
     }
 }
@@ -288,21 +279,21 @@ fun GroupRow(
 @Composable
 fun RoundIcon(icon: ImageVector, size: Int = 48) {
     Box(
-        Modifier.size(size.dp).clip(themedTileShape(CircleShape)).background(MaterialTheme.colorScheme.secondaryContainer),
+        Modifier.size(size.dp).clip(themedTileShape(CircleShape)).background(FluentTheme.colors.brandBackgroundTint),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, null, Modifier.size((size * 0.5f).dp), tint = MaterialTheme.colorScheme.onSecondaryContainer) }
+    ) { Icon(icon, null, Modifier.size((size * 0.5f).dp), tint = FluentTheme.colors.brandForegroundTint) }
 }
 
 /** 頭文字の丸(アーティスト) */
 @Composable
 fun InitialAvatar(name: String, size: Int = 48) {
     Box(
-        Modifier.size(size.dp).clip(themedTileShape(CircleShape)).background(MaterialTheme.colorScheme.tertiaryContainer),
+        Modifier.size(size.dp).clip(themedTileShape(CircleShape)).background(FluentTheme.colors.paletteBackground),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            name.trim().take(1).uppercase().ifEmpty { "?" }, style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onTertiaryContainer, fontWeight = FontWeight.Bold,
+            name.trim().take(1).uppercase().ifEmpty { "?" }, style = FluentTheme.typography.body1Strong,
+            color = FluentTheme.colors.paletteForegroundTint, fontWeight = FontWeight.Bold,
         )
     }
 }
@@ -357,7 +348,7 @@ fun Modifier.reorderItem(state: ReorderState, index: Int): Modifier =
 
 /** 並べ替えのつまみ */
 @Composable
-fun DragHandle(state: ReorderState, index: Int, tint: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+fun DragHandle(state: ReorderState, index: Int, tint: Color = FluentTheme.colors.foreground2) {
     val idx by rememberUpdatedState(index)
     Box(
         Modifier.size(40.dp).pointerInput(state) {
@@ -382,9 +373,9 @@ private fun SheetAction(icon: ImageVector, text: String, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        Icon(icon, null, tint = FluentTheme.colors.foreground2)
         Spacer(Modifier.width(20.dp))
-        Text(text, style = MaterialTheme.typography.bodyLarge)
+        Text(text, style = FluentTheme.typography.body1)
     }
 }
 
@@ -403,51 +394,92 @@ fun GlobalSheets(vm: MainViewModel) {
     MbSubmitSheet(vm)
 }
 
-/** 新しい版が出ていることを知らせ、ダウンロードのページへのリンクを出す */
+/**
+ * 新しい版が出ていることを知らせる。リリースに APK があれば、アプリの中でダウンロードして更新できる
+ * (確かめてから Android のインストーラーに渡す)。リリースのページも開ける
+ */
 @Composable
 private fun UpdateDialog(vm: MainViewModel) {
     val r = vm.updateOffer ?: return
     val ctx = LocalContext.current
     val cur = BuildConfigVersion.name(ctx)
+    val downloading = vm.updateProgress != null
+    // 「提供元不明のアプリ」の許可の画面から戻ってきたら、入れる
+    LaunchedEffect(vm.resumeTick) { if (vm.updateReady != null) vm.installUpdate() }
     fun open() {
         runCatching { ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(r.pageUrl))) }
         vm.updateOffer = null
     }
+    fun close() {
+        vm.cancelUpdate()
+        vm.updateError = null
+        vm.updateOffer = null
+    }
     AlertDialog(
-        onDismissRequest = { vm.updateOffer = null },
+        onDismissRequest = { if (!downloading) close() },
         title = { Text(S(R.string.update_available)) },
         text = {
-            Column(Modifier.heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+            Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                 Text(
                     S(R.string.version_is_available_current_version, r.version, cur),
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = FluentTheme.typography.body2,
                 )
-                Spacer(Modifier.height(8.dp))
-                // リンクをそのまま見せる(タップでも開ける)
-                Text(
-                    r.pageUrl, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
-                    textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline,
-                    modifier = Modifier.clickable { open() },
-                )
+                val a = r.apk
+                if (a != null && !downloading) {
+                    Spacer(Modifier.height(4.dp))
+                    val mb = "%.1f".format(java.util.Locale.US, a.size / 1048576.0)
+                    Text(
+                        S(R.string.update_size, mb) + if (AppUpdater.metered(ctx)) S(R.string.update_metered) else "",
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    )
+                }
+                vm.updateProgress?.let { p ->
+                    Spacer(Modifier.height(12.dp))
+                    Text(S(R.string.update_downloading, (p * 100).toInt()), style = FluentTheme.typography.caption1)
+                    Spacer(Modifier.height(4.dp))
+                    UProgress({ p }, Modifier.fillMaxWidth())
+                }
+                if (vm.updateReady != null) {
+                    Spacer(Modifier.height(12.dp))
+                    Text(S(R.string.update_need_permission), style = FluentTheme.typography.caption1, color = FluentTheme.colors.brandForeground1)
+                }
+                vm.updateError?.let {
+                    Spacer(Modifier.height(12.dp))
+                    Text(it, style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
+                }
                 if (r.notes.isNotEmpty()) {
                     Spacer(Modifier.height(12.dp))
-                    Text(S(R.string.whats_new), style = MaterialTheme.typography.titleSmall)
+                    Text(S(R.string.whats_new), style = FluentTheme.typography.body2Strong)
                     Spacer(Modifier.height(4.dp))
                     Text(
                         notesText(r.notes),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                     )
                 }
             }
         },
-        confirmButton = { TextButton({ open() }) { Text(S(R.string.open_download_page)) } },
+        confirmButton = {
+            when {
+                downloading -> TextButton({ vm.cancelUpdate() }) { Text(S(R.string.cancel)) }
+                vm.updateReady != null -> TextButton({
+                    runCatching { ctx.startActivity(AppUpdater.permissionIntent(ctx)) }
+                }) { Text(S(R.string.update_open_permission)) }
+                r.apk != null -> TextButton({
+                    vm.downloadUpdate(r) { i -> runCatching { ctx.startActivity(i) } }
+                }) { Text(S(R.string.update_download_install)) }
+                else -> TextButton({ open() }) { Text(S(R.string.open_download_page)) }
+            }
+        },
         dismissButton = {
-            Row {
-                TextButton({
-                    vm.set(com.uyatame.ucrt.data.Keys.updateSkip, r.version)
-                    vm.updateOffer = null
-                }) { Text(S(R.string.skip_this_version)) }
-                TextButton({ vm.updateOffer = null }) { Text(S(R.string.later)) }
+            if (!downloading) {
+                Row {
+                    if (r.apk != null) TextButton({ open() }) { Text(S(R.string.update_open_page)) }
+                    TextButton({
+                        vm.set(com.uyatame.ucrt.data.Keys.updateSkip, r.version)
+                        close()
+                    }) { Text(S(R.string.skip_this_version)) }
+                    TextButton({ close() }) { Text(S(R.string.later)) }
+                }
             }
         },
     )
@@ -475,30 +507,30 @@ private fun DeleteConfirmDialog(vm: MainViewModel) {
     var agree by remember(list) { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = { vm.deleteRequest = null },
-        icon = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
+        icon = { Icon(FluentIcons.Delete, null, tint = FluentTheme.colors.dangerForeground1) },
         title = { Text(S(R.string.delete_song_files, list.size)) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     S(R.string.files_will_be_deleted_from),
-                    color = MaterialTheme.colorScheme.error,
+                    color = FluentTheme.colors.dangerForeground1,
                 )
                 Text(
                     list.take(6).joinToString("\n") { it.title } + if (list.size > 6) "\n…" else "",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { agree = !agree },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    androidx.compose.material3.Checkbox(agree, { agree = it })
+                    com.uyatame.ucrt.fluent.Checkbox(agree, { agree = it })
                     Text(S(R.string.i_understand_this_cant_be))
                 }
             }
         },
         confirmButton = {
             TextButton({ vm.deleteTracks(list) }, enabled = agree) {
-                Text(S(R.string.delete), color = if (agree) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified)
+                Text(S(R.string.delete), color = if (agree) FluentTheme.colors.dangerForeground1 else androidx.compose.ui.graphics.Color.Unspecified)
             }
         },
         dismissButton = { TextButton({ vm.deleteRequest = null }) { Text(S(R.string.cancel)) } },
@@ -521,10 +553,10 @@ private fun TrackMenuSheet(vm: MainViewModel) {
                 TrackArt(vm, t, Modifier.size(56.dp), 8.dp, 56.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(t.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(t.title, style = FluentTheme.typography.body1Strong, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        t.artist + S(R.string.separator) + t.album, style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        t.artist + S(R.string.separator) + t.album, style = FluentTheme.typography.caption1, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = FluentTheme.colors.foreground2,
                     )
                     TrackBadge(t, Modifier.padding(top = 4.dp))
                 }
@@ -534,7 +566,7 @@ private fun TrackMenuSheet(vm: MainViewModel) {
             SheetAction(AppIcons.Queue, S(R.string.add_to_queue)) { vm.addToQueue(listOf(t)); close() }
             val fav = vm.store.isFav(t.uri)
             SheetAction(
-                if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                 if (fav) S(R.string.remove_from_favorites) else S(R.string.add_to_favorites),
             ) { vm.toggleFav(t.uri); close() }
             val check = vm.store.isCheck(t.uri)
@@ -542,19 +574,19 @@ private fun TrackMenuSheet(vm: MainViewModel) {
                 vm.toggleCheck(t.uri); close()
             }
             SheetAction(AppIcons.PlaylistAdd, S(R.string.add_to_playlist)) { vm.playlistPick = listOf(t.uri); close() }
-            SheetAction(Icons.Filled.CheckCircle, S(R.string.select_multiple_add_to_playlist)) { close(); vm.startSelection(t.uri) }
+            SheetAction(FluentIcons.CheckmarkCircle, S(R.string.select_multiple_add_to_playlist)) { close(); vm.startSelection(t.uri) }
             if (ctxPl != null) {
-                SheetAction(Icons.Filled.Delete, S(R.string.remove_from_this_playlist)) {
+                SheetAction(FluentIcons.Delete, S(R.string.remove_from_this_playlist)) {
                     vm.store.removeFromPlaylist(ctxPl.first, ctxPl.second); close()
                 }
             }
             vm.albumKeyOf(t.uri)?.let { k ->
                 SheetAction(AppIcons.Album, S(R.string.go_to_album)) { close(); vm.openRoute("album:$k") }
             }
-            SheetAction(Icons.Filled.Person, S(R.string.go_to_artist)) { close(); vm.openRoute("artist:" + artistOf(t)) }
-            SheetAction(Icons.Filled.Info, S(R.string.song_details)) { vm.infoItem = vm.itemOf(t); close() }
+            SheetAction(FluentIcons.Person, S(R.string.go_to_artist)) { close(); vm.openRoute("artist:" + artistOf(t)) }
+            SheetAction(FluentIcons.Info, S(R.string.song_details)) { vm.infoItem = vm.itemOf(t); close() }
             HorizontalDivider()
-            SheetAction(Icons.Filled.Delete, S(R.string.delete_file)) { vm.deleteRequest = listOf(t); close() }
+            SheetAction(FluentIcons.Delete, S(R.string.delete_file)) { vm.deleteRequest = listOf(t); close() }
             Spacer(Modifier.size(16.dp))
         }
     }
@@ -573,22 +605,22 @@ private fun AlbumMenuSheet(vm: MainViewModel) {
                 ArtImage(a.key, a.first.uri, a.first.coverUri, Modifier.size(56.dp), 8.dp, 56.dp)
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(a.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(a.title, style = FluentTheme.typography.body1Strong, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
-                        a.artist + S(R.string.songs_5, a.tracks.size), style = MaterialTheme.typography.bodySmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        a.artist + S(R.string.songs_5, a.tracks.size), style = FluentTheme.typography.caption1,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, color = FluentTheme.colors.foreground2,
                     )
                     QualityBadge(Quality.badge(a), Quality.classOf(a), Modifier.padding(top = 4.dp))
                 }
             }
             HorizontalDivider()
-            SheetAction(Icons.Filled.PlayArrow, S(R.string.play)) { vm.playAlbum(a, 0, order = menuOrder); close() }
+            SheetAction(FluentIcons.Play, S(R.string.play)) { vm.playAlbum(a, 0, order = menuOrder); close() }
             SheetAction(AppIcons.Shuffle, S(R.string.shuffle)) { vm.playAlbum(a, 0, shuffle = true, order = menuOrder); close() }
             SheetAction(AppIcons.PlayNext, S(R.string.play_next)) { vm.playNext(a.tracks); close() }
             SheetAction(AppIcons.Queue, S(R.string.add_to_queue)) { vm.addToQueue(a.tracks); close() }
             val fav = vm.store.isFavAlbum(a.key)
             SheetAction(
-                if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                 if (fav) S(R.string.remove_from_favorites) else S(R.string.add_album_to_favorites),
             ) { vm.toggleFavAlbum(a.key); close() }
             val allCheck = a.tracks.all { vm.store.isCheck(it.uri) }
@@ -596,14 +628,16 @@ private fun AlbumMenuSheet(vm: MainViewModel) {
                 vm.setCheck(a.tracks, !allCheck); close()
             }
             SheetAction(AppIcons.PlaylistAdd, S(R.string.add_to_playlist)) { vm.playlistPick = a.tracks.map { it.uri }; close() }
-            SheetAction(Icons.Filled.Person, S(R.string.go_to_artist)) { close(); vm.openRoute("artist:" + a.artist) }
+            SheetAction(FluentIcons.Person, S(R.string.go_to_artist)) { close(); vm.openRoute("artist:" + a.artist) }
             if (vm.libStack.lastOrNull() != "album:" + a.key) {
                 SheetAction(AppIcons.Album, S(R.string.go_to_album)) { close(); vm.openRoute("album:" + a.key) }
             }
-            SheetAction(AppIcons.Album, S(R.string.burn_to_cd)) { vm.burnRequest = a.title to a.tracks; close() }
+            if (vm.settings.value.featureOn(Features.BURN)) {
+                SheetAction(AppIcons.Album, S(R.string.burn_to_cd)) { vm.burnRequest = a.title to a.tracks; close() }
+            }
             SheetAction(AppIcons.Upload, S(R.string.mb_upload)) { vm.uploadAlbumToMusicBrainz(a); close() }
             HorizontalDivider()
-            SheetAction(Icons.Filled.Delete, S(R.string.delete_album_files)) { vm.deleteRequest = a.tracks; close() }
+            SheetAction(FluentIcons.Delete, S(R.string.delete_album_files)) { vm.deleteRequest = a.tracks; close() }
             Spacer(Modifier.size(16.dp))
         }
     }
@@ -623,7 +657,7 @@ private fun PlaylistPickDialog(vm: MainViewModel) {
             Column {
                 Text(
                     S(R.string.songs_will_be_added, uris.size),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 Spacer(Modifier.size(8.dp))
                 if (creating) {
@@ -638,9 +672,9 @@ private fun PlaylistPickDialog(vm: MainViewModel) {
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { creating = true }.padding(vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary)
+                                Icon(FluentIcons.Add, null, tint = FluentTheme.colors.brandForeground1)
                                 Spacer(Modifier.width(16.dp))
-                                Text(S(R.string.new_playlist), color = MaterialTheme.colorScheme.primary)
+                                Text(S(R.string.new_playlist), color = FluentTheme.colors.brandForeground1)
                             }
                         }
                         items(vm.store.playlists, key = { it.id }) { p ->
@@ -649,12 +683,12 @@ private fun PlaylistPickDialog(vm: MainViewModel) {
                                     .clickable { vm.addToPlaylist(p.id, uris); close() }.padding(vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Icon(AppIcons.Queue, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(AppIcons.Queue, null, tint = FluentTheme.colors.foreground2)
                                 Spacer(Modifier.width(16.dp))
                                 Text(p.name, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    S(R.string.label_2, p.uris.size), style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    S(R.string.label_2, p.uris.size), style = FluentTheme.typography.caption1Strong,
+                                    color = FluentTheme.colors.foreground2,
                                 )
                             }
                         }
@@ -709,8 +743,8 @@ private fun TrackInfoDialog(vm: MainViewModel) {
             LazyColumn(Modifier.heightIn(max = 460.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
                 items(rows) { (k, v) ->
                     Column(Modifier.padding(vertical = 6.dp)) {
-                        Text(k, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                        Text(v, style = MaterialTheme.typography.bodyMedium)
+                        Text(k, style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.brandForeground1)
+                        Text(v, style = FluentTheme.typography.body2)
                     }
                 }
             }
@@ -727,7 +761,7 @@ fun MainViewModel.libTrackOf(item: PlayItem?): LibTrack? = item?.uri?.toString()
 fun PlayShuffleButtons(onPlay: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         UButton(onPlay) {
-            Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
+            Icon(FluentIcons.Play, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(S(R.string.play))
         }

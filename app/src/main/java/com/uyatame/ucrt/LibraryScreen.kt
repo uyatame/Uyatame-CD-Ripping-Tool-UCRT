@@ -1,10 +1,11 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.runtime.collectAsState
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.DropdownMenu
 import androidx.compose.ui.graphics.luminance
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -50,40 +51,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Checkbox
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.LocalContentColor
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -197,11 +179,11 @@ private fun LibraryRoute(vm: MainViewModel, s: AppSettings, route: String?) {
 @Composable
 internal fun PageTop(vm: MainViewModel, title: String, sub: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+        IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = FluentTheme.typography.title2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (!sub.isNullOrEmpty()) {
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         actions()
@@ -238,7 +220,7 @@ private fun norm(s: String): String {
 /** 選ぶモードを始めるボタン(ページの上の帯に置く) */
 @Composable
 private fun SelectButton(vm: MainViewModel) {
-    IconButton({ vm.startSelection(null) }) { Icon(Icons.Filled.CheckCircle, S(R.string.select_songs)) }
+    IconButton({ vm.startSelection(null) }) { Icon(FluentIcons.CheckmarkCircle, S(R.string.select_songs)) }
 }
 
 /** このページの曲を「すべて選択」の対象にする(ページを離れたら外す) */
@@ -259,20 +241,20 @@ internal fun SelectionBar(vm: MainViewModel, modifier: Modifier) {
     val glass = LocalGlass.current
     val box: @Composable (@Composable () -> Unit) -> Unit = { inner ->
         // リキッドグラスでは浮かぶガラスにする
-        if (glass) GlassSurface(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), RoundedCornerShape(26.dp)) {
+        if (glass) GlassSurface(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), RoundedCornerShape(FluentTheme.corners.surface)) {
             Box(Modifier.padding(horizontal = 6.dp)) { inner() }
         } else Surface(
             modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             shape = RoundedCornerShape(themedCorner(20.dp)),
-            color = MaterialTheme.colorScheme.secondaryContainer,
+            color = FluentTheme.colors.brandBackgroundTint,
             shadowElevation = 6.dp,
         ) { inner() }
     }
     box {
         Row(Modifier.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.endSelection() }) { Icon(Icons.Filled.Close, S(R.string.cancel)) }
+            IconButton({ vm.endSelection() }) { Icon(FluentIcons.Dismiss, S(R.string.cancel)) }
             Text(
-                S(R.string.songs_selected, vm.selectedSongs.size), style = MaterialTheme.typography.titleMedium,
+                S(R.string.songs_selected, vm.selectedSongs.size), style = FluentTheme.typography.body1Strong,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             vm.selectionPool?.let { pool ->
@@ -298,9 +280,9 @@ private val TILE_IDS = listOf(
 
 private fun tileIcon(id: String): ImageVector = when (id) {
     "albums" -> AppIcons.Album
-    "artists" -> Icons.Filled.Person
+    "artists" -> FluentIcons.Person
     "songs" -> AppIcons.MusicNote
-    "favorites" -> Icons.Filled.Favorite
+    "favorites" -> FluentIcons.Heart
     "check" -> AppIcons.Headphones
     "playlists" -> AppIcons.Queue
     "recent" -> AppIcons.NewAdded
@@ -308,7 +290,7 @@ private fun tileIcon(id: String): ImageVector = when (id) {
     "top" -> AppIcons.Trending
     "hires" -> AppIcons.HiRes
     "genres" -> AppIcons.Genre
-    "years" -> Icons.Filled.DateRange
+    "years" -> FluentIcons.Calendar
     "network" -> AppIcons.Network
     else -> AppIcons.Folder
 }
@@ -436,12 +418,12 @@ private fun GroupStrip(vm: MainViewModel, list: List<GroupArt>) {
                 if (c != null) ArtImage(c.key, c.first.uri, c.first.coverUri, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
                 else CoverBox(null, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
                 Text(
-                    g.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    g.name, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                 )
                 Text(
-                    g.sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                    g.sub, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = FluentTheme.colors.foreground2, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
                 )
             }
         }
@@ -485,7 +467,9 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
             "history" to "${store.history.size}",
         )
     }
-    val order = remember(s.libTiles) { tileOrder(s.libTiles) }
+    // (NAS を使わないなら、ネットワークのカテゴリーは出さない)
+    val nasOn = s.featureOn(Features.NAS)
+    val order = remember(s.libTiles, nasOn) { tileOrder(s.libTiles).filter { nasOn || it.first != "network" } }
     // アイコンを出すカテゴリー(表示がオンで、アイコンを消していないもの)
     val tiles = remember(order, s.libTiles) { order.filter { it.second && !iconOff(s.libTiles, it.first) }.map { it.first } }
     // ジャケットの列を出すカテゴリー(列の並びも、カテゴリーの並びに従う)。
@@ -526,10 +510,10 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
         item(key = "head", span = full) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 ScreenTitle(S(R.string.library), Modifier.weight(1f).padding(start = 4.dp))
-                IconButton({ editTiles = true }) { Icon(Icons.Filled.Edit, S(R.string.reorder_categories)) }
+                IconButton({ editTiles = true }) { Icon(FluentIcons.Edit, S(R.string.reorder_categories)) }
                 // 手動の更新: すべての曲を読み直す(普段は新しく入った曲だけを自動で読み込む)
                 IconButton({ vm.refreshLibrary(fresh = true) }, enabled = !vm.libScanning && hasFolders) {
-                    Icon(Icons.Filled.Refresh, S(R.string.rescan_library))
+                    Icon(FluentIcons.ArrowClockwise, S(R.string.rescan_library))
                 }
             }
         }
@@ -541,7 +525,7 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
                     Text(
                         if (vm.libFull) S(R.string.rescanning_library, vm.libProgress)
                         else S(R.string.scanning_for_new_songs, vm.libProgress),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = FluentTheme.typography.caption1,
                         modifier = Modifier.padding(vertical = 4.dp),
                     )
                 }
@@ -561,17 +545,17 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
             Surface(
                 onClick = { vm.libPush("search") },
                 // 検索の枠の形は、テーマのボタンの形に合わせる
-                shape = if (LocalGlass.current) RoundedCornerShape(28.dp) else themedButtonShape(),
-                color = if (LocalGlass.current) MaterialTheme.colorScheme.surface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (LocalGlass.current) androidx.compose.foundation.BorderStroke(1.dp, glassRim(MaterialTheme.colorScheme.surface.luminance() < 0.5f)) else null,
+                shape = if (LocalGlass.current) RoundedCornerShape(FluentTheme.corners.control) else themedButtonShape(),
+                color = if (LocalGlass.current) FluentTheme.colors.background1.copy(alpha = 0.5f) else FluentTheme.colors.background4,
+                border = if (LocalGlass.current) androidx.compose.foundation.BorderStroke(1.dp, acrylicStroke(FluentTheme.colors.background1.luminance() < 0.5f)) else null,
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
             ) {
                 Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(FluentIcons.Search, null, tint = FluentTheme.colors.foreground2)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         S(R.string.search_songs_albums_and_artists),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -580,7 +564,7 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     S(R.string.albums_songs, albums.size, counts["songs"]),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2,
                     modifier = Modifier.weight(1f).padding(start = 4.dp),
                 )
                 UTonalButton({ vm.shuffleAll() }) {
@@ -632,13 +616,13 @@ private fun CategoryTile(icon: ImageVector, label: String, count: String, onClic
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(56.dp).clip(themedTileShape(RoundedCornerShape(18.dp))).background(MaterialTheme.colorScheme.primaryContainer),
+            Modifier.size(56.dp).clip(themedTileShape(RoundedCornerShape(18.dp))).background(FluentTheme.colors.brandBackgroundTint),
             contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
+        ) { Icon(icon, null, Modifier.size(28.dp), tint = FluentTheme.colors.brandForegroundTint) }
         Spacer(Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Text(label, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
         Text(
-            count.ifEmpty { " " }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            count.ifEmpty { " " }, style = FluentTheme.typography.caption2, color = FluentTheme.colors.foreground2,
             maxLines = 1, overflow = TextOverflow.Ellipsis,
         )
     }
@@ -652,7 +636,9 @@ private fun CategoryTile(icon: ImageVector, label: String, count: String, onClic
  */
 @Composable
 private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) {
-    val list = remember { mutableStateListOf<Pair<String, Boolean>>().apply { addAll(tileOrder(s.libTiles)) } }
+    val list = remember {
+        mutableStateListOf<Pair<String, Boolean>>().apply { addAll(tileOrder(s.libTiles).filter { s.featureOn(Features.NAS) || it.first != "network" }) }
+    }
     // カテゴリーごとに、アイコンと列(ジャケット)を別々に選ぶ。
     // icon: アイコンを出すか / art: ジャケットの列を出すか。どちらもオフなら、カテゴリーごと隠す(list の表示がオフ)
     val icon = remember {
@@ -672,7 +658,7 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
         title = { Text(S(R.string.reorder_categories_2)) },
         text = {
             Column {
-                Text(S(R.string.home_layout_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(S(R.string.home_layout_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 LazyColumn(Modifier.heightIn(max = 460.dp).padding(top = 8.dp)) {
                     itemsIndexed(list, key = { _, it -> it.first }) { i, (id, _) ->
                         val hasArt = id in ART_IDS
@@ -683,14 +669,14 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
                                     icon[id] = checked
                                     list[i] = id to (checked || art[id] == true)
                                 })
-                                Icon(tileIcon(id), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(tileIcon(id), null, Modifier.size(20.dp), tint = FluentTheme.colors.foreground2)
                                 Spacer(Modifier.width(10.dp))
                                 Text(tileLabel(id), modifier = Modifier.weight(1f))
                                 IconButton({ if (i > 0) list.add(i - 1, list.removeAt(i)) }, enabled = i > 0) {
-                                    Icon(Icons.Filled.KeyboardArrowUp, S(R.string.up))
+                                    Icon(FluentIcons.ChevronUp, S(R.string.up))
                                 }
                                 IconButton({ if (i < list.lastIndex) list.add(i + 1, list.removeAt(i)) }, enabled = i < list.lastIndex) {
-                                    Icon(Icons.Filled.KeyboardArrowDown, S(R.string.down))
+                                    Icon(FluentIcons.ChevronDown, S(R.string.down))
                                 }
                             }
                             if (hasArt) {
@@ -700,12 +686,12 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
                                         // 列だけをオンにしても、アイコンのチェックは変えない(アイコンを消したままジャケットだけ出せる)
                                         list[i] = id to (checked || icon[id] == true)
                                     })
-                                    Text(S(R.string.home_show_artwork_row), style = MaterialTheme.typography.bodyMedium)
+                                    Text(S(R.string.home_show_artwork_row), style = FluentTheme.typography.body2)
                                 }
                             } else {
                                 Text(
                                     S(R.string.home_no_artwork), Modifier.padding(start = 48.dp),
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = FluentTheme.typography.caption2, color = FluentTheme.colors.foreground2,
                                 )
                             }
                         }
@@ -926,7 +912,7 @@ private fun ArtistsPage(vm: MainViewModel) {
                     item(key = "none") {
                         Text(
                             S(R.string.no_favorite_artists_yet), Modifier.padding(16.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                         )
                     }
                 }
@@ -962,9 +948,9 @@ private fun ArtistPage(vm: MainViewModel, name: String) {
             val fav = vm.store.isFavArtist(name)
             IconButton({ vm.store.toggleFavArtist(name) }) {
                 Icon(
-                    if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                     S(if (fav) R.string.remove_from_favorites else R.string.add_to_favorites),
-                    tint = if (fav) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                    tint = if (fav) FluentTheme.colors.brandForeground1 else LocalContentColor.current,
                 )
             }
         }
@@ -979,10 +965,10 @@ private fun ArtistPage(vm: MainViewModel, name: String) {
                     InitialAvatar(name, 64)
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(name, style = FluentTheme.typography.title2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             S(R.string.albums_4, main.size + guest.size) + countText(tracks),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                         )
                         val src = MainViewModel.PlaySource(MainViewModel.PlaySource.ARTIST, name, vm.artistOrderFor(name)?.keys)
                         PlayShuffleButtons(
@@ -1097,10 +1083,10 @@ private fun GroupedTracks(vm: MainViewModel, title: String, tracks: List<LibTrac
                         ArtImage(vm.albumKeyOf(first.uri) ?: first.uri, first.uri, first.coverUri, Modifier.size(40.dp), 6.dp, 40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(first.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(first.album, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                artistOf(first), style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                artistOf(first), style = FluentTheme.typography.caption1, maxLines = 1,
+                                color = FluentTheme.colors.foreground2,
                             )
                         }
                     }
@@ -1156,7 +1142,7 @@ private fun YearsPage(vm: MainViewModel) {
                 GroupRow(
                     y.ifEmpty { S(R.string.unknown_year) }, S(R.string.albums_songs, n, t),
                     { vm.libPush("year:$y") },
-                ) { RoundIcon(Icons.Filled.DateRange) }
+                ) { RoundIcon(FluentIcons.Calendar) }
             }
         }
     }
@@ -1231,7 +1217,7 @@ private fun FolderBrowsePage(vm: MainViewModel, path: String) {
             // このフォルダの曲をまとめて再生する(子フォルダも含む)
             val src = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, path)
             IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = src) } }) {
-                Icon(Icons.Filled.PlayArrow, S(R.string.play_folder))
+                Icon(FluentIcons.Play, S(R.string.play_folder))
             }
             IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, shuffle = true, source = src) } }) {
                 Icon(AppIcons.Shuffle, S(R.string.shuffle_folder))
@@ -1245,11 +1231,11 @@ private fun FolderBrowsePage(vm: MainViewModel, path: String) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             parts.forEachIndexed { i, p ->
-                if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (i > 0) Icon(FluentIcons.ChevronRight, null, Modifier.size(16.dp), tint = FluentTheme.colors.foreground2)
                 val target = parts.take(i + 1).joinToString("/")
                 Text(
-                    p, style = MaterialTheme.typography.labelLarge,
-                    color = if (i == parts.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
+                    p, style = FluentTheme.typography.body2Strong,
+                    color = if (i == parts.lastIndex) FluentTheme.colors.foreground1 else FluentTheme.colors.brandForeground1,
                     modifier = Modifier.clip(RoundedCornerShape(6.dp))
                         .clickable(enabled = i < parts.lastIndex) { vm.libReplaceTop("dir:$target") }
                         .padding(horizontal = 6.dp, vertical = 4.dp),
@@ -1327,23 +1313,23 @@ private fun FoldersPage(vm: MainViewModel) {
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                if (isOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                if (isOpen) FluentIcons.ChevronDown else FluentIcons.ChevronRight,
                                 if (isOpen) S(R.string.collapse) else S(R.string.expand),
-                                Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.size(24.dp), tint = FluentTheme.colors.foreground2,
                             )
                             Spacer(Modifier.width(4.dp))
                             RoundIcon(AppIcons.Folder, 40)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(f.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(f.name, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     S(R.string.albums_songs, f.albumCount, f.trackCount),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1,
                                 )
                             }
                             // このフォルダの曲を再生する(子フォルダも含む)
                             IconButton({ folderTracks(vm, f.path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, f.path)) } }) {
-                                Icon(Icons.Filled.PlayArrow, S(R.string.play_folder))
+                                Icon(FluentIcons.Play, S(R.string.play_folder))
                             }
                             // このフォルダの中へ入る(エクスプローラーのように、階層を潜っていく)
                             IconButton({ vm.libPush("dir:" + f.path) }) {
@@ -1418,7 +1404,7 @@ private fun FavoritesPage(vm: MainViewModel) {
         if (tab == 0) {
             if (songs.isEmpty()) {
                 EmptyState(
-                    Icons.Filled.FavoriteBorder, S(R.string.no_favorite_songs_yet),
+                    FluentIcons.HeartOutline, S(R.string.no_favorite_songs_yet),
                     S(R.string.add_songs_with_heart_button),
                 )
                 return@Column
@@ -1435,7 +1421,7 @@ private fun FavoritesPage(vm: MainViewModel) {
         } else if (tab == 1) {
             if (albums.isEmpty()) {
                 EmptyState(
-                    Icons.Filled.FavoriteBorder, S(R.string.no_favorite_albums_yet),
+                    FluentIcons.HeartOutline, S(R.string.no_favorite_albums_yet),
                     S(R.string.add_albums_with_heart_button),
                 )
                 return@Column
@@ -1455,7 +1441,7 @@ private fun FavoritesPage(vm: MainViewModel) {
             }
         } else {
             if (favArtists.isEmpty()) {
-                EmptyState(Icons.Filled.FavoriteBorder, S(R.string.no_favorite_artists_yet), S(R.string.add_artists_with_heart_button))
+                EmptyState(FluentIcons.HeartOutline, S(R.string.no_favorite_artists_yet), S(R.string.add_artists_with_heart_button))
                 return@Column
             }
             LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp + barInset())) {
@@ -1520,7 +1506,7 @@ private fun SoundCheckPage(vm: MainViewModel) {
                         })
                     }
                 }
-                IconButton({ confirm = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_sound_check_title)) }
+                IconButton({ confirm = true }) { Icon(FluentIcons.Delete, S(R.string.clear_sound_check_title)) }
             }
         }
         if (songs.isEmpty()) {
@@ -1558,7 +1544,7 @@ private fun HistoryPage(vm: MainViewModel) {
     }
     Column(Modifier.fillMaxSize()) {
         PageTop(vm, tileLabel("history"), S(R.string.songs_4, list.size)) {
-            if (list.isNotEmpty()) IconButton({ confirm = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_history)) }
+            if (list.isNotEmpty()) IconButton({ confirm = true }) { Icon(FluentIcons.Delete, S(R.string.clear_history)) }
         }
         if (list.isEmpty()) {
             EmptyState(AppIcons.History, S(R.string.nothing_played_yet), "")
@@ -1633,7 +1619,7 @@ private fun PlaylistsPage(vm: MainViewModel) {
             IconButton({ importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-scpls", "application/xspf+xml", "application/vnd.ms-wpl", "text/*", "application/octet-stream")) }) {
                 Icon(AppIcons.Download, S(R.string.playlist_import))
             }
-            IconButton({ creating = true }) { Icon(Icons.Filled.Add, S(R.string.new_playlist)) }
+            IconButton({ creating = true }) { Icon(FluentIcons.Add, S(R.string.new_playlist)) }
         }
         if (vm.store.playlists.isEmpty()) {
             EmptyState(
@@ -1703,11 +1689,11 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
         val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { u -> if (u != null) vm.exportPlaylist(p, u) }
         PageTop(vm, p.name, countText(tracks)) {
             IconButton({ picked = if (picked == null) emptySet() else null }) {
-                Icon(Icons.Filled.CheckCircle, S(R.string.playlist_arrange), tint = if (picked != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+                Icon(FluentIcons.CheckmarkCircle, S(R.string.playlist_arrange), tint = if (picked != null) FluentTheme.colors.brandForeground1 else LocalContentColor.current)
             }
             IconButton({ exporter.launch(p.name + ".m3u8") }) { Icon(AppIcons.Upload, S(R.string.playlist_export)) }
-            IconButton({ renaming = true }) { Icon(Icons.Filled.Edit, S(R.string.rename)) }
-            IconButton({ deleting = true }) { Icon(Icons.Filled.Delete, S(R.string.delete)) }
+            IconButton({ renaming = true }) { Icon(FluentIcons.Edit, S(R.string.rename)) }
+            IconButton({ deleting = true }) { Icon(FluentIcons.Delete, S(R.string.delete)) }
         }
         // 選んだ曲をまとめて動かす帯
         picked?.let { sel ->
@@ -1715,7 +1701,7 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
                 Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(S(R.string.playlist_picked, sel.size), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
+                Text(S(R.string.playlist_picked, sel.size), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(horizontal = 8.dp))
                 val on = sel.isNotEmpty()
                 UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -2) }, enabled = on) { Text(S(R.string.move_top)) }
                 UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -1) }, enabled = on) { Text(S(R.string.move_up)) }
@@ -1730,7 +1716,7 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
                 if (tracks.isEmpty()) {
                     Text(
                         S(R.string.use_add_to_playlist_in),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                         modifier = Modifier.padding(16.dp),
                     )
                 } else {
@@ -1751,7 +1737,7 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
                     modifier = Modifier.reorderItem(reorder, i),
                     playlist = p.id to pos,
                     handle = {
-                        if (sel != null) androidx.compose.material3.Checkbox(pos in sel, { picked = if (it) sel + pos else sel - pos })
+                        if (sel != null) com.uyatame.ucrt.fluent.Checkbox(pos in sel, { picked = if (it) sel + pos else sel - pos })
                         else DragHandle(reorder, i)
                     },
                 )
@@ -1792,12 +1778,12 @@ private fun SearchPage(vm: MainViewModel) {
     }
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+            IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
             OutlinedTextField(
                 q, { q = it }, Modifier.weight(1f).focusRequester(focus),
                 placeholder = { Text(S(R.string.songs_albums_artists)) },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Filled.Clear, S(R.string.clear)) } },
+                leadingIcon = { Icon(FluentIcons.Search, null) },
+                trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(FluentIcons.Dismiss, S(R.string.clear)) } },
                 singleLine = true,
                 shape = themedButtonShape(),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1808,14 +1794,14 @@ private fun SearchPage(vm: MainViewModel) {
         if (r == null) {
             Text(
                 S(R.string.search_ignores_kana_and_character),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 modifier = Modifier.padding(24.dp),
             )
             return@Column
         }
         val (artists, al, songs) = r
         if (artists.isEmpty() && al.isEmpty() && songs.isEmpty()) {
-            EmptyState(Icons.Filled.Search, S(R.string.no_results), "")
+            EmptyState(FluentIcons.Search, S(R.string.no_results), "")
             return@Column
         }
         // 見えているアルバムの並び(検索の結果の順)
@@ -1861,24 +1847,24 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
     val favButton: @Composable () -> Unit = {
         IconButton({ vm.toggleFavAlbum(a.key) }) {
             Icon(
-                if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                 if (fav) S(R.string.remove_from_favorites) else S(R.string.add_to_favorites),
-                tint = if (fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (fav) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
             )
         }
     }
     val bar: @Composable () -> Unit = {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+            IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
             Spacer(Modifier.weight(1f))
             if (vm.tagSaving) {
-                Text(S(R.string.saving), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
+                Text(S(R.string.saving), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(end = 12.dp))
             } else {
                 // 横向きでは左の列が狭いので、お気に入りのボタンは上の帯に出す
                 if (land) favButton()
-                IconButton({ lookup = true; vm.libLookup(a) }) { Icon(Icons.Filled.Search, S(R.string.get_track_info)) }
-                IconButton({ editing = true }) { Icon(Icons.Filled.Edit, S(R.string.edit_track_info)) }
-                IconButton({ vm.showAlbumMenu(a, vm.orderFor(a.key)) }) { Icon(Icons.Filled.MoreVert, S(R.string.more_options)) }
+                IconButton({ lookup = true; vm.libLookup(a) }) { Icon(FluentIcons.Search, S(R.string.get_track_info)) }
+                IconButton({ editing = true }) { Icon(FluentIcons.Edit, S(R.string.edit_track_info)) }
+                IconButton({ vm.showAlbumMenu(a, vm.orderFor(a.key)) }) { Icon(FluentIcons.MoreVertical, S(R.string.more_options)) }
             }
         }
     }
@@ -1886,9 +1872,9 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
         Column(Modifier.fillMaxWidth().padding(horizontal = if (land) 16.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             ArtImage(a.key, a.first.uri, a.first.coverUri, artMod, 16.dp)
             Spacer(Modifier.height(20.dp))
-            Text(a.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(a.title, style = FluentTheme.typography.title2, textAlign = TextAlign.Center)
             Text(
-                a.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                a.artist, style = FluentTheme.typography.body1Strong, color = FluentTheme.colors.brandForeground1,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.libPush("artist:" + a.artist) }.padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
@@ -1896,7 +1882,7 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     (if (a.year.isNotEmpty()) a.year + S(R.string.separator) else "") + countText(a.tracks),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             Row(Modifier.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1913,7 +1899,7 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
             if (multiDisc) {
                 item(key = "disc:$disc") {
                     Text(
-                        "Disc $disc", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        "Disc $disc", style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp),
                     )
                 }
@@ -2031,12 +2017,12 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(S(R.string.get_track_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text(S(R.string.get_track_info), style = FluentTheme.typography.title2, modifier = Modifier.weight(1f))
                     TextButton(onDismiss) { Text(S(R.string.close)) }
                 }
                 Text(
                     S(R.string.finds_matching_cds_by_song, n),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             item {
@@ -2058,7 +2044,7 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     UTonalButton(search, enabled = !vm.libSearching && (album.isNotBlank() || artist.isNotBlank())) {
-                        Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
+                        Icon(FluentIcons.Search, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text(S(R.string.search_by_name))
                     }
@@ -2066,7 +2052,7 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
                 }
                 if (vm.libSearching || vm.libApplying) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 if (vm.libMessage.isNotEmpty()) {
-                    Text(vm.libMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(vm.libMessage, style = FluentTheme.typography.caption1, modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
             items(vm.libCandidates) { c ->

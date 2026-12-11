@@ -1,7 +1,6 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
@@ -19,9 +18,9 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.NavigationRail
-import androidx.compose.material3.NavigationRailItem
-import androidx.compose.material3.ScaffoldDefaults
+import com.uyatame.ucrt.fluent.NavigationRail
+import com.uyatame.ucrt.fluent.NavigationRailItem
+import com.uyatame.ucrt.fluent.ScaffoldDefaults
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
@@ -46,42 +45,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconToggleButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SnackbarDuration
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.FilledIconButton
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.FilledTonalIconButton
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.IconToggleButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.RadioButton
+import com.uyatame.ucrt.fluent.Scaffold
+import com.uyatame.ucrt.fluent.SegmentedButton
+import com.uyatame.ucrt.fluent.SegmentedButtonDefaults
+import com.uyatame.ucrt.fluent.SingleChoiceSegmentedButtonRow
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.SnackbarDuration
+import com.uyatame.ucrt.fluent.SnackbarHost
+import com.uyatame.ucrt.fluent.SnackbarResult
+import com.uyatame.ucrt.fluent.SnackbarHostState
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Switch
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -135,56 +123,38 @@ fun AppTheme(
 ) {
     val dark = when (mode) { 1 -> false; 2 -> true; else -> isSystemInDarkTheme() }
     val ctx = LocalContext.current
-    val scheme = if (dynamic && android.os.Build.VERSION.SDK_INT >= 31) {
-        if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
-    } else if (seed != 0) {
-        remember(seed, dark) { ThemeColors.scheme(seed, dark) }
+    // ブランドの色(Fluent 2 の Brand ramp)。ダイナミックカラーなら壁紙から決まるシステムの色、そうでなければテーマの色
+    val colors = if (dynamic && android.os.Build.VERSION.SDK_INT >= 31) {
+        val a1 = ctx.getColor(android.R.color.system_accent1_500)
+        val a3 = ctx.getColor(android.R.color.system_accent3_500)
+        remember(a1, a3, dark) {
+            com.uyatame.ucrt.fluent.FluentColors.of(ThemeColors.brandRamp(a1), ThemeColors.brandRamp(a3), dark)
+        }
     } else {
-        if (dark) darkColorScheme() else lightColorScheme()
+        remember(seed, dark) { ThemeColors.colors(seed, dark) }
     }
     // 文字の色を選んでいれば、本文の文字と、控えめな文字(説明など。背景の色に少し寄せる)をその色にする
-    val withText = if (text == 0) scheme else remember(scheme, text) {
+    val withText = if (text == 0) colors else remember(colors, text) {
         val c = androidx.compose.ui.graphics.Color(text)
-        scheme.copy(
-            onBackground = c, onSurface = c,
-            onSurfaceVariant = androidx.compose.ui.graphics.lerp(c, scheme.surface, 0.3f),
+        colors.copy(
+            foreground1 = c,
+            foreground2 = androidx.compose.ui.graphics.lerp(c, colors.background1, 0.3f),
+            foreground3 = androidx.compose.ui.graphics.lerp(c, colors.background1, 0.45f),
         )
     }
-    // リキッドグラス: メニュー・ダイアログ・シートの面を少し透かす(後ろの壁紙の色がにじむ。読みにくくならない程度に)
+    // リキッドグラス: メニュー・ダイアログ・シートなどの面を少し透かす(後ろの壁紙の色がにじむ。読みにくくならない程度に)
     val glassy = if (!glass) withText else remember(withText) {
         withText.copy(
-            surfaceContainer = withText.surfaceContainer.copy(alpha = 0.90f),
-            surfaceContainerHigh = withText.surfaceContainerHigh.copy(alpha = 0.92f),
-            surfaceContainerLow = withText.surfaceContainerLow.copy(alpha = 0.93f),
-            surfaceContainerHighest = withText.surfaceContainerHighest.copy(alpha = 0.70f),
+            background2 = withText.background2.copy(alpha = 0.93f),
+            background3 = withText.background3.copy(alpha = 0.90f),
+            background4 = withText.background4.copy(alpha = 0.92f),
+            background5 = withText.background5.copy(alpha = 0.70f),
         )
     }
-    // テーマの角の丸み(-1 なら標準のまま)
-    val shapes = if (corner < 0) MaterialTheme.shapes else remember(corner) {
-        val c = corner.toFloat()
-        androidx.compose.material3.Shapes(
-            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape((c * 0.35f).dp),
-            small = androidx.compose.foundation.shape.RoundedCornerShape((c * 0.55f).dp),
-            medium = androidx.compose.foundation.shape.RoundedCornerShape((c * 0.75f).dp),
-            large = androidx.compose.foundation.shape.RoundedCornerShape(c.dp),
-            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape((c * 1.6f).dp),
-        )
-    }
-    // テーマの見出しの太さ(画面の見出し・カードの見出しなど)
-    val w = ui.headlineWeight
-    val typography = if (w == 400) MaterialTheme.typography else remember(w) {
-        val t = androidx.compose.material3.Typography()
-        val fw = androidx.compose.ui.text.font.FontWeight(w)
-        val fw2 = androidx.compose.ui.text.font.FontWeight((w - 100).coerceAtLeast(500))
-        t.copy(
-            displaySmall = t.displaySmall.copy(fontWeight = fw),
-            headlineLarge = t.headlineLarge.copy(fontWeight = fw),
-            headlineMedium = t.headlineMedium.copy(fontWeight = fw),
-            headlineSmall = t.headlineSmall.copy(fontWeight = fw),
-            titleLarge = t.titleLarge.copy(fontWeight = fw2),
-        )
-    }
-    MaterialTheme(colorScheme = glassy, shapes = shapes, typography = typography) {
+    // テーマの角の丸み(-1 なら Fluent の標準のまま)と、見出しの太さ
+    val corners = remember(corner) { com.uyatame.ucrt.fluent.FluentCorners.scaled(corner) }
+    val typography = remember(ui.headlineWeight) { com.uyatame.ucrt.fluent.FluentTypography().withHeadlineWeight(ui.headlineWeight) }
+    com.uyatame.ucrt.fluent.FluentTheme(glassy, typography, corners, glass) {
         androidx.compose.runtime.CompositionLocalProvider(LocalUiTheme provides ui, content = content)
     }
 }
@@ -198,6 +168,11 @@ fun App(vm: MainViewModel) {
     AppTheme(
         s.themeMode, s.dynamicColor && ut.seed == 0, if (ut.seed != 0) ut.seed else s.themeColor, s.textColor, s.appearance == 1 || ut.glass, ut.corner, ut,
     ) {
+        // 最初の設定の案内(入れたばかりのとき・ヘルプから開き直したとき)
+        if (vm.showSetup) {
+            SetupScreen(vm, s)
+            return@AppTheme
+        }
         val view = LocalView.current
         val keep = vm.busy && s.keepScreenOn
         DisposableEffect(keep) {
@@ -210,12 +185,13 @@ fun App(vm: MainViewModel) {
             onDispose {}
         }
         // 窓の地の色もテーマの色にする(バーを隠したり出したりする間に、白い余白が見えないように)
-        val bg = MaterialTheme.colorScheme.background
+        val bg = FluentTheme.colors.background1
         androidx.compose.runtime.SideEffect {
             (view.context as? android.app.Activity)?.window?.decorView?.setBackgroundColor(bg.toArgb())
         }
         // 下のメニューに出す画面(設定で選ぶ)。始めは、出している最初の画面
-        val navShown = NavTabs.parse(s.navTabs)
+        // (使わない機能の画面は、下のメニューにも出さない)
+        val navShown = NavTabs.parse(s.navTabs).filter { t -> Features.ofNavTab(t)?.let { s.featureOn(it) } ?: true }.toSet()
         val navIds = buildList {
             if (NavTabs.LIBRARY in navShown) add(0)
             if (NavTabs.DISC in navShown) add(1)
@@ -224,6 +200,10 @@ fun App(vm: MainViewModel) {
             if (NavTabs.AGING in navShown) add(TAB_AGING)
         }
         var tab by rememberSaveable { mutableIntStateOf(navIds.firstOrNull() ?: 2) }
+        // 開いている画面の機能を使わないことにしたら、最初の画面へ戻る
+        val tabOff = (tab == TAB_STREAMING && !s.featureOn(Features.STREAMING)) || (tab == TAB_UPSAMPLE && !s.featureOn(Features.UPSAMPLE)) ||
+            (tab == TAB_AGING && !s.featureOn(Features.AGING))
+        LaunchedEffect(tabOff) { if (tabOff) tab = navIds.firstOrNull() ?: 2 }
         var settingsPage by rememberSaveable { mutableIntStateOf(0) }
         var showPlayer by rememberSaveable { mutableStateOf(false) }
         var showSpotifyPlayer by rememberSaveable { mutableStateOf(false) }
@@ -326,7 +306,7 @@ fun App(vm: MainViewModel) {
             }
         } + (if (isHome) listOf(Triple(AppIcons.Apps, S(R.string.apps), TAB_APPS)) else emptyList()) + listOf(
             // 設定は常に出す(メニューに出していない画面は、設定から開く)
-            Triple(Icons.Filled.Settings, S(R.string.settings), 2),
+            Triple(FluentIcons.Settings, S(R.string.settings), 2),
         )
         // リキッドグラス: 下のタブとミニプレーヤーなどを、中身の上に浮かぶガラスにする
         val glass = s.appearance == 1 || ut.glass
@@ -335,11 +315,11 @@ fun App(vm: MainViewModel) {
         val barsDp = with(LocalDensity.current) { barsPx.toDp() }
         CompositionLocalProvider(LocalTablet provides tablet, LocalShowArt provides s.listArt, LocalTrackArt provides s.trackArt, LocalGlass provides glass,
             LocalGlassStyle provides GlassStyle(s.glassOpacity / 100f, if (s.glassTint == 0) null else Color(s.glassTint))) {
-        val sch = MaterialTheme.colorScheme
-        val darkUi = sch.surface.luminance() < 0.5f
+        val sch = FluentTheme.colors
+        val darkUi = sch.background1.luminance() < 0.5f
         Box(
             Modifier.fillMaxSize().then(
-                if (glass) Modifier.glassWallpaper(sch.primary, sch.tertiary, sch.secondary, sch.background, darkUi) else Modifier,
+                if (glass) Modifier.glassWallpaper(sch.brandForeground1, sch.paletteForeground, sch.brandForegroundTint, sch.background1, darkUi) else Modifier,
             ),
         ) {
         Row(Modifier.fillMaxSize()) {
@@ -352,24 +332,24 @@ fun App(vm: MainViewModel) {
             ) { GlassRail(tabs, tab, onTab) }
         } else if (land) {
             // 左のレールの色は、テーマの下のタブに合わせる(floating は暗い面、line は平らな面と右の線)
-            val rs = MaterialTheme.colorScheme
-            val railLine = rs.outline
+            val rs = FluentTheme.colors
+            val railLine = rs.stroke1
             val railColors = when (ut.nav) {
-                "floating" -> androidx.compose.material3.NavigationRailItemDefaults.colors(
-                    selectedIconColor = rs.inverseSurface, selectedTextColor = rs.inverseOnSurface, indicatorColor = rs.inversePrimary,
-                    unselectedIconColor = rs.inverseOnSurface.copy(alpha = 0.75f), unselectedTextColor = rs.inverseOnSurface.copy(alpha = 0.75f),
+                "floating" -> com.uyatame.ucrt.fluent.NavigationRailItemDefaults.colors(
+                    selectedIconColor = rs.backgroundDarkStatic, selectedTextColor = rs.foregroundLightStatic, indicatorColor = rs.brandBackground1,
+                    unselectedIconColor = rs.foregroundLightStatic.copy(alpha = 0.75f), unselectedTextColor = rs.foregroundLightStatic.copy(alpha = 0.75f),
                 )
-                "line" -> androidx.compose.material3.NavigationRailItemDefaults.colors(
-                    selectedIconColor = rs.primary, selectedTextColor = rs.onBackground, indicatorColor = Color.Transparent,
+                "line" -> com.uyatame.ucrt.fluent.NavigationRailItemDefaults.colors(
+                    selectedIconColor = rs.brandForeground1, selectedTextColor = rs.foreground1, indicatorColor = Color.Transparent,
                 )
-                else -> androidx.compose.material3.NavigationRailItemDefaults.colors()
+                else -> com.uyatame.ucrt.fluent.NavigationRailItemDefaults.colors()
             }
             NavigationRail(
                 Modifier.fillMaxHeight().then(
                     if (ut.nav == "line") Modifier.railLine(railLine)
                     else Modifier,
                 ),
-                containerColor = when (ut.nav) { "floating" -> rs.inverseSurface; "line" -> rs.background; else -> rs.surfaceContainer },
+                containerColor = when (ut.nav) { "floating" -> rs.backgroundDarkStatic; "line" -> rs.background1; else -> rs.background3 },
                 windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
                     .only(WindowInsetsSides.Vertical + WindowInsetsSides.Start),
             ) {
@@ -383,9 +363,9 @@ fun App(vm: MainViewModel) {
         Scaffold(
             modifier = Modifier.weight(1f),
             // リキッドグラスでは、後ろの壁紙を見せる
-            containerColor = if (glass) Color.Transparent else MaterialTheme.colorScheme.background,
+            containerColor = if (glass) Color.Transparent else FluentTheme.colors.background1,
             // 透明の背景からは文字の色が決まらず黒になってしまう(ダークモードで見えない)ので、背景の上の文字の色を指定する
-            contentColor = MaterialTheme.colorScheme.onBackground,
+            contentColor = FluentTheme.colors.foreground1,
             // 全画面の再生画面を出している間は、お知らせをその上に出す(下の重ね書きを参照)
             snackbarHost = { if (!playerOverlay) SnackbarHost(snackHost, if (glass) Modifier.padding(bottom = barsDp) else Modifier) },
             // 横向き: 左の端はレールが受け持つので、中身は上・右・下だけ避ける
@@ -430,7 +410,7 @@ fun App(vm: MainViewModel) {
                 // テーマ: 背景の上の方をテーマの色で薄く染める
                 val tint = if (ut.background == "tint") {
                     androidx.compose.ui.graphics.Brush.verticalGradient(
-                        0f to MaterialTheme.colorScheme.primary.copy(alpha = 0.10f), 0.45f to Color.Transparent,
+                        0f to FluentTheme.colors.brandForeground1.copy(alpha = 0.10f), 0.45f to Color.Transparent,
                     )
                 } else null
                 Box(Modifier.fillMaxSize().then(if (tint != null) Modifier.background(tint) else Modifier)) {
@@ -593,20 +573,26 @@ fun ScreenHeader(title: String, actions: @Composable RowScope.() -> Unit = {}) {
 @Composable
 fun PageHeader(title: String, onBack: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
-        Text(title, style = MaterialTheme.typography.titleLarge)
+        IconButton(onBack) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
+        Text(title, style = FluentTheme.typography.title2)
     }
 }
 
 @Composable
-fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+fun Section(title: String, help: String? = null, content: @Composable ColumnScope.() -> Unit) {
     UCard(Modifier.fillMaxWidth()) {
         val flat = LocalUiTheme.current.card == "flat" && !LocalGlass.current
         Column(
             Modifier.padding(horizontal = if (flat) 4.dp else 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            SectionTitle(title)
+            // 見出しの横に、言葉の説明を開くボタン(help があるとき)
+            if (help != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { SectionTitle(title) }
+                    HelpButton(help)
+                }
+            } else SectionTitle(title)
             content()
         }
     }
@@ -619,9 +605,9 @@ fun SwitchRow(title: String, desc: String?, checked: Boolean, onChange: (Boolean
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = FluentTheme.typography.body1)
             if (desc != null) {
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
             }
         }
         Switch(checked, onChange)
@@ -640,11 +626,11 @@ fun IntSlider(
     var v by remember(value) { mutableFloatStateOf(value.toFloat()) }
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-            Text(label(v.roundToInt()), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(title, style = FluentTheme.typography.body1, modifier = Modifier.weight(1f))
+            Text(label(v.roundToInt()), style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1)
         }
         if (desc != null) {
-            Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         }
         Slider(
             value = v,
@@ -658,7 +644,7 @@ fun IntSlider(
 @Composable
 fun Segmented(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = FluentTheme.typography.body1)
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             options.forEachIndexed { i, label ->
                 SegmentedButton(
@@ -674,14 +660,14 @@ fun Segmented(title: String, options: List<String>, selected: Int, onSelect: (In
 @Composable
 fun ChoiceList(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Column {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = FluentTheme.typography.body1)
         options.forEachIndexed { i, o ->
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { onSelect(i) },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 RadioButton(selected == i, { onSelect(i) })
-                Text(o, style = MaterialTheme.typography.bodyMedium)
+                Text(o, style = FluentTheme.typography.body2)
             }
         }
     }
@@ -698,16 +684,16 @@ fun QualityOptions(vm: MainViewModel, s: AppSettings) {
             ) {
                 RadioButton(cur == i, { vm.setPreset(p) })
                 Column(Modifier.weight(1f)) {
-                    Text(p.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(p.desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(p.title, style = FluentTheme.typography.body1)
+                    Text(p.desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
             }
         }
         if (cur < 0) {
             Text(
                 S(R.string.custom_change_in_advanced_settings, s.qualityLabel()),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                style = FluentTheme.typography.caption1,
+                color = FluentTheme.colors.brandForeground1,
                 modifier = Modifier.padding(start = 12.dp, top = 4.dp),
             )
         }
@@ -722,16 +708,16 @@ fun EmptyState(icon: ImageVector, title: String, body: String, action: String? =
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Box(
-            Modifier.size(104.dp).clip(themedTileShape(CircleShape)).background(MaterialTheme.colorScheme.secondaryContainer),
+            Modifier.size(104.dp).clip(themedTileShape(CircleShape)).background(FluentTheme.colors.brandBackgroundTint),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(icon, null, Modifier.size(52.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+            Icon(icon, null, Modifier.size(52.dp), tint = FluentTheme.colors.brandForegroundTint)
         }
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(title, style = FluentTheme.typography.title2, textAlign = TextAlign.Center)
         if (body.isNotEmpty()) {
             Text(
-                body, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                body, style = FluentTheme.typography.body2, textAlign = TextAlign.Center,
+                color = FluentTheme.colors.foreground2,
             )
         }
         if (action != null && onAction != null) UTonalButton(onAction) { Text(action) }
@@ -743,7 +729,7 @@ fun CoverBox(img: ImageBitmap?, modifier: Modifier, corner: Dp = 8.dp, themed: B
     // テーマでジャケットの角を決めていれば、その丸みにする(再生画面の大きなジャケットは、再生画面の設定のまま)
     val c = if (themed) themedCorner(corner) else corner
     Box(
-        modifier.clip(RoundedCornerShape(c)).background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier.clip(RoundedCornerShape(c)).background(FluentTheme.colors.background5),
         contentAlignment = Alignment.Center,
     ) {
         if (img != null) {
@@ -752,7 +738,7 @@ fun CoverBox(img: ImageBitmap?, modifier: Modifier, corner: Dp = 8.dp, themed: B
             val r = img.width.toFloat() / img.height.coerceAtLeast(1)
             Image(img, null, Modifier.fillMaxSize(), contentScale = if (r in 0.8f..1.25f) ContentScale.Crop else ContentScale.Fit)
         } else {
-            Icon(AppIcons.Album, null, Modifier.fillMaxSize(0.45f), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(AppIcons.Album, null, Modifier.fillMaxSize(0.45f), tint = FluentTheme.colors.foreground2)
         }
     }
 }
@@ -829,7 +815,7 @@ fun RipBar(vm: MainViewModel, onOpen: () -> Unit) {
     val eta = if (p > 0.03f && vm.ripStartMs > 0) ((elapsed / p) * (1 - p)).toLong() else -1L
     var confirmCancel by remember { mutableStateOf(false) }
     if (confirmCancel) {
-        androidx.compose.material3.AlertDialog(
+        com.uyatame.ucrt.fluent.AlertDialog(
             onDismissRequest = { confirmCancel = false },
             title = { Text(S(R.string.stop_ripping)) },
             text = {
@@ -841,7 +827,7 @@ fun RipBar(vm: MainViewModel, onOpen: () -> Unit) {
             dismissButton = { TextButton({ confirmCancel = false }) { Text(S(R.string.continue_label)) } },
         )
     }
-    BarSurface(onOpen, MaterialTheme.colorScheme.primaryContainer) {
+    BarSurface(onOpen, FluentTheme.colors.brandBackgroundTint) {
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(AppIcons.Download, null, Modifier.size(20.dp))
@@ -849,11 +835,11 @@ fun RipBar(vm: MainViewModel, onOpen: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         vm.busyTitle(),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = FluentTheme.typography.body2Strong,
                     )
                     Text(
                         "${(p * 100).toInt()}%" + if (eta >= 0) S(R.string.about_left, fmtMs(eta)) else "",
-                        style = MaterialTheme.typography.bodySmall,
+                        style = FluentTheme.typography.caption1,
                     )
                 }
                 TextButton({ confirmCancel = true }) { Text(S(R.string.stop)) }
@@ -908,18 +894,18 @@ fun MiniPlayer(vm: MainViewModel, onOpen: () -> Unit) {
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            cur.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+                            cur.title, style = FluentTheme.typography.body2Strong, maxLines = 1, softWrap = false,
                             modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2000, repeatDelayMillis = 3000),
                         )
                         Text(
                             (if (p.isCd) S(R.string.cd) else "") + cur.artist,
-                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.72f),
+                            style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = com.uyatame.ucrt.fluent.LocalContentColor.current.copy(alpha = 0.72f),
                         )
                     }
                 }
                 IconButton({ p.toggle() }) {
-                    Icon(if (p.isPlaying) AppIcons.Pause else Icons.Filled.PlayArrow, if (p.isPlaying) S(R.string.pause) else S(R.string.play))
+                    Icon(if (p.isPlaying) AppIcons.Pause else FluentIcons.Play, if (p.isPlaying) S(R.string.pause) else S(R.string.play))
                 }
                 IconButton({ p.next() }) { Icon(AppIcons.SkipNext, S(R.string.next_track)) }
             }

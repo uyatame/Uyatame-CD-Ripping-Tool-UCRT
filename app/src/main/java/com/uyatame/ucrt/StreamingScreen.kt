@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -14,14 +15,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Switch
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,10 +56,15 @@ fun StreamingScreen(
     onSpotifyOpen: (Boolean) -> Unit,
     onOpenSpotifyPlayer: () -> Unit,
 ) {
+    var airplayOpen by remember { mutableStateOf(false) }
     if (spotifyOpen && s.spotifyEnabled) {
         // Spotify の画面の中のページを戻りきったら、ストリーミングのトップへ
         BackHandler(enabled = sp.stack.isEmpty()) { onSpotifyOpen(false) }
         SpotifyScreen(sp, onBack = { sp.home(); onSpotifyOpen(false) }) { if (vm.player.isPlaying) vm.player.pause() }
+        return
+    }
+    if (airplayOpen && s.airplayEnabled) {
+        AirPlayDetailScreen(vm, s) { airplayOpen = false }
         return
     }
     WideCenter {
@@ -75,7 +83,7 @@ fun StreamingScreen(
                 Text(
                     if (s.externalMedia && ExternalMedia.permitted) S(R.string.streaming_nothing_playing)
                     else S(R.string.streaming_allow_to_show),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                 )
             }
             // ---- サービスごとの機能 ----
@@ -91,7 +99,20 @@ fun StreamingScreen(
                 )
                 Text(
                     S(R.string.streaming_spotify_note),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                )
+                ServiceRow(
+                    "AirPlay", S(R.string.streaming_airplay_desc),
+                    enabled = s.airplayEnabled,
+                    onToggle = { on ->
+                        vm.set(Keys.airplayEnabled, on)
+                        if (!on) airplayOpen = false
+                    },
+                    onOpen = { airplayOpen = true },
+                )
+                Text(
+                    S(R.string.streaming_airplay_note),
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             // ---- ほかの音楽アプリの表示・操作(通知へのアクセス) ----
@@ -107,23 +128,23 @@ private fun ServiceRow(title: String, desc: String, enabled: Boolean, onToggle: 
     val shape = RoundedCornerShape(themedCorner(16.dp))
     Surface(
         shape = shape,
-        color = if (enabled) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = if (enabled) FluentTheme.colors.brandBackgroundTint else FluentTheme.colors.background4,
         modifier = Modifier.fillMaxWidth().clip(shape).clickable(enabled = enabled, onClick = onOpen),
     ) {
         Row(Modifier.padding(start = 16.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(AppIcons.Cloud, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+            Icon(AppIcons.Cloud, null, Modifier.size(28.dp), tint = FluentTheme.colors.brandForeground1)
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                Text(title, style = FluentTheme.typography.body1Strong)
                 Text(
                     if (enabled) S(R.string.streaming_tap_to_open) else desc,
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             Switch(enabled, onToggle)
             if (enabled) {
                 Spacer(Modifier.width(4.dp))
-                Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
+                Icon(FluentIcons.ChevronRight, null)
             }
         }
     }

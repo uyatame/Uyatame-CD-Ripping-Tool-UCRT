@@ -1,7 +1,6 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -12,15 +11,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -39,7 +36,7 @@ import com.uyatame.ucrt.data.outputMode
 import com.uyatame.ucrt.player.usb.UsbDac
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.RadioButton
+import com.uyatame.ucrt.fluent.RadioButton
 import androidx.compose.ui.draw.clip
 import com.uyatame.ucrt.player.AudioEngine
 import com.uyatame.ucrt.player.EqBands
@@ -55,7 +52,7 @@ private fun db(v: Float): String {
 @Composable
 fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
     val mode = s.outputMode
-    Section(S(R.string.usb_dac_direct_output)) {
+    Section(S(R.string.usb_dac_direct_output), help = "usb_direct") {
         SwitchRow(
             S(R.string.use_usb_dac_direct_output),
             S(R.string.controls_usb_dac_directly_with),
@@ -64,18 +61,18 @@ fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
         if (mode == 2) {
             // 使用の許可をもう一度求める(許可の画面が出なかった・断ってしまったとき)
             UOutlinedButton({ vm.requestUsbPermission() }) { Text(S(R.string.usb_request_permission)) }
-            Text(S(R.string.usb_request_permission_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(S(R.string.usb_request_permission_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         }
         // 抜き差ししたときに近い動作で、DAC の接続を解除する(Android に返して、USB でリセットする)
         if (vm.usbDacPresent) {
             UOutlinedButton({ vm.disconnectUsbDac() }) { Text(S(R.string.disconnect_usb_dac)) }
-            Text(S(R.string.disconnect_usb_dac_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(S(R.string.disconnect_usb_dac_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         }
         val st = AudioEngine.outputStatus
         if (mode != 0 && st.isNotEmpty()) {
             Text(
-                st, style = MaterialTheme.typography.bodySmall,
-                color = if (AudioEngine.bitPerfectActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                st, style = FluentTheme.typography.caption1,
+                color = if (AudioEngine.bitPerfectActive) FluentTheme.colors.brandForeground1 else FluentTheme.colors.dangerForeground1,
             )
         }
         if (mode == 2) {
@@ -83,7 +80,7 @@ fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
                 mutableFloatStateOf((if (s.usbVolume < 0) UsbDac.volume() else s.usbVolume).toFloat())
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(S(R.string.dac_volume), style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(84.dp))
+                Text(S(R.string.dac_volume), style = FluentTheme.typography.caption1Strong, modifier = Modifier.width(84.dp))
                 Slider(
                     value = vol,
                     onValueChange = {
@@ -94,7 +91,7 @@ fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
                     valueRange = 0f..100f,
                     modifier = Modifier.weight(1f),
                 )
-                Text("${vol.roundToInt()}", style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(36.dp), textAlign = TextAlign.End)
+                Text("${vol.roundToInt()}", style = FluentTheme.typography.caption1Strong, modifier = Modifier.width(36.dp), textAlign = TextAlign.End)
             }
             Text(
                 if (UsbDac.active && !UsbDac.hwVolume) {
@@ -102,7 +99,7 @@ fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
                 } else {
                     S(R.string.adjusts_dacs_hardware_volume_directly)
                 },
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
         }
         if (mode == 2) {
@@ -111,7 +108,7 @@ fun BitPerfectPanel(vm: MainViewModel, s: AppSettings) {
             }
             Text(
                 S(R.string.for_details_see_settings_log),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
         }
     }
@@ -127,7 +124,7 @@ fun DacKeepAliveSection(vm: MainViewModel, s: AppSettings) {
     // 出力先を選んで無音を流すので、出力先を選べない Android 5.x では使えない
     if (android.os.Build.VERSION.SDK_INT < 23) {
         Section(S(R.string.dac_keepalive)) {
-            Text(S(R.string.needs_android_6), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(S(R.string.needs_android_6), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         }
         return
     }
@@ -147,8 +144,8 @@ fun DacKeepAliveSection(vm: MainViewModel, s: AppSettings) {
                     UsbDac.active -> S(R.string.dac_keepalive_direct)
                     else -> S(R.string.dac_keepalive_waiting)
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (keep.activeDevice.isNotEmpty()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1,
+                color = if (keep.activeDevice.isNotEmpty()) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
             )
         }
     }
@@ -157,7 +154,7 @@ fun DacKeepAliveSection(vm: MainViewModel, s: AppSettings) {
 /** DAR(PCM の曲を高い周波数の PCM や DSD にして DAC へ送る) */
 @Composable
 fun DarPanel(vm: MainViewModel, s: AppSettings) {
-    Section(S(R.string.dar_upsampling_dsd_conversion)) {
+    Section(S(R.string.dar_upsampling_dsd_conversion), help = "dar") {
         val options = listOf(
             S(R.string.off) to
                 S(R.string.sends_source_unaltered_bit_perfect),
@@ -173,13 +170,13 @@ fun DarPanel(vm: MainViewModel, s: AppSettings) {
             ) {
                 RadioButton(s.darMode == i, { vm.set(Keys.darMode, i) })
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge)
-                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(title, style = FluentTheme.typography.body1)
+                    Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
             }
         }
         if (s.darMode == 1) {
-            Text(S(R.string.maximum_rate_multiple_of_44), style = MaterialTheme.typography.labelLarge)
+            Text(S(R.string.maximum_rate_multiple_of_44), style = FluentTheme.typography.body2Strong)
             val labels = listOf(
                 S(R.string.dac_maximum), "×2 (88.2 / 96k)", "×4 (176.4 / 192k)", "×8 (352.8 / 384k)", "×16 (705.6 / 768k)",
             )
@@ -194,11 +191,11 @@ fun DarPanel(vm: MainViewModel, s: AppSettings) {
                 s.darInteger,
             ) { vm.set(Keys.darInteger, it) }
             AudioEngine.darWarn.takeIf { it.isNotEmpty() }?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(it, style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
             }
         }
         if (s.darMode == 2) {
-            Text(S(R.string.dsd_rate), style = MaterialTheme.typography.labelLarge)
+            Text(S(R.string.dsd_rate), style = FluentTheme.typography.body2Strong)
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("DSD64", "DSD128", "DSD256").forEachIndexed { i, l ->
                     FilterChip(s.darDsd == i, { vm.set(Keys.darDsd, i) }, label = { Text(l) })
@@ -206,14 +203,14 @@ fun DarPanel(vm: MainViewModel, s: AppSettings) {
             }
             Text(
                 S(R.string.if_dac_doesnt_support_selected),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
             SwitchRow(S(R.string.dar_dsd_48k_family), S(R.string.dar_dsd_48k_family_desc), s.darDsd48) { vm.set(Keys.darDsd48, it) }
         }
         Text(
             S(R.string.dar_applies_to_pcm_tracks),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (s.darMode != 0 && (s.sourceDirect || (s.darMode == 2 && s.outputMode != 2))) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1,
+            color = if (s.darMode != 0 && (s.sourceDirect || (s.darMode == 2 && s.outputMode != 2))) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
         )
     }
 }
@@ -227,12 +224,12 @@ fun ReplayGainPanel(vm: MainViewModel, s: AppSettings) {
             Segmented(S(R.string.rg_based_on), listOf(S(R.string.rg_track), S(R.string.rg_album)), s.rgMode) { vm.set(Keys.rgMode, it) }
             Text(
                 S(R.string.rg_album_keeps_differences),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
             // 動かしている間は手元の値で見せ、指を離したら保存する(動かすたびに保存すると、設定を何度も書き直して重い)
             var pre by remember(s.rgPreamp) { mutableIntStateOf(s.rgPreamp) }
-            Text(S(R.string.rg_preamp, (if (pre > 0) "+" else "") + pre), style = MaterialTheme.typography.labelLarge)
-            androidx.compose.material3.Slider(
+            Text(S(R.string.rg_preamp, (if (pre > 0) "+" else "") + pre), style = FluentTheme.typography.body2Strong)
+            com.uyatame.ucrt.fluent.Slider(
                 value = pre.toFloat(),
                 onValueChange = { pre = it.roundToInt() },
                 onValueChangeFinished = { vm.set(Keys.rgPreamp, pre) },
@@ -242,8 +239,8 @@ fun ReplayGainPanel(vm: MainViewModel, s: AppSettings) {
         }
         Text(
             S(R.string.rg_notes),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (s.rgEnabled && s.sourceDirect) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1,
+            color = if (s.rgEnabled && s.sourceDirect) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
         )
     }
     ReplayGainAnalysisPanel(vm)
@@ -252,14 +249,14 @@ fun ReplayGainPanel(vm: MainViewModel, s: AppSettings) {
 /** ライブラリの曲をまとめて解析して、ReplayGain の値を求める */
 @Composable
 private fun ReplayGainAnalysisPanel(vm: MainViewModel) {
-    Section(S(R.string.rg_analysis)) {
+    Section(S(R.string.rg_analysis), help = "replaygain") {
         val total = remember(vm.albums) { vm.albums.sumOf { it.tracks.size } }
-        Text(S(R.string.rg_analyzed_count, RgCount.n, total), style = MaterialTheme.typography.bodyMedium)
+        Text(S(R.string.rg_analyzed_count, RgCount.n, total), style = FluentTheme.typography.body2)
         if (vm.rgAnalyzing) {
             UProgress(progress = { vm.rgProgress }, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp))
             Text(
                 "${(vm.rgProgress * 100).roundToInt()}%" + S(R.string.separator) + vm.rgStatus,
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1,
             )
             UOutlinedButton({ vm.cancelReplayGainAnalysis() }) { Text(S(R.string.cancel)) }
         } else {
@@ -269,14 +266,14 @@ private fun ReplayGainAnalysisPanel(vm: MainViewModel) {
                 TextButton({ vm.clearAnalyzedReplayGain() }, enabled = RgCount.n > 0) { Text(S(R.string.rg_clear_analyzed)) }
             }
         }
-        Text(S(R.string.rg_analysis_notes), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(S(R.string.rg_analysis_notes), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
     }
 }
 
 /** DSD(DSF / DFF)の再生方法 */
 @Composable
 fun DsdPanel(vm: MainViewModel, s: AppSettings) {
-    Section(S(R.string.dsd_playback)) {
+    Section(S(R.string.dsd_playback), help = "dop") {
         val options = listOf(
             S(R.string.auto_native_dsd_dop_pcm) to
                 S(R.string.uses_native_dsd_when_possible),
@@ -292,14 +289,14 @@ fun DsdPanel(vm: MainViewModel, s: AppSettings) {
             ) {
                 RadioButton(s.dsdMode == i, { vm.set(Keys.dsdMode, i) })
                 Column(Modifier.weight(1f)) {
-                    Text(title, style = MaterialTheme.typography.bodyLarge)
-                    Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(title, style = FluentTheme.typography.body1)
+                    Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
             }
         }
         Text(
             S(R.string.native_dsd_and_dop_are),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
         )
         SwitchRow(
             S(R.string.swap_native_dsd_byte_order),
@@ -321,16 +318,16 @@ fun AudioSettingsSheet(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit)
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (page == SoundPage.MAIN) {
-                Text(SoundPage.title(page), style = MaterialTheme.typography.titleLarge)
+                Text(SoundPage.title(page), style = FluentTheme.typography.title2)
                 SoundMain(vm, s) { page = it }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.IconButton({ page = SoundPage.MAIN }) {
-                        androidx.compose.material3.Icon(
-                            androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back),
+                    com.uyatame.ucrt.fluent.IconButton({ page = SoundPage.MAIN }) {
+                        com.uyatame.ucrt.fluent.Icon(
+                            com.uyatame.ucrt.fluent.FluentIcons.ArrowLeft, S(R.string.back),
                         )
                     }
-                    Text(SoundPage.title(page), style = MaterialTheme.typography.titleLarge)
+                    Text(SoundPage.title(page), style = FluentTheme.typography.title2)
                 }
                 SoundSubPage(vm, s, page)
             }
@@ -372,24 +369,24 @@ fun OutputDeviceSheet(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) 
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (current != null) {
-                Text(S(R.string.current_output), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                androidx.compose.material3.Surface(
-                    color = MaterialTheme.colorScheme.secondaryContainer,
+                Text(S(R.string.current_output), style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
+                com.uyatame.ucrt.fluent.Surface(
+                    color = FluentTheme.colors.brandBackgroundTint,
                     shape = RoundedCornerShape(themedCorner(16.dp)),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                        androidx.compose.material3.Icon(outputIcon(current.kind), null, Modifier.padding(end = 16.dp))
+                        com.uyatame.ucrt.fluent.Icon(outputIcon(current.kind), null, Modifier.padding(end = 16.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(current.name, style = MaterialTheme.typography.titleMedium)
-                            if (current.detail.isNotEmpty()) Text(current.detail, style = MaterialTheme.typography.bodySmall)
-                            if (current.spec.isNotEmpty()) Text(current.spec, style = MaterialTheme.typography.bodySmall)
+                            Text(current.name, style = FluentTheme.typography.body1Strong)
+                            if (current.detail.isNotEmpty()) Text(current.detail, style = FluentTheme.typography.caption1)
+                            if (current.spec.isNotEmpty()) Text(current.spec, style = FluentTheme.typography.caption1)
                         }
                     }
                 }
             }
             Text(
-                S(R.string.choose_output), style = MaterialTheme.typography.titleMedium,
+                S(R.string.choose_output), style = FluentTheme.typography.body1Strong,
                 modifier = Modifier.padding(top = 8.dp),
             )
             @Composable
@@ -399,15 +396,15 @@ fun OutputDeviceSheet(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) 
                         .clickable { vm.setOutputDevice(key); onDismiss() }.padding(vertical = 10.dp, horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    androidx.compose.material3.Icon(outputIcon(kind), null, Modifier.padding(end = 16.dp))
+                    com.uyatame.ucrt.fluent.Icon(outputIcon(kind), null, Modifier.padding(end = 16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.bodyLarge)
+                        Text(title, style = FluentTheme.typography.body1)
                         if (sub.isNotEmpty()) {
-                            Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(sub, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                         }
                     }
                     if (key == selectedKey) {
-                        Text("✓", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        Text("✓", style = FluentTheme.typography.body1Strong, color = FluentTheme.colors.brandForeground1)
                     }
                 }
             }
@@ -421,7 +418,7 @@ fun OutputDeviceSheet(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) 
             }
             Text(
                 S(R.string.choosing_usb_dac_enables_bit),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 modifier = Modifier.padding(top = 8.dp),
             )
         }

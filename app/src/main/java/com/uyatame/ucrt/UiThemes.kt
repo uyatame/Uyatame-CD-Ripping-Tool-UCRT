@@ -40,10 +40,10 @@ object UiThemes {
             headlineWeight = 700, header = "caps", button = "square", tile = "square", progress = "blocks",
         ),
         UiTheme(
-            "glass", "Glass", builtin = true, accent = 0xFFCFE8FF.toInt(), corner = 22, tabs = "pill",
-            artCorner = 22, artGlow = true, info = "filled", controls = "capsule", seek = "thin", titleWeight = 800, blurLevel = 6,
-            nav = "floating", card = "filled", sectionTitle = "bold", listRow = "plain", coverCorner = 14, bars = "floating",
-            headlineWeight = 800, header = "large", button = "round", tile = "soft", progress = "thick", glass = true,
+            "glass", "Glass", builtin = true, accent = 0xFFCFE8FF.toInt(), corner = -1, tabs = "pill",
+            artCorner = 8, artGlow = true, info = "filled", controls = "capsule", seek = "thin", titleWeight = 800, blurLevel = 6,
+            nav = "floating", card = "filled", sectionTitle = "bold", listRow = "plain", coverCorner = 8, bars = "floating",
+            headlineWeight = 800, header = "large", button = "default", tile = "soft", progress = "thick", glass = true,
         ),
     )
 

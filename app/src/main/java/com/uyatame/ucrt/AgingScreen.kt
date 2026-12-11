@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.RadioButton
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -122,7 +122,7 @@ private fun ColumnScope.AgingSetup(vm: MainViewModel) {
     }
 
     Section(S(R.string.aging)) {
-        Text(S(R.string.aging_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(S(R.string.aging_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         Segmented(S(R.string.aging_hours), AgingClock.HOURS.map { "$it h" }, hoursIdx) { hoursIdx = it }
         SwitchRow(S(R.string.aging_interval), S(R.string.aging_interval_desc), interval) { interval = it }
     }
@@ -135,15 +135,15 @@ private fun ColumnScope.AgingSetup(vm: MainViewModel) {
             ) {
                 RadioButton(selected = source == s, onClick = { source = s })
                 Column(Modifier.weight(1f)) {
-                    Text(agingSourceName(s), style = MaterialTheme.typography.bodyLarge)
+                    Text(agingSourceName(s), style = FluentTheme.typography.body1)
                     val d = agingSourceDesc(s)
-                    if (d.isNotEmpty()) Text(d, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (d.isNotEmpty()) Text(d, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
             }
         }
         if (source == AgingSource.LIBRARY_PICK) {
             if (choices.isEmpty()) {
-                Text(S(R.string.aging_pick_none), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                Text(S(R.string.aging_pick_none), style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
             } else {
                 ChoiceList(S(R.string.aging_src_pick), choices.map { it.first }, pick.coerceIn(0, choices.lastIndex)) { pick = it }
             }
@@ -151,9 +151,9 @@ private fun ColumnScope.AgingSetup(vm: MainViewModel) {
     }
 
     Box(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.tertiaryContainer, RoundedCornerShape(12.dp)).padding(12.dp),
+        Modifier.fillMaxWidth().background(FluentTheme.colors.paletteBackground, RoundedCornerShape(12.dp)).padding(12.dp),
     ) {
-        Text(S(R.string.aging_warning), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onTertiaryContainer)
+        Text(S(R.string.aging_warning), style = FluentTheme.typography.caption1, color = FluentTheme.colors.paletteForegroundTint)
     }
 
     UButton(
@@ -173,11 +173,11 @@ private fun ColumnScope.AgingSetup(vm: MainViewModel) {
 /** 計器の枠(B: 枠付きの表示窓) */
 @Composable
 private fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    val sch = MaterialTheme.colorScheme
+    val sch = FluentTheme.colors
     Column(
         modifier.fillMaxWidth()
-            .border(BorderStroke(1.dp, sch.outlineVariant), RoundedCornerShape(10.dp))
-            .background(sch.surfaceContainerLow, RoundedCornerShape(10.dp))
+            .border(BorderStroke(1.dp, sch.stroke2), RoundedCornerShape(10.dp))
+            .background(sch.background2, RoundedCornerShape(10.dp))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
         content = content,
@@ -187,16 +187,16 @@ private fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScop
 @Composable
 private fun PanelLabel(left: String, right: String = "") {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(left, fontSize = 11.sp, letterSpacing = 2.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (right.isNotEmpty()) Text(right, fontSize = 11.sp, letterSpacing = 1.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(left, fontSize = 11.sp, letterSpacing = 2.sp, color = FluentTheme.colors.foreground2)
+        if (right.isNotEmpty()) Text(right, fontSize = 11.sp, letterSpacing = 1.sp, color = FluentTheme.colors.foreground2)
     }
 }
 
 @Composable
 private fun ColumnScope.AgingRunning(vm: MainViewModel) {
     val ctx = LocalContext.current
-    val sch = MaterialTheme.colorScheme
-    val accent = sch.primary
+    val sch = FluentTheme.colors
+    val accent = sch.brandForeground1
     var confirm by remember { mutableStateOf(false) }
 
     if (confirm) {
@@ -214,7 +214,7 @@ private fun ColumnScope.AgingRunning(vm: MainViewModel) {
         PanelLabel(S(R.string.aging_elapsed), S(R.string.aging_course, (Aging.targetMs / 3_600_000L).toInt()))
         Text(
             agingTime(Aging.playedMs), color = accent, fontSize = 44.sp, fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+            style = FluentTheme.typography.largeTitle.copy(fontFeatureSettings = "tnum"),
         )
         val blocks = 50
         val filled = (Aging.progress * blocks).toInt()
@@ -222,15 +222,15 @@ private fun ColumnScope.AgingRunning(vm: MainViewModel) {
             for (i in 0 until blocks) {
                 val c = when {
                     i < filled -> accent
-                    i == filled && !Aging.resting && !Aging.paused -> sch.tertiary
-                    else -> sch.surfaceVariant
+                    i == filled && !Aging.resting && !Aging.paused -> sch.paletteForeground
+                    else -> sch.background5
                 }
                 Box(Modifier.weight(1f).fillMaxSize().background(c, RoundedCornerShape(1.dp)))
             }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("${(Aging.progress * 100).toInt()}%", fontSize = 12.sp, color = sch.onSurfaceVariant)
-            Text(S(R.string.aging_remaining, agingTime(Aging.remainingWallMs)), fontSize = 12.sp, color = sch.onSurfaceVariant)
+            Text("${(Aging.progress * 100).toInt()}%", fontSize = 12.sp, color = sch.foreground2)
+            Text(S(R.string.aging_remaining, agingTime(Aging.remainingWallMs)), fontSize = 12.sp, color = sch.foreground2)
         }
     }
 
@@ -250,7 +250,7 @@ private fun ColumnScope.AgingRunning(vm: MainViewModel) {
     }
     Text(
         agingSourceName(Aging.source) + (Aging.outputLabel.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: ""),
-        fontSize = 12.sp, color = sch.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        fontSize = 12.sp, color = sch.foreground2, maxLines = 2, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.fillMaxWidth(),
     )
 
@@ -265,10 +265,10 @@ private fun ColumnScope.AgingRunning(vm: MainViewModel) {
 @Composable
 private fun StatTile(label: String, value: String, modifier: Modifier) {
     Column(
-        modifier.border(BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), RoundedCornerShape(8.dp)).padding(10.dp),
+        modifier.border(BorderStroke(1.dp, FluentTheme.colors.stroke2), RoundedCornerShape(8.dp)).padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Text(label, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, fontSize = 11.sp, color = FluentTheme.colors.foreground2)
         Text(value, fontSize = 15.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -279,7 +279,7 @@ private fun StatTile(label: String, value: String, modifier: Modifier) {
  */
 @Composable
 private fun AgingScopes(accent: Color) {
-    val sch = MaterialTheme.colorScheme
+    val sch = FluentTheme.colors
     val library = !Aging.source.generated
     DisposableEffect(library) {
         if (library) SpectrumTap.acquire()
@@ -296,8 +296,8 @@ private fun AgingScopes(accent: Color) {
         }
     }
     val density = LocalDensity.current
-    val labelColor = sch.onSurfaceVariant.toArgb()
-    val grid = sch.outlineVariant
+    val labelColor = sch.foreground2.toArgb()
+    val grid = sch.stroke2
     // 描くたびに作らない(1 秒に 15 回描き直すので)
     val paint = remember { android.graphics.Paint().apply { isAntiAlias = true } }
     val line = remember { Path() }
@@ -333,7 +333,7 @@ private fun AgingScopes(accent: Color) {
             // 可聴域の上の端(20 kHz)。これより右は聞こえない帯域
             if (a.highHz > 21000) {
                 val x = a.positionOf(20000.0) * w
-                drawLine(sch.onSurfaceVariant, Offset(x, 0f), Offset(x, h), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
+                drawLine(sch.foreground2, Offset(x, 0f), Offset(x, h), 1.5f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f)))
                 nc.drawText(audible, x - paint.measureText(audible) - 4f, paint.textSize + 2f, paint)
             }
             if (v.isEmpty()) return@Canvas
@@ -351,7 +351,7 @@ private fun AgingScopes(accent: Color) {
             drawPath(fill, accent.copy(alpha = 0.18f))
             drawPath(line, accent, style = Stroke(2.dp.toPx()))
         }
-        if (library) Text(S(R.string.aging_analyzer_library), fontSize = 11.sp, color = sch.onSurfaceVariant)
+        if (library) Text(S(R.string.aging_analyzer_library), fontSize = 11.sp, color = sch.foreground2)
     }
 
     Panel {
@@ -374,7 +374,7 @@ private fun AgingScopes(accent: Color) {
                 drawPath(p, c, style = Stroke(1.4.dp.toPx()))
             }
             draw(l, h / 4, accent, waveL)
-            draw(r, h * 3 / 4, sch.tertiary, waveR)
+            draw(r, h * 3 / 4, sch.paletteForeground, waveR)
         }
     }
 }
@@ -428,7 +428,7 @@ private class ScopeState {
 @Composable
 private fun ColumnScope.AgingDone() {
     Panel {
-        Text(S(R.string.aging_done), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(S(R.string.aging_done), style = FluentTheme.typography.title2, fontWeight = FontWeight.Bold)
         UButton({ Aging.finished = false }) { Text(S(R.string.close)) }
     }
 }

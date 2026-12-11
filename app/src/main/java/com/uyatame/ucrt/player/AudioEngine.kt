@@ -44,6 +44,11 @@ object AudioEngine {
      * 端末の音量より細かく(0.5 dB ごと)変えられる
      */
     @Volatile var appVolume = 1f
+    /**
+     * 再生の速さ(1 = そのまま。0.5〜2)。音程は変えない。Android の出力(ミキサー)を通すときだけ効き、
+     * USB DAC 直接出力・DoP・加工なしの出力では、元の速さのまま鳴らす
+     */
+    @Volatile var speed = 1f
 
     /** 0〜200 の段階(200 = 0 dB、1 段 0.5 dB。0 は消音) → 倍率 */
     fun appVolumeOf(step: Int): Float = if (step <= 0) 0f else Math.pow(10.0, (step - 200) * 0.5 / 20).toFloat()
@@ -487,14 +492,27 @@ class AudioOutput(
             dacSession = -1
             // DAR の PCM アップサンプリング: 出力先(イヤホンジャックなど)が受け付ける周波数まで、アプリの中で上げてから渡す
             val target = OutputDevices.route(ctx, AudioEngine.preferredKey)
-            val outRate = if (dar && !exact && channels in 1..2) normalDarRate(target) else sampleRate
+            val darRate = if (dar && !exact && channels in 1..2) normalDarRate(target) else sampleRate
+            // 元の周波数が枠組みの上限 (192 kHz) を超えていて AudioTrack を作れないとき (352.8 / 384 kHz など) は、
+            // DAR の指定がなくても、出力先が受け付ける周波数へ落として鳴らす (曲を飛ばさない)
+            var directFallback = false
+            // (加工なしで出すように頼まれたとき(DoP など)は変換しない。作れなければ失敗にして、呼ぶ側が別の出し方を選ぶ)
+            val outRate = if (!exact && darRate == sampleRate && channels in 1..2 && !formatRateOk(sampleRate)) {
+                directFallback = true
+                fallbackRate(target)
+            } else darRate
             // 整数倍なら 1 段(Upsampler)で。そうでなければ 2 のべき乗倍で近くまで上げてから、残りを RationalResampler で合わせる
             val nf = if (outRate % sampleRate == 0) outRate / sampleRate
             else Integer.highestOneBit((outRate / sampleRate).coerceAtLeast(1))
             upFactor = nf
             trackRate = outRate
             up = if (nf > 1) Upsampler(nf, channels) else null
-            frac = if (outRate != sampleRate * nf) RationalResampler(sampleRate * nf, outRate, channels) else null
+            // 周波数を下げるとき(直接出せない 384 kHz を 48 kHz にするなど)は、下げる割合に合わせてフィルターを長くする
+            // (短いままだと、出力のナイキスト周波数より上の音が折り返して聞こえる帯域に戻ってくる)
+            frac = if (outRate != sampleRate * nf) {
+                val ratio = (sampleRate * nf + outRate - 1) / outRate
+                RationalResampler(sampleRate * nf, outRate, channels, taps = 24 * ratio.coerceIn(1, 16))
+            } else null
             val cores = Runtime.getRuntime().availableProcessors()
             pipe = if (up != null && channels == 2 && cores >= 4) {
                 UpsamplePipeline(nf) { buf, n, _ -> writeFrac(buf, n) }
@@ -505,20 +523,28 @@ class AudioOutput(
                 runCatching { usbDac.close(reattach = true) }
             }
             if (outRate != sampleRate) {
-                val how = if (frac != null) "×%.3f".format(java.util.Locale.US, outRate.toDouble() / sampleRate) else "×$nf"
-                AudioEngine.report(
-                    false,
-                    S(R.string.dar_pcm_upsampling) + " · ${khz(sampleRate)} → ${khz(outRate)}",
-                    "DAR · PCM $how · ${khz(sampleRate)} → ${khz(outRate)} / 32 bit float · " +
-                        AudioEngine.bitrateText(outRate.toLong() * 32 * channels),
-                    if (forcedFrac) {
-                        S(R.string.this_output_doesnt_accept_integer, khz(sampleRate), khz(outRate))
-                    } else "",
-                )
-                AudioEngine.log(
-                    "dar: normal output x$nf ${khz(sampleRate)} -> ${khz(sampleRate * nf)}" +
-                        (frac?.let { " -> ${khz(outRate)} (${it.up}/${it.down})" } ?: "") + " (${target?.name}, type ${target?.type})",
-                )
+                if (directFallback) {
+                    AudioEngine.report(false, S(R.string.output_resampled_to_fit, khz(sampleRate), khz(outRate)))
+                    AudioEngine.log(
+                        "output: ${khz(sampleRate)} is not a valid track rate; resampling to ${khz(outRate)}" +
+                            (frac?.let { " (${it.up}/${it.down})" } ?: "") + " (${target?.name}, type ${target?.type})",
+                    )
+                } else {
+                    val how = if (frac != null) "×%.3f".format(java.util.Locale.US, outRate.toDouble() / sampleRate) else "×$nf"
+                    AudioEngine.report(
+                        false,
+                        S(R.string.dar_pcm_upsampling) + " · ${khz(sampleRate)} → ${khz(outRate)}",
+                        "DAR · PCM $how · ${khz(sampleRate)} → ${khz(outRate)} / 32 bit float · " +
+                            AudioEngine.bitrateText(outRate.toLong() * 32 * channels),
+                        if (forcedFrac) {
+                            S(R.string.this_output_doesnt_accept_integer, khz(sampleRate), khz(outRate))
+                        } else "",
+                    )
+                    AudioEngine.log(
+                        "dar: normal output x$nf ${khz(sampleRate)} -> ${khz(sampleRate * nf)}" +
+                            (frac?.let { " -> ${khz(outRate)} (${it.up}/${it.down})" } ?: "") + " (${target?.name}, type ${target?.type})",
+                    )
+                }
             } else if (!AudioEngine.wantUsbDirect) AudioEngine.report(false, "")
             val stereo = if (channels == 1) AFormat.CHANNEL_OUT_MONO else AFormat.CHANNEL_OUT_STEREO
             // 1.5) 内蔵 DAC への DoP(DoP の出力を頼まれていて、端末が 24bit PCM の直接再生を申告しているとき)。
@@ -606,6 +632,19 @@ class AudioOutput(
             // そうでなければ、出力先が受け付けるいちばん高い周波数
             else -> listOfNotNull(integer, other).maxOrNull() ?: sampleRate
         }
+    }
+
+    /** その周波数の AudioFormat を作れるか (枠組みの上限 192 kHz を超えると作れない) */
+    private fun formatRateOk(rate: Int): Boolean =
+        runCatching {
+            AFormat.Builder().setSampleRate(rate).setChannelMask(AFormat.CHANNEL_OUT_STEREO)
+                .setEncoding(AFormat.ENCODING_PCM_FLOAT).build()
+        }.isSuccess
+
+    /** 直接出せない周波数の代わり (出力先が受け付けるいちばん高い周波数。分からなければ 48 kHz) */
+    private fun fallbackRate(dev: OutputRoute?): Int {
+        val cands = dev?.rates?.filter { it in 4000..192000 && formatRateOk(it) }.orEmpty()
+        return cands.maxOrNull() ?: 48000
     }
 
     /** 通常の出力で、その周波数の AudioTrack を本当に作れるか(作ってすぐ捨てる。結果は覚えておく) */
@@ -714,6 +753,8 @@ class AudioOutput(
 
     private var lastRaw = 0L
     private var wrapHi = 0L
+    /** 出力に伝えてある再生の速さ */
+    private var appliedSpeed = 1f
 
     /** 32bit 整数(上位詰め)を DAC の 1 サンプル分のバイトに書く */
     private fun putSlot(v: Int, slot: Int, o: Int) {
@@ -859,6 +900,12 @@ class AudioOutput(
             writeDopDirect(t, src, stop)
             return
         }
+        // 再生の速さ(変わったときだけ出力に伝える。音程はそのまま)
+        val sp = AudioEngine.speed
+        if (sp != appliedSpeed) {
+            appliedSpeed = sp
+            if (!setTrackSpeed(t, sp)) AudioEngine.log("speed: this output cannot change speed")
+        }
         // 通常の出力: float に変換し、イコライザーと音量を通す
         if (fbuf.size < samples) fbuf = FloatArray(samples)
         if (srcEnc == AFormat.ENCODING_PCM_FLOAT) {
@@ -903,6 +950,9 @@ class AudioOutput(
             if (fbuf2.size < n) fbuf2 = FloatArray(n)
             u.process(fbuf, frames, fbuf2)
             writeFrac(fbuf2, frames * upFactor, stop)
+        } else if (frac != null) {
+            // 整数倍の段は無く、周波数の変換だけがある場合 (直接出せない高い周波数を落とすときなど)
+            writeFrac(fbuf, frames, stop)
         } else {
             writeTrack(fbuf, samples, stop)
         }

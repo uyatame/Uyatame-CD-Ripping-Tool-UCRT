@@ -37,6 +37,13 @@ android {
         if (f.exists()) f.inputStream().use { load(it) }
     }
     signingConfigs {
+        // デバッグ版の署名鍵は、どこでビルドしても同じになるようリポジトリに入れたものを使う(上書き更新できるように)。公開用の鍵ではない
+        getByName("debug") {
+            storeFile = rootProject.file("keystores/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keyProps.getProperty("storeFile") != null) {
             create("release") {
                 // keystore.properties の storeFile は app のフォルダからの場所で書かれているので、app のフォルダを基準にする

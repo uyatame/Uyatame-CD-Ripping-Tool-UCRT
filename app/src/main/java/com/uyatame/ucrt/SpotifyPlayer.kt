@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
@@ -45,22 +46,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LocalContentColor
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedIconButton
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.SliderDefaults
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -116,7 +111,7 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
     BackHandler(onBack = onClose)
 
     // 状態バーの文字色を背景に合わせる
-    val dark = ambient || MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3 < 0.5f }
+    val dark = ambient || FluentTheme.colors.background1.let { (it.red + it.green + it.blue) / 3 < 0.5f }
     val view = LocalView.current
     DisposableEffect(dark) {
         val w = (view.context as? Activity)?.window
@@ -125,11 +120,11 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
         c?.isAppearanceLightStatusBars = !dark
         onDispose { if (before != null) c?.isAppearanceLightStatusBars = before }
     }
-    val content = if (ambient) Color.White else MaterialTheme.colorScheme.onSurface
-    val sub = if (ambient) Color.White.copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant
+    val content = if (ambient) Color.White else FluentTheme.colors.foreground1
+    val sub = if (ambient) Color.White.copy(alpha = 0.75f) else FluentTheme.colors.foreground2
     // テーマの差し色・ぼかし・ジャケットの角(UCRT の曲の再生画面と同じ)
     val ut = LocalUiTheme.current
-    val accent = if (ambient) (if (ut.accent != 0) Color(ut.accent) else Color(0xFFF3D58C)) else MaterialTheme.colorScheme.tertiary
+    val accent = if (ambient) (if (ut.accent != 0) Color(ut.accent) else Color(0xFFF3D58C)) else FluentTheme.colors.paletteForeground
 
     // 再生位置は、再生中は 0.5 秒ごとに進める
     var pos by remember { mutableLongStateOf(sp.positionMs()) }
@@ -157,7 +152,7 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
     Box(
         Modifier.fillMaxSize()
             .graphicsLayer { translationY = shift.value }
-            .background(if (ambient) Color.Black else MaterialTheme.colorScheme.surface)
+            .background(if (ambient) Color.Black else FluentTheme.colors.background1)
             // (下にある画面へタッチが抜けないように、ここで受け止める)
             .pointerInput(Unit) {
                 detectVerticalDragGestures(
@@ -205,7 +200,7 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                 // ---- 上の帯 ----
                 var menu by remember { mutableStateOf(false) }
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, S(R.string.close), tint = content) }
+                    IconButton(onClose) { Icon(FluentIcons.ChevronDown, S(R.string.close), tint = content) }
                     // 再生元(プレイリスト・アルバムなど)。タップでそのページへ
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(8.dp))
@@ -215,17 +210,17 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                     ) {
                         Text(
                             if (sp.contextTitle.isNotEmpty()) S(R.string.spotify_playing_from) else S(R.string.spotify_playing_in_spotify),
-                            style = MaterialTheme.typography.labelMedium, color = sub, maxLines = 1,
+                            style = FluentTheme.typography.caption1Strong, color = sub, maxLines = 1,
                         )
                         if (sp.contextTitle.isNotEmpty()) {
                             Text(
-                                sp.contextTitle, style = MaterialTheme.typography.labelLarge, color = content,
+                                sp.contextTitle, style = FluentTheme.typography.body2Strong, color = content,
                                 fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                             )
                         }
                     }
                     Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu), tint = content) }
+                        IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.menu), tint = content) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem({ Text(S(R.string.spotify_add_to_playlist)) }, {
                                 menu = false
@@ -250,17 +245,17 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(
-                                sp.trackTitle, style = if (roomy) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.headlineSmall,
+                                sp.trackTitle, style = if (roomy) FluentTheme.typography.title1 else FluentTheme.typography.title2,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 2, overflow = TextOverflow.Ellipsis, color = content,
                             )
                             Text(
-                                sp.trackArtist, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
+                                sp.trackArtist, style = FluentTheme.typography.body1Strong, maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
                                 modifier = Modifier.clickable(enabled = sp.trackArtistUri.isNotEmpty()) { goTo(sp.trackArtistUri, sp.trackArtist) },
                             )
                             if (sp.trackAlbum.isNotEmpty()) {
                                 Text(
-                                    sp.trackAlbum, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
+                                    sp.trackAlbum, style = FluentTheme.typography.body2, maxLines = 1, overflow = TextOverflow.Ellipsis, color = sub,
                                     modifier = Modifier.clickable(enabled = sp.trackAlbumUri.isNotEmpty()) { goTo(sp.trackAlbumUri, sp.trackAlbum) },
                                 )
                             }
@@ -272,7 +267,7 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                             sp.setSaved(ctx, sp.trackUri, SpKind.TRACK, sp.trackTitle, !liked)
                         }) {
                             Icon(
-                                if (liked) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                                if (liked) FluentIcons.Heart else FluentIcons.HeartOutline,
                                 spSaveLabel(SpKind.TRACK, liked), tint = if (liked) accent else sub,
                             )
                         }
@@ -294,9 +289,9 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                         } else SliderDefaults.colors(),
                     )
                     Row(Modifier.fillMaxWidth()) {
-                        Text(fmtMs((frac * dur).toLong()), style = MaterialTheme.typography.labelMedium, color = sub)
+                        Text(fmtMs((frac * dur).toLong()), style = FluentTheme.typography.caption1Strong, color = sub)
                         Spacer(Modifier.weight(1f))
-                        Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium, color = sub)
+                        Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = FluentTheme.typography.caption1Strong, color = sub)
                     }
                     Spacer(Modifier.height(10.dp))
                     // ---- 再生操作 ----
@@ -319,7 +314,7 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
                             Modifier.size(playSize), shape = CircleShape, border = BorderStroke(2.5.dp, content),
                         ) {
                             Icon(
-                                if (sp.paused) Icons.Filled.PlayArrow else AppIcons.Pause,
+                                if (sp.paused) FluentIcons.Play else AppIcons.Pause,
                                 if (sp.paused) S(R.string.play) else S(R.string.pause),
                                 Modifier.size(playSize * 0.52f), tint = content,
                             )
@@ -375,25 +370,24 @@ fun SpotifyNowPlaying(sp: SpotifyViewModel, s: AppSettings, onClose: () -> Unit,
 // ---------------- 次に再生 ----------------
 
 /** 次に再生される曲(Spotify アプリの再生待ち)。タップでその曲まで飛ぶ */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SpotifyUpNextSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     // 曲が変わるたびに読み直す
     LaunchedEffect(sp.trackUri) { sp.loadUpNext() }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    com.uyatame.ucrt.fluent.ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
-            Text(S(R.string.spotify_up_next), style = MaterialTheme.typography.titleLarge)
+            Text(S(R.string.spotify_up_next), style = FluentTheme.typography.title2)
             Text(
-                S(R.string.spotify_up_next_note), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 4.dp),
+                S(R.string.spotify_up_next_note), style = FluentTheme.typography.caption1,
+                color = FluentTheme.colors.foreground2, modifier = Modifier.padding(vertical = 4.dp),
             )
             when {
                 sp.upNextLoading && sp.upNext.isEmpty() -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator()
+                    com.uyatame.ucrt.fluent.CircularProgressIndicator()
                 }
-                sp.upNextError != null -> Text(sp.upNextError.orEmpty(), color = MaterialTheme.colorScheme.error)
-                sp.upNext.isEmpty() -> Text(S(R.string.spotify_nothing_up_next), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                sp.upNextError != null -> Text(sp.upNextError.orEmpty(), color = FluentTheme.colors.dangerForeground1)
+                sp.upNext.isEmpty() -> Text(S(R.string.spotify_nothing_up_next), color = FluentTheme.colors.foreground2)
             }
             androidx.compose.foundation.lazy.LazyColumn(Modifier.heightIn(max = 520.dp)) {
                 items(sp.upNext.size) { i ->
@@ -403,18 +397,18 @@ private fun SpotifyUpNextSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            "${i + 1}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            "${i + 1}", style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.foreground2,
                             modifier = Modifier.width(28.dp), textAlign = TextAlign.Center,
                         )
                         Column(Modifier.weight(1f)) {
-                            Text(t.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(t.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                t.sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                t.sub, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = FluentTheme.colors.foreground2,
                             )
                         }
                         if (t.durationMs > 0) {
-                            Text(fmtMs(t.durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(fmtMs(t.durationMs), style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.foreground2)
                         }
                     }
                 }
@@ -426,20 +420,19 @@ private fun SpotifyUpNextSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
 // ---------------- 再生する機器 ----------------
 
 /** Spotify Connect の機器を選んで再生を移す。この端末に戻す、音量の調整も */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 private fun SpotifyDeviceSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     LaunchedEffect(Unit) { sp.loadDevices() }
-    androidx.compose.material3.ModalBottomSheet(onDismissRequest = onDismiss) {
+    com.uyatame.ucrt.fluent.ModalBottomSheet(onDismissRequest = onDismiss) {
         // 横向きでは高さが足りないので、スクロールできるようにする
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(S(R.string.spotify_devices), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                androidx.compose.material3.TextButton({ sp.loadDevices() }) { Text(S(R.string.spotify_reload)) }
+                Text(S(R.string.spotify_devices), style = FluentTheme.typography.title2, modifier = Modifier.weight(1f))
+                com.uyatame.ucrt.fluent.TextButton({ sp.loadDevices() }) { Text(S(R.string.spotify_reload)) }
             }
             // 再生中の機器の音量
             val active = sp.devices.firstOrNull { it.active }
@@ -447,13 +440,13 @@ private fun SpotifyDeviceSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
             if (vol != null) {
                 var v by remember(vol) { mutableStateOf(vol) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.Volume, S(R.string.volume), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Icon(AppIcons.Volume, S(R.string.volume), tint = FluentTheme.colors.foreground2)
                     Slider(v, { v = it }, Modifier.weight(1f).padding(start = 8.dp), onValueChangeFinished = { sp.setVolume(ctx, v) })
                 }
             }
             if (sp.devicesLoading && sp.devices.isEmpty()) {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    androidx.compose.material3.CircularProgressIndicator()
+                    com.uyatame.ucrt.fluent.CircularProgressIndicator()
                 }
             }
             sp.devices.forEach { d ->
@@ -465,30 +458,30 @@ private fun SpotifyDeviceSheet(sp: SpotifyViewModel, onDismiss: () -> Unit) {
                 ) {
                     Icon(
                         if (d.type.equals("Smartphone", true)) AppIcons.Smartphone else AppIcons.Speaker, null,
-                        tint = if (d.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (d.active) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
                     )
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            d.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                            color = if (d.active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            d.name, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            color = if (d.active) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground1,
                         )
                         Text(
                             if (d.active) S(R.string.spotify_playing_on_this_device) else d.type,
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                         )
                     }
                 }
             }
             if (!sp.devicesLoading && sp.devices.isEmpty()) {
-                Text(S(R.string.spotify_no_devices), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(S(R.string.spotify_no_devices), style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2)
             }
             UOutlinedButton({ sp.playOnThisPhone(ctx) }, Modifier.padding(top = 8.dp)) {
                 Text(S(R.string.spotify_play_on_this_phone))
             }
             Text(
-                S(R.string.spotify_devices_note), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp),
+                S(R.string.spotify_devices_note), style = FluentTheme.typography.caption1,
+                color = FluentTheme.colors.foreground2, modifier = Modifier.padding(top = 4.dp),
             )
         }
     }

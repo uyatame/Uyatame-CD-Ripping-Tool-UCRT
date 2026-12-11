@@ -117,6 +117,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val library = Library(app)
     /** お気に入り・プレイリスト・再生履歴 */
     val store = com.uyatame.ucrt.data.PlayerStore(app)
+    /** 聴いた曲の記録(ListenBrainz) */
+    val scrobbler = Scrobbler(app, viewModelScope)
 
     /**
      * ライブラリの画面の行き先(空ならトップ)。
@@ -407,6 +409,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var logText by mutableStateOf("")
         private set
     var snack by mutableStateOf<String?>(null)
+    /** 最初の設定の案内を出すか(入れたばかりのときと、ヘルプから開き直したときだけ) */
+    var showSetup by mutableStateOf(false)
+
+    fun finishSetup() {
+        showSetup = false
+        set(Keys.setupDone, true)
+    }
+
+    fun openSetup() { showSetup = true }
 
     /** アプリの画面に戻ってくるたびに増える(ほかのアプリの設定画面から戻ったときに、状態を確かめ直すため) */
     var resumeTick by mutableIntStateOf(0)
@@ -453,10 +464,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             app, detachReceiver, IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         MediaBridge.player = player
+        com.uyatame.ucrt.airplay.AirPlayBridge.attachPlayer(player)
+        com.uyatame.ucrt.airplay.AirPlaySendBridge.attachPlayer(player)
+        // AirPlay 受信機は設定 (使うか・受信機名) に従って起動・停止する
+        viewModelScope.launch {
+            settings.collect { s ->
+                // (「使う機能」でストリーミングを使わないときは、受信機も動かさない)
+                com.uyatame.ucrt.airplay.AirPlayBridge.applySettings(app, s.airplayEnabled && s.featureOn(Features.STREAMING), s.airplayName)
+            }
+        }
         MediaBridge.quit = { quitApp(null) }
         // ロック画面(別のアクティビティ)が、この再生の状態をそのまま使えるように、実行中の自分を教える。画面が点いたときの合図も受け取る
         instance = this
         LockScreen.register(app, this)
+        // 前にダウンロードした更新の APK は消す(入れ終わった・やめたもの)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { AppUpdater.cleanup(app) } }
+        // 最初の設定の案内: 入れたばかり(保存された設定が 1 つも無い)なら出す。前から使っている人には出さず、済んだことにする
+        // (読み込んだ最初の値だけで決める。案内の途中で設定を書いても、案内が消えないように)
+        viewModelScope.launch {
+            val first = settings.first { it.loaded }
+            if (!first.setupDone) {
+                if (first.anyPrefs) set(Keys.setupDone, true) else showSetup = true
+            }
+        }
         // 起動したら、新しい版が出ていないか確かめる(設定を読み込んで、画面が落ち着いてから)
         viewModelScope.launch {
             if (repo.flow.first().updateCheck) {
@@ -513,6 +543,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 com.uyatame.ucrt.player.AudioEngine.appVolume =
                     if (s.fineVolume) com.uyatame.ucrt.player.AudioEngine.appVolumeOf(s.appVolumeStep) else 1f
                 player.gapless = s.gapless
+                player.crossfadeMs = s.crossfadeSec * 1000L
+                player.crossfadeKeepAlbum = s.crossfadeKeepAlbum
+                com.uyatame.ucrt.player.AudioEngine.speed = s.playSpeed / 100f
+                val lbWas = scrobbler.enabled && scrobbler.token.isNotBlank()
+                scrobbler.enabled = s.lbEnabled
+                scrobbler.token = s.lbToken
+                // オンにした・トークンを入れたときは、ためている分を送る
+                if (!lbWas && s.lbEnabled && s.lbToken.isNotBlank()) scrobbler.flush()
                 val rg = com.uyatame.ucrt.player.ReplayGain
                 val rgMode = s.rgEffective
                 // 使う・使わない、曲ごと・アルバムごとを変えたら、今の曲の値を読み直す(足す量などはすぐに効く)
@@ -578,8 +616,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             restoreQueue()
             val s = repo.flow.first()
             if (s.outputUri != null || s.libraryFolders.isNotEmpty()) {
+                // 前に読んだ一覧(控え)があれば、画面はそれですぐ出せるので、読み直しは起動が落ち着いてから
+                // (起動の直後に全フォルダを読むと、最初の画面を描くのと取り合って、起動が遅く感じられるため)
+                if (libAll.isNotEmpty() && !library.needsFullRescan) kotlinx.coroutines.delay(STARTUP_RESCAN_DELAY_MS)
                 // 以前の版の一覧には音質・ジャンルが無いので、一度だけ全曲を読み直す
                 refreshLibrary(fresh = library.needsFullRescan, base = s)
+            }
+        }
+        // 聴いた曲の記録(ListenBrainz)。1 秒ごとに、鳴っている時間を数える
+        viewModelScope.launch {
+            var last = android.os.SystemClock.elapsedRealtime()
+            while (true) {
+                delay(1000)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val dt = (now - last).coerceIn(0L, 5000L)
+                last = now
+                val playing = player.isPlaying && !com.uyatame.ucrt.aging.Aging.usesPlayer
+                scrobbler.tick(player.current, playing, player.durationMs, dt)
             }
         }
         // 再生中は、位置をときどき保存しておく(アプリが閉じられても続きから再生できるように)
@@ -626,10 +679,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         rgAnalyzing = true
         rgProgress = 0f
         rgStop = false
-        // 再生中は音が途切れないよう少ないスレッド・低い優先度で、止まっているときは全部の CPU を使う
+        // 止まっているときは全部の CPU を使う。再生中は音が途切れないよう、1 本だけ・低い優先度で進める
+        // (始めたあとに再生を始めても、曲の途中から絞る。rgThrottle)
         val playing = player.isPlaying
         val n = if (playing) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
         val prio = if (playing) android.os.Process.THREAD_PRIORITY_BACKGROUND else 5
+        rgBasePrio = prio
         rgJob = viewModelScope.launch {
             val done = java.util.concurrent.atomic.AtomicInteger()
             val analyzed = java.util.concurrent.atomic.AtomicInteger()
@@ -693,19 +748,56 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 1 曲を解析する。読めなかった曲・DSD・途中でやめたときは null */
     private fun analyzeTrack(t: com.uyatame.ucrt.library.LibTrack): RgTrack? {
         var m: com.uyatame.ucrt.player.LoudnessMeter? = null
+        val slot = RgSlot()
         val ok = runCatching {
             player.decodeForAnalysis(itemOf(t), { rgStop }) { buf, frames, ch, rate ->
+                rgThrottle(slot)
                 val meter = m ?: com.uyatame.ucrt.player.LoudnessMeter(rate, ch).also { m = it }
                 meter.feed(buf, frames)
             }
         }.getOrElse { e ->
             if (!rgStop) log(S(R.string.rg_cannot_analyze, t.title, e.message ?: e.javaClass.simpleName))
             false
-        }
+        }.also { slot.release() }
         val meter = m ?: return null
         if (!ok || rgStop) return null
         val l = com.uyatame.ucrt.player.LoudnessMeter.integrated(meter.blocks)
         return RgTrack(t.uri, l?.let { com.uyatame.ucrt.player.LoudnessMeter.gainDb(it) }, meter.peak, meter.blocks)
+    }
+
+    /** 解析を始めたときのスレッドの優先度(再生が止まったら戻す) */
+    @Volatile private var rgBasePrio = 0
+    /** 再生中に解析を進めてよい 1 本の枠 */
+    private val rgPlayingSlot = java.util.concurrent.Semaphore(1)
+
+    /** 解析の 1 本のスレッドの状態(再生中の枠を持っているか・今の優先度) */
+    private inner class RgSlot {
+        var held = false
+        var prio = Int.MIN_VALUE
+        fun release() {
+            if (held) { held = false; rgPlayingSlot.release() }
+        }
+        fun priority(p: Int) {
+            if (p != prio) { prio = p; runCatching { android.os.Process.setThreadPriority(p) } }
+        }
+    }
+
+    /**
+     * 解析の読み込みのたびに呼ぶ。再生中は、枠を持つ 1 本だけが低い優先度で進み、ほかは再生が止まるまで待つ
+     * (DSD の変換などの重い再生と、CPU を取り合って音が途切れないように)。止まったら、枠を返して元の速さに戻る
+     */
+    private fun rgThrottle(slot: RgSlot) {
+        while (!rgStop && player.isPlaying) {
+            if (slot.held || rgPlayingSlot.tryAcquire()) {
+                slot.held = true
+                slot.priority(android.os.Process.THREAD_PRIORITY_BACKGROUND + 4)
+                return
+            }
+            slot.priority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            Thread.sleep(200)
+        }
+        slot.release()
+        slot.priority(rgBasePrio)
     }
 
     /** アルバムの全曲の結果から、アルバムの値を求めて保存する。値を付けた曲の数を返す */
@@ -841,6 +933,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         KeepAliveService.hide(ctx)
     }
 
+    /** 起動したあと、ライブラリの読み直しを始めるまで待つ時間 */
+    private val STARTUP_RESCAN_DELAY_MS = 3000L
+
     fun log(msg: String) {
         // ドライブの読み取りなど、別のスレッドからも呼ばれるので、書き換えはメインスレッドで行う(同時に書いて消えないように)
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -861,6 +956,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 確認中 */
     var updateChecking by mutableStateOf(false)
         private set
+    /** アプリの中での更新: ダウンロードの進み具合(0〜1。していなければ null) */
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
+    /** アプリの中での更新: 失敗したときの言葉(画面に出す) */
+    var updateError by mutableStateOf<String?>(null)
+    /** 確かめ終えて、入れる許可を待っている APK(許可の画面から戻ったら入れる) */
+    var updateReady by mutableStateOf<java.io.File?>(null)
+        private set
+    @Volatile private var updateCancel = false
+    private var updateJob: kotlinx.coroutines.Job? = null
+
+    /** 更新の APK をダウンロードして確かめ、入れる(許可が無ければ、許可の画面を開いてから) */
+    fun downloadUpdate(r: com.uyatame.ucrt.meta.ReleaseInfo, openPermission: (android.content.Intent) -> Unit) {
+        val a = r.apk ?: return
+        if (updateJob?.isActive == true) return
+        updateError = null
+        updateCancel = false
+        updateProgress = 0f
+        updateJob = viewModelScope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    val f = AppUpdater.download(ctx, a, { p -> updateProgress = p }, { updateCancel })
+                    AppUpdater.verify(ctx, f)
+                    f
+                }
+            }.onFailure { e ->
+                if (e is java.util.concurrent.CancellationException || updateCancel) return@onFailure
+                log("update: ${a.name} failed: ${e.javaClass.simpleName}: ${e.message}")
+                updateError = if (e is com.uyatame.ucrt.update.ApkUpdate.Rejected) S(e.reason) else errorText(e)
+            }.getOrNull()
+            updateProgress = null
+            if (file == null) return@launch
+            log("update: ${a.name} downloaded and verified")
+            updateReady = file
+            if (AppUpdater.canInstall(ctx)) installUpdate() else openPermission(AppUpdater.permissionIntent(ctx))
+        }
+    }
+
+    /** 確かめ終えた APK を入れる(許可があれば) */
+    fun installUpdate() {
+        val f = updateReady ?: return
+        if (!AppUpdater.canInstall(ctx)) return
+        updateReady = null
+        updateOffer = null
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { AppUpdater.install(ctx, f) } }
+                .onFailure { e ->
+                    log("update: install failed: ${e.javaClass.simpleName}: ${e.message}")
+                    snack = S(R.string.update_install_failed, errorText(e))
+                }
+        }
+    }
+
+    fun cancelUpdate() {
+        updateCancel = true
+        updateJob?.cancel()
+        updateProgress = null
+    }
     private var updateChecked = false
 
     /**
@@ -2012,8 +2165,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 snack = S(R.string.ripping_canceled)
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.ripping_failed, e.message)
-                log(S(R.string.rip_error, e.message))
+                snack = S(R.string.ripping_failed, errorText(e))
+                log(S(R.string.rip_error, "${e.javaClass.simpleName}: ${e.message}"))
             } finally {
                 busy = false
                 updateService()
@@ -2107,8 +2260,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { burnFile.delete() }
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.could_not_read_cd, e.message)
-                log(S(R.string.copy_read_error, e.message))
+                snack = S(R.string.could_not_read_cd, errorText(e))
+                log(S(R.string.copy_read_error, "${e.javaClass.simpleName}: ${e.message}"))
                 runCatching { burnFile.delete() }
             } finally {
                 busy = false
@@ -2153,8 +2306,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { burnFile.delete() }
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.could_not_prepare_tracks, e.message)
-                log(S(R.string.prepare_error, e.message))
+                snack = S(R.string.could_not_prepare_tracks, errorText(e))
+                log(S(R.string.prepare_error, "${e.javaClass.simpleName}: ${e.message}"))
                 runCatching { burnFile.delete() }
             } finally {
                 busy = false
@@ -2223,8 +2376,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (started) burn = b.copyMsg(S(R.string.writing_stopped_this_disc_may), true)
                 throw e
             } catch (e: Exception) {
-                log(S(R.string.write_error, e.message))
-                burn = b.copyMsg(S(R.string.writing_failed, e.message), true)
+                log(S(R.string.write_error, "${e.javaClass.simpleName}: ${e.message}"))
+                burn = b.copyMsg(S(R.string.writing_failed, errorText(e)), true)
             } finally {
                 busy = false
                 busyKind = 0
@@ -2611,6 +2764,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val old = if (fresh) emptyList() else libAll
                 val light = player.isPlaying
                 val list = withContext(Dispatchers.IO) {
+                    // (読む間は優先度を下げ、画面の動きと再生を先にする。終わったら元に戻す)
+                    val prio = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrDefault(0)
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                    try {
                     val all = ArrayList<com.uyatame.ucrt.library.LibTrack>()
                     for (t in trees) {
                         // そのフォルダの、前に読んだ曲(フォルダを読めないときは、これを残す)
@@ -2636,6 +2793,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     // 重なったフォルダから同じファイルが 2 回見つかっても、1 曲として扱う(先に読んだ保存先のものを残す)
                     // 一覧が前と同じなら、保存し直さない(曲が多いと数 MB を書き直すことになる。起動するたびに自動で確かめているため)
                     all.distinctBy { Library.docKey(it.uri) }.also { if (it != libAll || library.needsFullRescan) library.saveCache(it) }
+                    } finally {
+                        runCatching { android.os.Process.setThreadPriority(prio) }
+                    }
                 }
                 ArtLoader.clearMisses()
                 libAll = list
@@ -2812,7 +2972,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshLibrary()
             } catch (e: Exception) {
-                snack = S(R.string.could_not_save, e.message)
+                log(S(R.string.could_not_save, "${e.javaClass.simpleName}: ${e.message}"))
+                snack = S(R.string.could_not_save, errorText(e))
             } finally {
                 tagSaving = false
             }
@@ -3162,7 +3323,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             snack = runCatching {
                 withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(to, "wt")?.use { it.write(text.toByteArray()) } ?: error("open") }
                 S(R.string.playlist_exported, p.name)
-            }.getOrElse { S(R.string.could_not_save, it.message) }
+            }.getOrElse { log(S(R.string.could_not_save, "${it.javaClass.simpleName}: ${it.message}")); S(R.string.could_not_save, errorText(it)) }
         }
     }
 

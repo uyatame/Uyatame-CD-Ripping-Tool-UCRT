@@ -86,7 +86,7 @@ UCRT の見た目の仕上げ(色・角の丸み・ボタンや情報の表示�
 | `app.headlineWeight` | 400〜900 | 画面の見出しの太さ |
 | `app.background` | `plain` / `tint` | `tint` は画面の上の方をテーマの色で薄く染める |
 | `app.header` | `plain` / `large` / `caps` | 画面の見出し。`large` は大きく太い文字と差し色の短い線、`caps` は字間を空けた文字と細い線 |
-| `app.button` | `round` / `soft` / `square` | ボタンと検索の枠の形 |
+| `app.button` | `default` / `round` / `soft` / `square` | ボタンと検索の枠の形(`default` は Fluent 2 の角 4dp) |
 | `app.tile` | `default` / `circle` / `soft` / `square` | アイコンの台の形(ライブラリのカテゴリー・設定の項目・頭文字の丸など) |
 | `app.progress` | `default` / `thick` / `blocks` | 進み具合のバー(取り込み・変換・ミニプレーヤー)。`blocks` は区切った四角 |
 | `app.glass` | `true` / `false` | `true` でリキッドグラス(下のタブ・ミニプレーヤーなどが、中身の上に浮かぶガラスになる)。設定の「見た目」をリキッドグラスにするのと同じ。なければ `false` |

@@ -28,3 +28,9 @@ internal fun newAudioTrack(attrs: AudioAttributes, format: AFormat, bufferBytes:
     }
     return t
 }
+
+/** 再生の速さを変える(音程はそのまま。Android 6.0 から)。できなければ false */
+internal fun setTrackSpeed(t: AudioTrack, speed: Float): Boolean = runCatching {
+    t.playbackParams = android.media.PlaybackParams().setSpeed(speed).setPitch(1f)
+    true
+}.getOrDefault(false)

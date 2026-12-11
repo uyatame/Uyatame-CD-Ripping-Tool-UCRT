@@ -1,7 +1,8 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.basicMarquee
@@ -61,42 +62,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.ui.composed
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.FilterChipDefaults
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LocalContentColor
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.OutlinedIconButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.SliderDefaults
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -116,6 +102,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -221,15 +208,15 @@ private fun playerColorsBase(ambient: Boolean): PlayerColors = if (ambient) {
     PlayerColors(Color.White, Color.White.copy(alpha = 0.75f), Color(0xFFF3D58C), true, Color.White.copy(alpha = 0.12f))
 } else {
     PlayerColors(
-        MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant,
-        MaterialTheme.colorScheme.tertiary, false, MaterialTheme.colorScheme.secondaryContainer,
+        FluentTheme.colors.foreground1, FluentTheme.colors.foreground2,
+        FluentTheme.colors.paletteForeground, false, FluentTheme.colors.brandBackgroundTint,
     )
 }
 
 /** 再生画面の背景が暗いときは、状態バーの文字を白にする(右に出したままの再生画面では変えない) */
 @Composable
 private fun PlayerStatusBar(ambient: Boolean, inPane: Boolean) {
-    val dark = ambient || MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3 < 0.5f }
+    val dark = ambient || FluentTheme.colors.background1.let { (it.red + it.green + it.blue) / 3 < 0.5f }
     val view = LocalView.current
     DisposableEffect(dark, inPane) {
         if (inPane) return@DisposableEffect onDispose {}
@@ -273,6 +260,8 @@ private fun PlayerBackground(ambient: Boolean, blur: Boolean, blurLevel: Int, ar
             ),
         )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        // Fluent のアクリルの手ざわり(細かいノイズ)
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(noiseBrush, alpha = 0.04f) })
     } else {
         Box(
             Modifier.fillMaxSize().background(
@@ -334,6 +323,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     var showOutput by remember { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var savingQueue by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
@@ -342,6 +332,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     if (showOutput) OutputDeviceSheet(vm, s) { showOutput = false }
     if (showVolume) VolumeSheet(vm, { showVolume = false })
     if (showTimer) SleepTimerDialog(p) { showTimer = false }
+    if (showSpeed) SpeedDialog(vm, s) { showSpeed = false }
     if (showGuide) GuideDialog { showGuide = false }
     if (savingQueue) SaveQueueDialog(vm) { savingQueue = false }
 
@@ -379,9 +370,9 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (inPane) Spacer(Modifier.size(48.dp))
-                    else IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, S(R.string.close), tint = col.content) }
+                    else IconButton(onClose) { Icon(FluentIcons.ChevronDown, S(R.string.close), tint = col.content) }
                     // ページの切り替え(リキッドグラスではガラスのカプセルの中に並べる)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { GlassIf(RoundedCornerShape(22.dp)) { Row(horizontalArrangement = Arrangement.Center) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { GlassIf(RoundedCornerShape(FluentTheme.corners.surface)) { Row(horizontalArrangement = Arrangement.Center) {
                         listOf(S(R.string.favorites), S(R.string.playing), S(R.string.queue)).forEachIndexed { i, l ->
                             val sel = pager.currentPage == i
                             // テーマ: underline(下線)/ pill(選んでいるものに丸い面)/ segmented(枠で区切り、選んでいるものを塗る)
@@ -407,10 +398,10 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                             ) {
                                 Text(
-                                    l, style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                    l, style = FluentTheme.typography.body2Strong, maxLines = 1,
                                     // (ガラスの中では、ガラスに合わせた読みやすい色)
                                     color = tabFg,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                                    fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 if (underline) {
                                     Box(
@@ -424,14 +415,19 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                     // キャスト(Chromecast)・メニューは、ロック画面では出さない(出力先を変えたり、ライブラリへ移ったり、再生を止めたりできてしまうため)
                     run {
                     val castTo = com.uyatame.ucrt.player.cast.CastManager.connected
-                    IconButton({ showCast = true }) {
-                        Icon(
-                            if (castTo != null) AppIcons.CastConnected else AppIcons.Cast, S(R.string.cast_title),
-                            tint = if (castTo != null) col.accent else col.content,
-                        )
+                    val airTo = com.uyatame.ucrt.airplay.AirPlaySendBridge.connected
+                    val casting = castTo != null || airTo != null
+                    // キャストを使わないなら出さない(つながっている間は、切れるように出す)
+                    if (s.featureOn(Features.CAST) || casting) {
+                        IconButton({ showCast = true }) {
+                            Icon(
+                                if (airTo != null) AppIcons.AirPlay else if (casting) AppIcons.CastConnected else AppIcons.Cast, S(R.string.cast_title),
+                                tint = if (casting) col.accent else col.content,
+                            )
+                        }
                     }
                     Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu), tint = col.content) }
+                        IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.menu), tint = col.content) }
                         DropdownMenu(menu, { menu = false }) {
                             val lib = vm.libTrackOf(cur)
                             DropdownMenuItem(
@@ -443,7 +439,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                             if (lib != null && !com.uyatame.ucrt.library.Cue.isCue(lib.uri)) {
                                 DropdownMenuItem(
                                     text = { Text(S(R.string.lyrics_edit)) },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                    leadingIcon = { Icon(FluentIcons.Edit, null) },
                                     onClick = { menu = false; vm.lyricsEditItem = cur },
                                 )
                             }
@@ -453,8 +449,14 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                                 onClick = { menu = false; showTimer = true },
                             )
                             DropdownMenuItem(
+                                text = { Text(S(R.string.play_speed)) },
+                                leadingIcon = { Icon(FluentIcons.Speed, null) },
+                                trailingIcon = { Text(speedLabel(s.playSpeed), style = FluentTheme.typography.caption1) },
+                                onClick = { menu = false; showSpeed = true },
+                            )
+                            DropdownMenuItem(
                                 text = { Text(S(R.string.song_details)) },
-                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                leadingIcon = { Icon(FluentIcons.Info, null) },
                                 onClick = { menu = false; vm.infoItem = cur },
                             )
                             if (lib != null) {
@@ -467,7 +469,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                                 }
                                 DropdownMenuItem(
                                     text = { Text(S(R.string.go_to_artist)) },
-                                    leadingIcon = { Icon(Icons.Filled.Person, null) },
+                                    leadingIcon = { Icon(FluentIcons.Person, null) },
                                     onClick = { menu = false; vm.openRoute("artist:" + artistOf(lib)) },
                                 )
                                 DropdownMenuItem(
@@ -477,7 +479,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                                 )
                                 DropdownMenuItem(
                                     text = { Text(S(R.string.select_multiple_add_to_playlist)) },
-                                    leadingIcon = { Icon(Icons.Filled.CheckCircle, null) },
+                                    leadingIcon = { Icon(FluentIcons.CheckmarkCircle, null) },
                                     onClick = { menu = false; vm.startSelection(lib.uri) },
                                 )
                                 val check = vm.store.isCheck(lib.uri)
@@ -494,7 +496,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                             )
                             DropdownMenuItem(
                                 text = { Text(S(R.string.gesture_guide)) },
-                                leadingIcon = { Icon(Icons.Filled.Info, null) },
+                                leadingIcon = { Icon(FluentIcons.Info, null) },
                                 onClick = { menu = false; showGuide = true },
                             )
                             HorizontalDivider()
@@ -507,7 +509,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                             }
                             DropdownMenuItem(
                                 text = { Text(S(R.string.stop_playback)) },
-                                leadingIcon = { Icon(Icons.Filled.Close, null) },
+                                leadingIcon = { Icon(FluentIcons.Dismiss, null) },
                                 onClick = { menu = false; p.stop(); onClose() },
                             )
                         }
@@ -526,6 +528,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                             onVolume = { showVolume = true },
                             onTimer = { showTimer = true },
                             onQueue = { scope.launch { pager.animateScrollToPage(2) } },
+                            onSpeed = { showSpeed = true },
                         )
                         else -> QueuePanel(vm, col) { savingQueue = true }
                     }
@@ -556,6 +559,7 @@ private fun PlayerPage(
     onVolume: () -> Unit,
     onTimer: () -> Unit,
     onQueue: () -> Unit,
+    onSpeed: () -> Unit = {},
 ) {
     val p = vm.player
     val ut = LocalUiTheme.current
@@ -626,11 +630,11 @@ private fun PlayerPage(
                         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                             Icon(AppIcons.Lyrics, null, Modifier.size(40.dp), tint = col.sub)
                             Spacer(Modifier.height(12.dp))
-                            Text(S(R.string.no_lyrics_found), style = MaterialTheme.typography.titleMedium, color = col.content)
+                            Text(S(R.string.no_lyrics_found), style = FluentTheme.typography.body1Strong, color = col.content)
                             Spacer(Modifier.height(6.dp))
                             Text(
                                 S(R.string.add_lrc_file_with_same),
-                                style = MaterialTheme.typography.bodySmall, color = col.sub, textAlign = TextAlign.Center,
+                                style = FluentTheme.typography.caption1, color = col.sub, textAlign = TextAlign.Center,
                             )
                             TextButton(onToggleLyrics) { Text(S(R.string.back_to_artwork), color = col.accent) }
                         }
@@ -647,7 +651,7 @@ private fun PlayerPage(
                         Box(
                             Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
                             contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Filled.Lock, S(R.string.lock_locked), Modifier.size(32.dp), tint = Color.White) }
+                        ) { Icon(FluentIcons.LockClosed, S(R.string.lock_locked), Modifier.size(32.dp), tint = Color.White) }
                     }
                 }
             }
@@ -655,23 +659,28 @@ private fun PlayerPage(
         // ---- 曲の情報と操作(縦向きではジャケットの下、横向きでは右) ----
         val controls: @Composable ColumnScope.() -> Unit = {
             // ---- 音質・出力先・EQ・DAR(テーマが panel なら 1 枚の表示窓にまとめる) ----
+            val hide = PlayerShow.parseHidden(s.playerHide)
             val infoBlock: @Composable () -> Unit = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            if (PlayerShow.FORMAT !in hide) Row(verticalAlignment = Alignment.CenterVertically) {
                 if (detail?.hiRes == true) {
                     QualityBadge("Hi-Res", QualityClass.HiRes)
                     Spacer(Modifier.width(8.dp))
                 }
                 Text(
-                    detail?.text ?: " ", style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
+                    detail?.text ?: " ", style = if (compact) FluentTheme.typography.caption1Strong else FluentTheme.typography.body2Strong,
                     color = col.accent, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2000),
                 )
             }
             Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
             // ---- 出力先・ビットパーフェクト・EQ・DAR ----
-            SoundStatus(s, col, compact, onOutput, onSound, ut.info)
+            SoundStatus(s, col, compact, onOutput, onSound, ut.info, showChips = PlayerShow.CHIPS !in hide, showDar = PlayerShow.DAR !in hide)
             }
-            if (ut.info == "panel") {
+            // (音質・チップ・DAR をどれも出さない設定なら、この欄ごと出さない)
+            val anyInfo = !(PlayerShow.FORMAT in hide && PlayerShow.CHIPS in hide && PlayerShow.DAR in hide)
+            if (!anyInfo) {
+                // 何も出さない
+            } else if (ut.info == "panel") {
                 val panelShape = RoundedCornerShape(10.dp)
                 Column(
                     Modifier.fillMaxWidth().clip(panelShape)
@@ -681,7 +690,7 @@ private fun PlayerPage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) { infoBlock() }
             } else infoBlock()
-            Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+            if (anyInfo) Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
             // ---- 曲名(タップでアルバム・アーティストへ)とお気に入り ----
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val fav = lib != null && vm.store.isFav(lib.uri)
@@ -690,7 +699,7 @@ private fun PlayerPage(
                 val marks: @Composable () -> Unit = {
                     IconButton({ lib?.let { vm.toggleFav(it.uri) } }, enabled = lib != null) {
                         Icon(
-                            if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                             if (fav) S(R.string.remove_from_favorites) else S(R.string.add_to_favorites),
                             tint = when { lib == null -> col.sub.copy(alpha = 0.3f); fav -> col.accent; else -> col.sub },
                         )
@@ -718,11 +727,11 @@ private fun PlayerPage(
                     ) {
                         // 長い曲名・狭い画面では、1 行に収めて流す
                         MarqueeText(
-                            cur.title, if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            cur.title, if (compact) FluentTheme.typography.title2 else FluentTheme.typography.title2,
                             LocalContentColor.current, FontWeight(ut.titleWeight),
                         )
-                        MarqueeText(cur.artist, if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium, col.sub)
-                        if (cur.album.isNotEmpty() && !tiny) MarqueeText(cur.album, MaterialTheme.typography.bodyMedium, col.sub)
+                        MarqueeText(cur.artist, if (compact) FluentTheme.typography.body1 else FluentTheme.typography.body1Strong, col.sub)
+                        if (cur.album.isNotEmpty() && !tiny) MarqueeText(cur.album, FluentTheme.typography.body2, col.sub)
                     }
                     if (lib != null) {
                         DropdownMenu(related, { related = false }) {
@@ -736,7 +745,7 @@ private fun PlayerPage(
                             val ar = artistOf(lib)
                             DropdownMenuItem(
                                 text = { Text(S(R.string.go_to_artist_2, ar)) },
-                                leadingIcon = { Icon(Icons.Filled.Person, null) },
+                                leadingIcon = { Icon(FluentIcons.Person, null) },
                                 onClick = { related = false; vm.openRoute("artist:$ar") },
                             )
                         }
@@ -778,17 +787,19 @@ private fun PlayerPage(
             val button: @Composable (Char) -> Unit = { c ->
                 when (c) {
                     'R' -> IconButton({ p.cycleRepeat() }, Modifier.alpha(if (lockMode) 0f else 1f)) {
-                        Icon(
-                            if (p.repeatMode == 2) AppIcons.RepeatOne else AppIcons.Repeat,
-                            when (p.repeatMode) { 1 -> S(R.string.repeat_all); 2 -> S(R.string.repeat_one); else -> S(R.string.repeat_off) },
-                            tint = if (p.repeatMode != 0) col.accent else col.sub,
-                        )
+                        ToggleMark(p.repeatMode != 0, col.accent) {
+                            Icon(
+                                if (p.repeatMode == 2) AppIcons.RepeatOne else AppIcons.Repeat,
+                                when (p.repeatMode) { 1 -> S(R.string.repeat_all); 2 -> S(R.string.repeat_one); else -> S(R.string.repeat_off) },
+                                tint = if (p.repeatMode != 0) col.accent else col.sub,
+                            )
+                        }
                     }
                     'P' -> skipButton(true)
                     'X' -> playButton()
                     'N' -> skipButton(false)
                     'S' -> IconButton({ p.toggleShuffle() }, Modifier.alpha(if (lockMode) 0f else 1f)) {
-                        Icon(AppIcons.Shuffle, S(R.string.shuffle_2), tint = if (p.shuffle) col.accent else col.sub)
+                        ToggleMark(p.shuffle, col.accent) { Icon(AppIcons.Shuffle, S(R.string.shuffle_2), tint = if (p.shuffle) col.accent else col.sub) }
                     }
                     else -> {}
                 }
@@ -836,17 +847,26 @@ private fun PlayerPage(
                         Spacer(Modifier.width(4.dp))
                         Text(
                             if (p.stopAfterTrack) S(R.string.end_of_song) else S(R.string.min, sleepLeft),
-                            color = col.accent, style = MaterialTheme.typography.labelMedium,
+                            color = col.accent, style = FluentTheme.typography.caption1Strong,
                         )
                     }
                 } else {
                     IconButton(onTimer) { Icon(AppIcons.Timer, S(R.string.sleep_timer), tint = col.sub) }
                 }
                 Spacer(Modifier.weight(1f))
-                Text(
-                    S(R.string.label_3, p.index + 1, p.queue.size),
-                    style = MaterialTheme.typography.labelMedium, color = col.sub,
-                )
+                if (s.playSpeed != 100) {
+                    TextButton(onSpeed) {
+                        Icon(FluentIcons.Speed, null, Modifier.size(18.dp), tint = col.accent)
+                        Spacer(Modifier.width(4.dp))
+                        Text(speedLabel(s.playSpeed), color = col.accent, style = FluentTheme.typography.caption1Strong)
+                    }
+                }
+                if (PlayerShow.COUNT !in PlayerShow.parseHidden(s.playerHide)) {
+                    Text(
+                        S(R.string.label_3, p.index + 1, p.queue.size),
+                        style = FluentTheme.typography.caption1Strong, color = col.sub,
+                    )
+                }
                 Spacer(Modifier.weight(1f))
                 IconButton(onQueue) { Icon(AppIcons.Queue, S(R.string.queue), tint = col.sub) }
             }
@@ -887,7 +907,7 @@ private fun PlayerPage(
     }
 }
 
-/** 前・次のボタン(形はテーマで変わる: outline 丸い枠 / solid・capsule 枠なし / square 角丸の四角) */
+/** 前・次のボタン(形はテーマで変わる: outline・solid・capsule アイコンだけ / square 角丸の四角) */
 @Composable
 private fun TransportSkip(prev: Boolean, enabled: Boolean, size: Dp, col: PlayerColors, ctl: String, modifier: Modifier, onClick: () -> Unit) {
     val tint = if (enabled) col.content else col.sub.copy(alpha = 0.3f)
@@ -896,22 +916,23 @@ private fun TransportSkip(prev: Boolean, enabled: Boolean, size: Dp, col: Player
         Icon(
             if (prev) AppIcons.SkipPrevious else AppIcons.SkipNext,
             if (prev) S(R.string.previous_track) else S(R.string.next_track),
-            Modifier.size(size * (if (ctl == "solid" || ctl == "capsule") 0.55f else 0.47f)), tint = tint,
+            Modifier.size(size * (if (ctl == "square") 0.47f else 0.55f)), tint = tint,
         )
     }
     when (ctl) {
         "solid", "capsule" -> IconButton(onClick, m, enabled = enabled) { icon() }
         "square" -> OutlinedIconButton(
-            onClick, m, enabled = enabled, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-            colors = androidx.compose.material3.IconButtonDefaults.outlinedIconButtonColors(
+            onClick, m, enabled = enabled, shape = RoundedCornerShape(FluentTheme.corners.popover), border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+            colors = com.uyatame.ucrt.fluent.IconButtonDefaults.outlinedIconButtonColors(
                 containerColor = if (col.ambient) Color.Black.copy(alpha = 0.25f) else col.panel,
             ),
         ) { icon() }
-        else -> OutlinedIconButton(onClick, m, enabled = enabled, border = BorderStroke(2.dp, tint)) { icon() }
+        // 標準: 輪を付けず、アイコンだけ(Fluent の Subtle のボタン。押すと薄い面が出る)
+        else -> IconButton(onClick, m, enabled = enabled) { icon() }
     }
 }
 
-/** 再生・一時停止のボタン(outline 丸い枠 / solid 文字の色で塗る / capsule・square 差し色で塗る) */
+/** 再生・一時停止のボタン(outline アイコンだけ / solid 文字の色で塗る / capsule・square 差し色で塗る) */
 @Composable
 private fun TransportPlay(playing: Boolean, size: Dp, col: PlayerColors, ctl: String, modifier: Modifier, onClick: () -> Unit) {
     val onAccent = if (col.accent.luminance() > 0.5f) Color(0xFF101418) else Color.White
@@ -919,20 +940,70 @@ private fun TransportPlay(playing: Boolean, size: Dp, col: PlayerColors, ctl: St
     val fg = when (ctl) { "solid" -> onContent; "capsule", "square" -> onAccent; else -> col.content }
     val icon: @Composable () -> Unit = {
         Icon(
-            if (playing) AppIcons.Pause else Icons.Filled.PlayArrow,
+            if (playing) AppIcons.Pause else FluentIcons.Play,
             if (playing) S(R.string.pause) else S(R.string.play),
-            Modifier.size(size * 0.52f), tint = fg,
+            // (輪のない標準では、アイコンを大きめに)
+            Modifier.size(size * (if (ctl == "outline") 0.62f else 0.52f)), tint = fg,
         )
     }
     when (ctl) {
-        "solid", "capsule", "square" -> androidx.compose.material3.FilledIconButton(
+        "solid", "capsule", "square" -> com.uyatame.ucrt.fluent.FilledIconButton(
             onClick, modifier.size(if (ctl == "capsule") size * 0.86f else size),
-            shape = if (ctl == "square") RoundedCornerShape(16.dp) else CircleShape,
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+            shape = if (ctl == "square") RoundedCornerShape(FluentTheme.corners.surface) else CircleShape,
+            colors = com.uyatame.ucrt.fluent.IconButtonDefaults.filledIconButtonColors(
                 containerColor = if (ctl == "solid") col.content else col.accent, contentColor = fg,
             ),
         ) { icon() }
-        else -> OutlinedIconButton(onClick, modifier.size(size), shape = CircleShape, border = BorderStroke(2.5.dp, col.content)) { icon() }
+        // 標準: 輪を付けず、大きなアイコンだけ
+        else -> IconButton(onClick, modifier.size(size)) { icon() }
+    }
+}
+
+/** 再生の速さの表示(1.25× など) */
+private fun speedLabel(pct: Int): String =
+    S(R.string.speed_x, java.math.BigDecimal(pct).movePointLeft(2).stripTrailingZeros().let { if (it.scale() < 1) it.setScale(1) else it }.toPlainString())
+
+/** 再生速度(0.5〜2 倍。音程は変えない)。動かすとすぐに効く */
+@Composable
+private fun SpeedDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) {
+    var v by remember { mutableStateOf(s.playSpeed.toFloat()) }
+    fun apply(pct: Int) { v = pct.toFloat(); vm.set(com.uyatame.ucrt.data.Keys.playSpeed, pct) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(FluentIcons.Speed, null) },
+        title = { Text(S(R.string.play_speed)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(S(R.string.play_speed_desc), style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2)
+                Text(
+                    speedLabel((v / 5f).roundToInt() * 5), style = FluentTheme.typography.largeTitle,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Slider(
+                    value = v, onValueChange = { v = it }, valueRange = 50f..200f, steps = 29,
+                    onValueChangeFinished = { apply((v / 5f).roundToInt() * 5) },
+                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (pct in listOf(75, 100, 125, 150, 200)) {
+                        FilterChip(selected = (v / 5f).roundToInt() * 5 == pct, onClick = { apply(pct) }, label = { Text(speedLabel(pct)) })
+                    }
+                }
+                if (AudioEngine.wantUsbDirect || AudioEngine.bitPerfectActive) {
+                    Text(S(R.string.play_speed_unavailable), style = FluentTheme.typography.caption1, color = FluentTheme.colors.warningForeground1)
+                }
+            }
+        },
+        dismissButton = { TextButton({ apply(100) }) { Text(S(R.string.reset)) } },
+        confirmButton = { TextButton(onDismiss) { Text(S(R.string.close)) } },
+    )
+}
+
+/** 入・切のあるボタンの中身。入のときは、アイコンの下に差し色の点(Fluent の選択の印)を出す */
+@Composable
+private fun ToggleMark(on: Boolean, accent: Color, icon: @Composable () -> Unit) {
+    Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
+        icon()
+        if (on) Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp).size(width = 12.dp, height = 3.dp).clip(RoundedCornerShape(2.dp)).background(accent))
     }
 }
 
@@ -954,6 +1025,7 @@ private fun TransportGroup(col: PlayerColors, ctl: String, content: @Composable 
 @Composable
 private fun SoundStatus(
     s: AppSettings, col: PlayerColors, compact: Boolean, onOutput: () -> Unit, onSound: () -> Unit, style: String = "outline",
+    showChips: Boolean = true, showDar: Boolean = true,
 ) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         // ---- 出力先・ビットパーフェクト・EQ ----
@@ -961,7 +1033,7 @@ private fun SoundStatus(
         val outlined = style == "outline"
         val fill = when (style) {
             "filled" -> col.content.copy(alpha = 0.14f)
-            "dark" -> if (col.ambient) Color.Black.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceContainerHigh
+            "dark" -> if (col.ambient) Color.Black.copy(alpha = 0.3f) else FluentTheme.colors.background4
             "panel" -> col.content.copy(alpha = 0.08f)
             else -> Color.Transparent
         }
@@ -971,57 +1043,60 @@ private fun SoundStatus(
             "panel" -> RoundedCornerShape(6.dp)
             else -> FilterChipDefaults.shape
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val chipColors = if (col.ambient) {
-                FilterChipDefaults.filterChipColors(
-                    containerColor = fill, labelColor = if (outlined) col.sub else col.content,
-                    selectedLabelColor = Color.Black, selectedContainerColor = col.accent,
-                )
-            } else if (outlined) FilterChipDefaults.filterChipColors() else FilterChipDefaults.filterChipColors(containerColor = fill)
-            val outDev = AudioEngine.output
-            val castTo = com.uyatame.ucrt.player.cast.CastManager.connected
-            FilterChip(
-                selected = false,
-                onClick = onOutput,
-                label = { Text(castTo?.name ?: outDev?.name ?: S(R.string.output), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = {
-                    Icon(
-                        if (castTo != null) AppIcons.CastConnected else outputIcon(outDev?.kind ?: OutputKind.Auto), null,
-                        Modifier.size(18.dp), tint = if (col.ambient) col.sub else MaterialTheme.colorScheme.primary,
+        // (再生画面に出すもので、チップを出さない設定にしていれば出さない)
+        if (showChips) {
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val chipColors = if (col.ambient) {
+                    FilterChipDefaults.filterChipColors(
+                        containerColor = fill, labelColor = if (outlined) col.sub else col.content,
+                        selectedLabelColor = Color.Black, selectedContainerColor = col.accent,
                     )
-                },
-                colors = chipColors,
-                shape = chipShape,
-                border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
-                modifier = Modifier.widthIn(max = 180.dp),
-            )
-            val border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = true)
-            // 状態の表示は、実際にその状態のときだけ出す
-            val perfect = AudioEngine.bitPerfectActive
-            if (perfect) {
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_bit_perfect)) }, colors = chipColors, shape = chipShape, border = border)
-            } else if (s.sourceDirect) {
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_source_direct)) }, colors = chipColors, shape = chipShape, border = border)
+                } else if (outlined) FilterChipDefaults.filterChipColors() else FilterChipDefaults.filterChipColors(containerColor = fill)
+                val outDev = AudioEngine.output
+                val castTo = com.uyatame.ucrt.player.cast.CastManager.connected
+                FilterChip(
+                    selected = false,
+                    onClick = onOutput,
+                    label = { Text(castTo?.name ?: outDev?.name ?: S(R.string.output), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    leadingIcon = {
+                        Icon(
+                            if (castTo != null) AppIcons.CastConnected else outputIcon(outDev?.kind ?: OutputKind.Auto), null,
+                            Modifier.size(18.dp), tint = if (col.ambient) col.sub else FluentTheme.colors.brandForeground1,
+                        )
+                    },
+                    colors = chipColors,
+                    shape = chipShape,
+                    border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub.copy(alpha = 0.45f)) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
+                    modifier = Modifier.widthIn(max = 180.dp),
+                )
+                val border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub.copy(alpha = 0.45f)) else FilterChipDefaults.filterChipBorder(enabled = true, selected = true)
+                // 状態の表示は、実際にその状態のときだけ出す
+                val perfect = AudioEngine.bitPerfectActive
+                if (perfect) {
+                    FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_bit_perfect)) }, colors = chipColors, shape = chipShape, border = border)
+                } else if (s.sourceDirect) {
+                    FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_source_direct)) }, colors = chipColors, shape = chipShape, border = border)
+                }
+                if (!perfect && !s.sourceDirect && s.eqEnabled) {
+                    val name = eqPresetName(s) ?: S(R.string.custom)
+                    FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_eq, name)) }, colors = chipColors, shape = chipShape, border = border)
+                }
+                // 音質設定を開く(いつでも開けるように、アイコンだけのボタン)
+                FilterChip(
+                    selected = false,
+                    onClick = onSound,
+                    label = { Icon(AppIcons.Tune, S(R.string.sound_settings), Modifier.size(18.dp)) },
+                    colors = chipColors,
+                    shape = chipShape,
+                    border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub.copy(alpha = 0.45f)) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
+                )
             }
-            if (!perfect && !s.sourceDirect && s.eqEnabled) {
-                val name = eqPresetName(s) ?: S(R.string.custom)
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_eq, name)) }, colors = chipColors, shape = chipShape, border = border)
-            }
-            // 音質設定を開く(いつでも開けるように、アイコンだけのボタン)
-            FilterChip(
-                selected = false,
-                onClick = onSound,
-                label = { Icon(AppIcons.Tune, S(R.string.sound_settings), Modifier.size(18.dp)) },
-                colors = chipColors,
-                shape = chipShape,
-                border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
-            )
         }
         // ---- DAR が効いているときの中身(変換の方法と、実際に送っている周波数・ビットレート) ----
-        AudioEngine.darInfo.takeIf { it.isNotEmpty() }?.let { dar ->
+        AudioEngine.darInfo.takeIf { showDar && it.isNotEmpty() }?.let { dar ->
             Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
             Text(
-                dar, style = MaterialTheme.typography.labelMedium, color = col.accent,
+                dar, style = FluentTheme.typography.caption1Strong, color = col.accent,
                 maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSound).padding(horizontal = 8.dp, vertical = 2.dp),
             )
@@ -1030,7 +1105,7 @@ private fun SoundStatus(
         // DSD を最大音量で出しているときの注意
         AudioEngine.darWarn.takeIf { it.isNotEmpty() }?.let { w ->
             Text(
-                w, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
+                w, style = FluentTheme.typography.caption2, color = FluentTheme.colors.dangerForeground1,
                 maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 8.dp),
             )
@@ -1039,7 +1114,6 @@ private fun SoundStatus(
 }
 
 /** 再生位置のバーと時刻。再生位置を読むのはここだけ(0.25 秒ごとに描き直すのを、この部分だけにする) */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeekBar(
     p: PlayerController,
@@ -1050,9 +1124,11 @@ private fun SeekBar(
     style: String = "default",
     onDone: () -> Unit,
 ) {
-    val frac = seeking ?: (p.positionMs.toFloat() / dur).coerceIn(0f, 1f)
+    // 長さが分からない曲 (AirPlay 受信などのライブ) は、経過時間だけを出す
+    val live = p.durationMs <= 0
+    val frac = if (live) 0f else seeking ?: (p.positionMs.toFloat() / dur).coerceIn(0f, 1f)
     val colors = if (col.ambient) {
-        SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.28f))
+        SliderDefaults.colors(thumbColor = col.accent, activeTrackColor = col.accent, inactiveTrackColor = Color.White.copy(alpha = 0.28f))
     } else SliderDefaults.colors()
     // テーマ: default / thin(小さな丸いつまみ)/ ticks(目盛り付き。つまみは差し色の細い棒)
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -1068,15 +1144,16 @@ private fun SeekBar(
             }
         }
         if (style == "default") {
-            Slider(value = frac, onValueChange = onSeeking, onValueChangeFinished = onDone, colors = colors)
+            Slider(value = frac, onValueChange = onSeeking, onValueChangeFinished = onDone, colors = colors, enabled = !live)
         } else {
             val src = remember { MutableInteractionSource() }
-            val thumbColor = if (style == "ticks") col.accent else if (col.ambient) Color.White else MaterialTheme.colorScheme.primary
+            val thumbColor = if (style == "ticks") col.accent else if (col.ambient) Color.White else FluentTheme.colors.brandForeground1
             Slider(
                 value = frac,
                 onValueChange = onSeeking,
                 onValueChangeFinished = onDone,
                 colors = colors,
+                enabled = !live,
                 interactionSource = src,
                 thumb = {
                     if (style == "ticks") Box(Modifier.size(width = 4.dp, height = 22.dp).clip(RoundedCornerShape(2.dp)).background(thumbColor))
@@ -1086,9 +1163,9 @@ private fun SeekBar(
         }
     }
     Row(Modifier.fillMaxWidth()) {
-        Text(fmtMs((frac * dur).toLong()), style = MaterialTheme.typography.labelMedium, color = col.sub)
+        Text(fmtMs(if (live) p.positionMs else (frac * dur).toLong()), style = FluentTheme.typography.caption1Strong, color = col.sub)
         Spacer(Modifier.weight(1f))
-        Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium, color = col.sub)
+        Text(if (live) "LIVE" else "-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = FluentTheme.typography.caption1Strong, color = col.sub)
     }
 }
 
@@ -1188,7 +1265,7 @@ private fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier
             val active = i == now
             Text(
                 line.text.ifEmpty { if (l.synced) "♪" else "" },
-                style = if (l.synced) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                style = if (l.synced) FluentTheme.typography.title2 else FluentTheme.typography.body1,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 color = when {
                     !l.synced -> col.content
@@ -1238,12 +1315,12 @@ private fun PanelRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                item.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = col.content,
             )
-            Text(item.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = col.sub)
+            Text(item.artist, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis, color = col.sub)
         }
-        Text(fmtMs(item.durationMs), style = MaterialTheme.typography.labelMedium, color = col.sub, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(fmtMs(item.durationMs), style = FluentTheme.typography.caption1Strong, color = col.sub, modifier = Modifier.padding(horizontal = 6.dp))
         trailing?.invoke()
     }
 }
@@ -1259,13 +1336,13 @@ private fun FavoritesPanel(vm: MainViewModel, col: PlayerColors) {
             Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(Icons.Filled.FavoriteBorder, null, Modifier.size(48.dp), tint = col.sub)
+            Icon(FluentIcons.HeartOutline, null, Modifier.size(48.dp), tint = col.sub)
             Spacer(Modifier.height(12.dp))
-            Text(S(R.string.no_favorite_songs_yet), style = MaterialTheme.typography.titleMedium, color = col.content)
+            Text(S(R.string.no_favorite_songs_yet), style = FluentTheme.typography.body1Strong, color = col.content)
             Spacer(Modifier.height(6.dp))
             Text(
                 S(R.string.tap_heart_in_player_to),
-                style = MaterialTheme.typography.bodySmall, color = col.sub, textAlign = TextAlign.Center,
+                style = FluentTheme.typography.caption1, color = col.sub, textAlign = TextAlign.Center,
             )
         }
         return
@@ -1274,11 +1351,11 @@ private fun FavoritesPanel(vm: MainViewModel, col: PlayerColors) {
         item(key = "head") {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(S(R.string.favorite_songs), style = MaterialTheme.typography.titleMedium, color = col.content)
-                    Text(S(R.string.songs_4, songs.size), style = MaterialTheme.typography.bodySmall, color = col.sub)
+                    Text(S(R.string.favorite_songs), style = FluentTheme.typography.body1Strong, color = col.content)
+                    Text(S(R.string.songs_4, songs.size), style = FluentTheme.typography.caption1, color = col.sub)
                 }
                 IconButton({ vm.playTracks(songs, 0, shuffle = true) }) { Icon(AppIcons.Shuffle, S(R.string.shuffle_2), tint = col.content) }
-                IconButton({ vm.playTracks(songs, 0) }) { Icon(Icons.Filled.PlayArrow, S(R.string.play), tint = col.content) }
+                IconButton({ vm.playTracks(songs, 0) }) { Icon(FluentIcons.Play, S(R.string.play), tint = col.content) }
             }
         }
         itemsIndexed(items, key = { _, it -> "f:" + it.artTrackUri }) { i, it ->
@@ -1286,7 +1363,7 @@ private fun FavoritesPanel(vm: MainViewModel, col: PlayerColors) {
                 vm, it, it.artTrackUri == playingUri, col, { vm.playTracks(songs, i) },
                 trailing = {
                     IconButton({ vm.toggleFav(songs[i].uri) }) {
-                        Icon(Icons.Filled.Favorite, S(R.string.remove_from_favorites), tint = col.accent)
+                        Icon(FluentIcons.Heart, S(R.string.remove_from_favorites), tint = col.accent)
                     }
                 },
             )
@@ -1316,17 +1393,17 @@ private fun QueuePanel(vm: MainViewModel, col: PlayerColors, onSave: () -> Unit)
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     val left = after + (p.durationMs - p.positionMs).coerceAtLeast(0)
-                    Text(S(R.string.queue), style = MaterialTheme.typography.titleMedium, color = col.content)
+                    Text(S(R.string.queue), style = FluentTheme.typography.body1Strong, color = col.content)
                     Text(
                         S(R.string.of_left, p.index + 1, q.size, fmtMs(left)),
-                        style = MaterialTheme.typography.bodySmall, color = col.sub,
+                        style = FluentTheme.typography.caption1, color = col.sub,
                     )
                 }
                 if (q.any { it.uri != null }) {
                     IconButton(onSave) { Icon(AppIcons.PlaylistAdd, S(R.string.save_as_playlist), tint = col.content) }
                 }
                 if (p.index < q.lastIndex) {
-                    IconButton({ confirmClear = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_upcoming), tint = col.content) }
+                    IconButton({ confirmClear = true }) { Icon(FluentIcons.Delete, S(R.string.clear_upcoming), tint = col.content) }
                 }
             }
         }
@@ -1336,12 +1413,12 @@ private fun QueuePanel(vm: MainViewModel, col: PlayerColors, onSave: () -> Unit)
                 vm, it, i == p.index, col, { p.jumpTo(i) },
                 modifier = Modifier.reorderItem(reorder, i).then(
                     if (dragging) Modifier.clip(RoundedCornerShape(12.dp)).background(
-                        if (col.ambient) Color.Black.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        if (col.ambient) Color.Black.copy(alpha = 0.7f) else FluentTheme.colors.background5,
                     ) else Modifier,
                 ),
                 leading = { DragHandle(reorder, i, col.sub) },
                 trailing = {
-                    IconButton({ p.removeAt(i) }) { Icon(Icons.Filled.Close, S(R.string.remove_from_queue), tint = col.sub) }
+                    IconButton({ p.removeAt(i) }) { Icon(FluentIcons.Dismiss, S(R.string.remove_from_queue), tint = col.sub) }
                 },
             )
         }
@@ -1360,7 +1437,7 @@ private fun SaveQueueDialog(vm: MainViewModel, onDismiss: () -> Unit) {
             Column {
                 Text(
                     S(R.string.saves_songs_in_queue_except),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(S(R.string.name)) })
@@ -1410,11 +1487,11 @@ private fun VolumeSheet(vm: MainViewModel, onDismiss: () -> Unit, system: Boolea
     }
     val land = isLandscape()
     val title: @Composable () -> Unit = {
-        Text(S(R.string.volume), style = MaterialTheme.typography.titleLarge)
+        Text(S(R.string.volume), style = FluentTheme.typography.title2)
         Text(
             (AudioEngine.output?.name ?: S(R.string.output)) + (if (usb) S(R.string.dac_volume_2) else "") +
                 (if (fine) S(R.string.fine_volume_now, "%.1f".format((v - 200) * 0.5f)) else ""),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
         )
     }
     val buttons: @Composable () -> Unit = {
@@ -1425,7 +1502,7 @@ private fun VolumeSheet(vm: MainViewModel, onDismiss: () -> Unit, system: Boolea
         }
         Text(
             S(R.string.trace_around_dial_for_larger),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             modifier = Modifier.padding(top = 12.dp),
         )
     }
@@ -1473,8 +1550,8 @@ private fun VolumeDial(value: Int, max: Int, onTouch: (Boolean) -> Unit, onChang
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
     val touch by rememberUpdatedState(onTouch)
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val active = MaterialTheme.colorScheme.primary
+    val track = FluentTheme.colors.background5
+    val active = FluentTheme.colors.brandForeground1
     Box(
         Modifier.size(dialSize).pointerInput(max) {
             var acc = 0f
@@ -1515,7 +1592,7 @@ private fun VolumeDial(value: Int, max: Int, onTouch: (Boolean) -> Unit, onChang
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("$value", fontSize = 56.sp, fontWeight = FontWeight.Bold)
-            Text("/ $max", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("/ $max", style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
         }
     }
 }
@@ -1535,7 +1612,7 @@ private fun SleepTimerDialog(p: PlayerController, onDismiss: () -> Unit) {
                         left > 0 -> S(R.string.stops_in_about_min, left)
                         else -> S(R.string.pauses_playback_after_selected_time)
                     },
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                    style = FluentTheme.typography.body2, color = FluentTheme.colors.brandForeground1,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 listOf(15, 30, 45, 60, 90, 120).forEach { m ->
@@ -1543,14 +1620,14 @@ private fun SleepTimerDialog(p: PlayerController, onDismiss: () -> Unit) {
                         S(R.string.min_2, m),
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { p.setSleep(m); onDismiss() }
                             .padding(horizontal = 8.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = FluentTheme.typography.body1,
                     )
                 }
                 Text(
                     S(R.string.at_end_of_this_song),
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { p.stopAtTrackEnd(true); onDismiss() }
                         .padding(horizontal = 8.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = FluentTheme.typography.body1,
                 )
             }
         },
@@ -1583,8 +1660,8 @@ private fun GuideDialog(onDismiss: () -> Unit) {
             LazyColumn {
                 itemsIndexed(rows) { _, (k, v) ->
                     Column(Modifier.padding(vertical = 6.dp)) {
-                        Text(k, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(v, style = MaterialTheme.typography.bodyMedium)
+                        Text(k, style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1)
+                        Text(v, style = FluentTheme.typography.body2)
                     }
                 }
             }
@@ -1637,18 +1714,18 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
             Column(Modifier.fillMaxSize().then(bars)) {
                 // ---- 上の帯: 閉じる・どのアプリで再生中か・アプリを開く ----
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, S(R.string.close), tint = col.content) }
+                    IconButton(onClose) { Icon(FluentIcons.ChevronDown, S(R.string.close), tint = col.content) }
                     Text(
-                        S(R.string.playing_in_app, n.appName), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                        S(R.string.playing_in_app, n.appName), style = FluentTheme.typography.body2Strong, fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu), tint = col.content) }
+                        IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.menu), tint = col.content) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text(S(R.string.open_app, n.appName)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+                                leadingIcon = { Icon(FluentIcons.SignOut, null) },
                                 onClick = { menu = false; ext.openApp(ctx) },
                             )
                         }
@@ -1697,7 +1774,7 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 leadingIcon = {
                                     Icon(
                                         AppIcons.MusicNote, null, Modifier.size(18.dp),
-                                        tint = if (col.ambient) col.sub else MaterialTheme.colorScheme.primary,
+                                        tint = if (col.ambient) col.sub else FluentTheme.colors.brandForeground1,
                                     )
                                 },
                                 colors = chipColors,
@@ -1708,13 +1785,13 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                         Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
                         // ---- 曲名 ----
                         MarqueeText(
-                            n.title, if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            n.title, if (compact) FluentTheme.typography.title2 else FluentTheme.typography.title2,
                             LocalContentColor.current, FontWeight.Bold,
                         )
                         if (n.artist.isNotEmpty()) {
-                            MarqueeText(n.artist, if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium, col.sub)
+                            MarqueeText(n.artist, if (compact) FluentTheme.typography.body1 else FluentTheme.typography.body1Strong, col.sub)
                         }
-                        if (n.album.isNotEmpty() && !tiny) MarqueeText(n.album, MaterialTheme.typography.bodyMedium, col.sub)
+                        if (n.album.isNotEmpty() && !tiny) MarqueeText(n.album, FluentTheme.typography.body2, col.sub)
                         Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                         // ---- 再生位置(長さが分からない曲・シークできないアプリでは操作できない) ----
                         if (n.durationMs > 0) {
@@ -1736,9 +1813,9 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 } else SliderDefaults.colors(),
                             )
                             Row(Modifier.fillMaxWidth()) {
-                                Text(fmtMs((frac * dur).toLong()), style = MaterialTheme.typography.labelMedium, color = col.sub)
+                                Text(fmtMs((frac * dur).toLong()), style = FluentTheme.typography.caption1Strong, color = col.sub)
                                 Spacer(Modifier.weight(1f))
-                                Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium, color = col.sub)
+                                Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = FluentTheme.typography.caption1Strong, color = col.sub)
                             }
                         }
                         Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
@@ -1752,12 +1829,12 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 TransportSkip(false, n.canNext, skipSize, col, ut.controls, Modifier) { ext.next() }
                             }
                             IconButton({ ext.openApp(ctx) }) {
-                                Icon(Icons.AutoMirrored.Filled.ExitToApp, S(R.string.open_app, n.appName), tint = col.sub)
+                                Icon(FluentIcons.SignOut, S(R.string.open_app, n.appName), tint = col.sub)
                             }
                         }
                         Spacer(Modifier.height(if (compact) 2.dp else 8.dp))
                         Text(
-                            S(R.string.external_audio_note), style = MaterialTheme.typography.labelSmall, color = col.sub,
+                            S(R.string.external_audio_note), style = FluentTheme.typography.caption2, color = col.sub,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp),
                         )
                         Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
@@ -1810,9 +1887,9 @@ fun MarqueeText(text: String, style: androidx.compose.ui.text.TextStyle, color: 
 /** 再生画面の背景(リキッドグラスでアンビエントモードでなければ、にじむ色の壁紙) */
 @Composable
 private fun Modifier.playerBackdrop(ambient: Boolean): Modifier {
-    val sch = MaterialTheme.colorScheme
-    return if (LocalGlass.current && !ambient) glassWallpaper(sch.primary, sch.tertiary, sch.secondary, sch.surface, sch.surface.luminance() < 0.5f)
-    else background(if (ambient) Color.Black else sch.surface)
+    val sch = FluentTheme.colors
+    return if (LocalGlass.current && !ambient) glassWallpaper(sch.brandForeground1, sch.paletteForeground, sch.brandForegroundTint, sch.background1, sch.background1.luminance() < 0.5f)
+    else background(if (ambient) Color.Black else sch.background1)
 }
 
 

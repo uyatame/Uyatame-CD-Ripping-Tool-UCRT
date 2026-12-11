@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -11,16 +12,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.RadioButton
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -102,11 +101,11 @@ fun ThemeSection(vm: MainViewModel, s: AppSettings) {
             ) {
                 RadioButton(selected = t.id == current.id, onClick = { vm.set(Keys.uiTheme, t.id) })
                 // 見本: テーマの差し色と、ジャケットの角・ボタンの形
-                val sw = if (t.accent != 0) androidx.compose.ui.graphics.Color(t.accent) else MaterialTheme.colorScheme.primary
+                val sw = if (t.accent != 0) androidx.compose.ui.graphics.Color(t.accent) else FluentTheme.colors.brandForeground1
                 androidx.compose.foundation.layout.Box(
                     Modifier.padding(end = 12.dp).size(36.dp)
                         .clip(androidx.compose.foundation.shape.RoundedCornerShape((t.artCorner * 0.6f).dp))
-                        .background(MaterialTheme.colorScheme.inverseSurface),
+                        .background(FluentTheme.colors.backgroundDarkStatic),
                     contentAlignment = Alignment.Center,
                 ) {
                     androidx.compose.foundation.layout.Box(
@@ -116,14 +115,14 @@ fun ThemeSection(vm: MainViewModel, s: AppSettings) {
                     )
                 }
                 Column(Modifier.weight(1f)) {
-                    Text(nameOf(t), style = MaterialTheme.typography.bodyLarge)
+                    Text(nameOf(t), style = FluentTheme.typography.body1)
                     val d = descOf(t)
                     if (d.isNotEmpty()) {
-                        Text(d, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(d, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                     }
                 }
                 if (!t.builtin) {
-                    IconButton({ deleting = t }) { Icon(Icons.Filled.Delete, S(R.string.delete)) }
+                    IconButton({ deleting = t }) { Icon(FluentIcons.Delete, S(R.string.delete)) }
                 }
             }
         }
@@ -133,7 +132,7 @@ fun ThemeSection(vm: MainViewModel, s: AppSettings) {
             }
             UOutlinedButton({ exporter.launch(current.id + ".ucrttheme.json") }) { Text(S(R.string.theme_export)) }
         }
-        Text(S(R.string.theme_export_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(S(R.string.theme_export_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
     }
 }
 

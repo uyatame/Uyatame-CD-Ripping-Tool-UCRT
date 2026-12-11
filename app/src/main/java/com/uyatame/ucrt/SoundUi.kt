@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import com.uyatame.ucrt.data.rgEffective
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,16 +17,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.material3.VerticalDivider
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.CardDefaults
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Switch
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -141,7 +140,7 @@ fun SoundMain(vm: MainViewModel, s: AppSettings, onOpen: (Int) -> Unit) {
         if (direct) {
             Text(
                 S(R.string.equalizer_and_dar_are_bypassed),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.brandForeground1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
@@ -167,6 +166,20 @@ fun SoundMain(vm: MainViewModel, s: AppSettings, onOpen: (Int) -> Unit) {
             checked = s.gapless, enabled = true,
             onToggle = { vm.set(Keys.gapless, it) },
         )
+        HorizontalDivider()
+        // クロスフェード(0 = しない)。同じアルバムの続きは重ねない設定も
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            IntSlider(
+                S(R.string.crossfade), s.crossfadeSec, 0..12,
+                { if (it == 0) S(R.string.off) else S(R.string.crossfade_sec, it) },
+                S(R.string.crossfade_desc),
+            ) { vm.set(Keys.crossfadeSec, it) }
+            if (s.crossfadeSec > 0) {
+                SwitchRow(S(R.string.crossfade_keep_album), S(R.string.crossfade_keep_album_desc), s.crossfadeKeepAlbum) {
+                    vm.set(Keys.crossfadeKeepAlbum, it)
+                }
+            }
+        }
     }
 }
 
@@ -179,21 +192,21 @@ private fun NowOutputCard(vm: MainViewModel, s: AppSettings) {
     UCard(
         Modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(
-            containerColor = if (perfect) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+            containerColor = if (perfect) FluentTheme.colors.brandBackgroundTint else FluentTheme.colors.background5,
         ),
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(
-                Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
+                Modifier.size(40.dp).clip(CircleShape).background(FluentTheme.colors.background1),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(dev?.let { outputIcon(it.kind) } ?: AppIcons.Speaker, null, tint = MaterialTheme.colorScheme.primary)
+                Icon(dev?.let { outputIcon(it.kind) } ?: AppIcons.Speaker, null, tint = FluentTheme.colors.brandForeground1)
             }
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     dev?.name ?: S(R.string.output),
-                    style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     st.ifEmpty {
@@ -203,8 +216,8 @@ private fun NowOutputCard(vm: MainViewModel, s: AppSettings) {
                             else -> S(R.string.output_status_appears_here_during)
                         }
                     },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (perfect) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1,
+                    color = if (perfect) FluentTheme.colors.brandForegroundTint else FluentTheme.colors.foreground2,
                 )
             }
         }
@@ -247,16 +260,16 @@ private fun OutputRoute(vm: MainViewModel, s: AppSettings) {
         )
     }
     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
-        Text(S(R.string.route_title), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+        Text(S(R.string.route_title), style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1)
         steps.forEachIndexed { i, (k, v) ->
-            if (i > 0) Text("↓", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp))
+            if (i > 0) Text("↓", style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.foreground2, modifier = Modifier.padding(start = 8.dp))
             Row(Modifier.padding(top = 2.dp)) {
-                Text(k, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(56.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(v, style = MaterialTheme.typography.bodySmall)
+                Text(k, style = FluentTheme.typography.caption1Strong, modifier = Modifier.width(56.dp), color = FluentTheme.colors.foreground2)
+                Text(v, style = FluentTheme.typography.caption1)
             }
         }
         if (AudioEngine.bitPerfectActive) {
-            Text(S(R.string.route_bitperfect), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 6.dp))
+            Text(S(R.string.route_bitperfect), style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.brandForeground1, modifier = Modifier.padding(top = 6.dp))
         }
     }
 }
@@ -265,7 +278,7 @@ private fun OutputRoute(vm: MainViewModel, s: AppSettings) {
 private fun SoundGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
     Column {
         Text(
-            title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            title, style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1,
             modifier = Modifier.padding(start = 8.dp, bottom = 6.dp, top = 4.dp),
         )
         UCard(Modifier.fillMaxWidth()) { Column(content = content) }
@@ -295,15 +308,15 @@ private fun SoundRow(
     ) {
         Column(Modifier.weight(1f)) {
             Text(
-                title, style = MaterialTheme.typography.bodyLarge,
+                title, style = FluentTheme.typography.body1,
                 fontWeight = if (highlight) FontWeight.SemiBold else null,
             )
-            Text(summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(summary, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
         }
         if (onOpen != null) {
             Icon(
-                Icons.AutoMirrored.Filled.KeyboardArrowRight, null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp),
+                FluentIcons.ChevronRight, null,
+                tint = FluentTheme.colors.foreground2, modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
         if (checked != null) {

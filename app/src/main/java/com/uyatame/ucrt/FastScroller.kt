@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -17,8 +18,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -43,7 +44,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -125,7 +125,7 @@ fun BoxScope.FastScroller(
                 .alpha(alpha)
                 .size(width = if (dragging) 8.dp else 6.dp, height = 52.dp)
                 .background(
-                    if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    if (dragging) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2.copy(alpha = 0.6f),
                     RoundedCornerShape(4.dp),
                 ),
         )
@@ -140,13 +140,13 @@ fun BoxScope.FastScroller(
     ) {
         Box(
             Modifier.size(72.dp).background(
-                MaterialTheme.colorScheme.secondary,
+                FluentTheme.colors.brandForegroundTint,
                 RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 8, bottomStartPercent = 50),
             ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                label(index), color = MaterialTheme.colorScheme.onSecondary,
+                label(index), color = FluentTheme.colors.foregroundOnColor,
                 fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             )
         }
@@ -192,12 +192,12 @@ fun BoxScope.ScrollTopButton(show: Boolean, scrollTop: suspend () -> Unit) {
         // リキッドグラスでは中身が下のタブ・ミニプレーヤーの後ろまで続くので、その分だけ上に出す(隠れて押せなくならないように)
         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 16.dp + barInset()),
     ) {
-        androidx.compose.material3.SmallFloatingActionButton(
+        com.uyatame.ucrt.fluent.SmallFloatingActionButton(
             onClick = { scope.launch { scrollTop() } },
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+            containerColor = com.uyatame.ucrt.fluent.FluentTheme.colors.brandBackgroundTint,
         ) {
-            androidx.compose.material3.Icon(
-                androidx.compose.material.icons.Icons.Filled.KeyboardArrowUp,
+            com.uyatame.ucrt.fluent.Icon(
+                com.uyatame.ucrt.fluent.FluentIcons.ChevronUp,
                 com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.back_to_top),
             )
         }

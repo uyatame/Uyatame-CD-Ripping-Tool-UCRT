@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,12 +19,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -79,10 +79,10 @@ fun AppsScreen() {
                 label = { Text(S(R.string.apps_search)) },
             )
             // 端末の設定(ホーム画面にしたあとの、設定への入り口)
-            androidx.compose.material3.IconButton({
+            com.uyatame.ucrt.fluent.IconButton({
                 if (!HomeApps.openDeviceSettings(ctx)) android.widget.Toast.makeText(ctx, S(R.string.apps_cannot_open_settings), android.widget.Toast.LENGTH_SHORT).show()
             }, Modifier.padding(start = 4.dp)) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Settings, S(R.string.apps_device_settings))
+                com.uyatame.ucrt.fluent.Icon(com.uyatame.ucrt.fluent.FluentIcons.Settings, S(R.string.apps_device_settings))
             }
         }
         if (shown == null) {
@@ -125,7 +125,7 @@ private fun AppCell(e: HomeApps.Entry, onLaunched: (Boolean) -> Unit) {
                 icon?.let { Image(it.asImageBitmap(), e.label, Modifier.size(52.dp)) }
             }
             Text(
-                e.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall,
+                e.label, Modifier.padding(top = 4.dp), style = FluentTheme.typography.caption2,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             )
         }

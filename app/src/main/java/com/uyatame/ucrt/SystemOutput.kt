@@ -11,10 +11,10 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.AssistChip
+import com.uyatame.ucrt.fluent.AssistChipDefaults
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue

@@ -56,7 +56,7 @@ data class AppSettings(
     /** 一覧(ライブラリ・再生リストなど)にジャケットを表示する */
     val listArt: Boolean = true,
     val dynamicColor: Boolean = true,
-    /** ダイナミックカラーを使わないときのテーマの色(ARGB。0 = 標準の紫) */
+    /** ダイナミックカラーを使わないときのテーマの色(ARGB。0 = 標準の青) */
     val themeColor: Int = 0,
     /** 文字の色(ARGB。0 = テーマの標準の色) */
     val textColor: Int = 0,
@@ -73,6 +73,10 @@ data class AppSettings(
     val externalMedia: Boolean = true,
     /** ストリーミングのタブで Spotify の機能(ログインしてライブラリを探し、公式 Spotify アプリで再生)を使う */
     val spotifyEnabled: Boolean = false,
+    /** AirPlay 受信 (iPhone・iPad・Mac から受け取って UCRT で再生する) */
+    val airplayEnabled: Boolean = false,
+    /** AirPlay の送り先に出る受信機の名前 */
+    val airplayName: String = "UCRT",
     /** USB DAC 直接出力の音切れ対策(試験的。端末の省電力で転送が遅れるのを防ぐ) */
     val usbStabilize: Boolean = true,
     /** ほかのアプリに音を取られて止めたあと、戻ってきたら自動で続きを再生する */
@@ -184,6 +188,16 @@ data class AppSettings(
     val libTiles: String = "",
     /** ギャップレス再生 */
     val gapless: Boolean = true,
+    /** クロスフェードの長さ(秒。0 = しない) */
+    val crossfadeSec: Int = 0,
+    /** 同じアルバムの曲が続くときは、クロスフェードしない(ライブ盤などの曲間をそのままつなぐ) */
+    val crossfadeKeepAlbum: Boolean = true,
+    /** 再生の速さ(% 。100 = そのまま。50〜200) */
+    val playSpeed: Int = 100,
+    /** 聴いた曲を ListenBrainz に記録する */
+    val lbEnabled: Boolean = false,
+    /** ListenBrainz のユーザートークン(この端末の中だけに保存する) */
+    val lbToken: String = "",
     /** ReplayGain(曲ごとの音の大きさをそろえる)。rgMode: 0 = 曲ごと、1 = アルバムごと。rgPreamp: 足す量(dB) */
     val rgEnabled: Boolean = false,
     val rgMode: Int = 0,
@@ -213,6 +227,16 @@ data class AppSettings(
     val darDsd48: Boolean = false,
     /** DAR の PCM アップサンプリングを整数倍だけで行う(通常の出力で、整数倍にできない出力先なら仕方なく合わせる) */
     val darInteger: Boolean = true,
+    /** 再生画面に出さないもの(名前を「,」でつなぐ。空 = すべて出す。PlayerShow) */
+    val playerHide: String = "",
+    /** 使わない機能(名前を「,」でつなぐ。空 = すべて使う。Features) */
+    val featuresOff: String = "",
+    /** 最初の設定(保存先・ライブラリ・許可の案内)を終えたか */
+    val setupDone: Boolean = false,
+    /** 保存された設定を読み終えたか(読む前の初期値と区別する) */
+    val loaded: Boolean = false,
+    /** 保存された設定が 1 つでもあるか(なければ、入れたばかりの端末) */
+    val anyPrefs: Boolean = false,
 )
 
 /** イコライザーの帯域(保存されていなければ、以前の 10 バンドの設定から作る) */
@@ -295,6 +319,8 @@ object Keys {
     val trackArt = booleanPreferencesKey("trackArt")
     val externalMedia = booleanPreferencesKey("externalMedia")
     val spotifyEnabled = booleanPreferencesKey("spotifyEnabled")
+    val airplayEnabled = booleanPreferencesKey("airplayEnabled")
+    val airplayName = stringPreferencesKey("airplayName")
     val usbStabilize = booleanPreferencesKey("usbStabilize")
     val autoResume = booleanPreferencesKey("autoResume")
     val autoNextList = booleanPreferencesKey("autoNextList")
@@ -356,6 +382,11 @@ object Keys {
     val verboseLog = booleanPreferencesKey("verboseLog")
     val libTiles = stringPreferencesKey("libTiles")
     val gapless = booleanPreferencesKey("gapless")
+    val crossfadeSec = intPreferencesKey("crossfadeSec")
+    val crossfadeKeepAlbum = booleanPreferencesKey("crossfadeKeepAlbum")
+    val playSpeed = intPreferencesKey("playSpeed")
+    val lbEnabled = booleanPreferencesKey("lbEnabled")
+    val lbToken = stringPreferencesKey("lbToken")
     val rgEnabled = booleanPreferencesKey("rgEnabled")
     val rgMode = intPreferencesKey("rgMode")
     val rgPreamp = intPreferencesKey("rgPreamp")
@@ -372,6 +403,9 @@ object Keys {
     val darDsd = intPreferencesKey("darDsd")
     val darDsd48 = booleanPreferencesKey("darDsd48")
     val darInteger = booleanPreferencesKey("darInteger")
+    val setupDone = booleanPreferencesKey("setupDone")
+    val featuresOff = stringPreferencesKey("featuresOff")
+    val playerHide = stringPreferencesKey("playerHide")
 }
 
 class SettingsRepository(private val context: Context) {
@@ -419,6 +453,8 @@ class SettingsRepository(private val context: Context) {
             trackArt = p[Keys.trackArt] ?: d.trackArt,
             externalMedia = p[Keys.externalMedia] ?: d.externalMedia,
             spotifyEnabled = p[Keys.spotifyEnabled] ?: d.spotifyEnabled,
+            airplayEnabled = p[Keys.airplayEnabled] ?: d.airplayEnabled,
+            airplayName = p[Keys.airplayName] ?: d.airplayName,
             usbStabilize = p[Keys.usbStabilize] ?: d.usbStabilize,
             autoResume = p[Keys.autoResume] ?: d.autoResume,
             autoNextList = p[Keys.autoNextList] ?: d.autoNextList,
@@ -480,6 +516,11 @@ class SettingsRepository(private val context: Context) {
             verboseLog = p[Keys.verboseLog] ?: d.verboseLog,
             libTiles = p[Keys.libTiles] ?: d.libTiles,
             gapless = p[Keys.gapless] ?: d.gapless,
+            crossfadeSec = (p[Keys.crossfadeSec] ?: d.crossfadeSec).coerceIn(0, 12),
+            crossfadeKeepAlbum = p[Keys.crossfadeKeepAlbum] ?: d.crossfadeKeepAlbum,
+            playSpeed = (p[Keys.playSpeed] ?: d.playSpeed).coerceIn(50, 200),
+            lbEnabled = p[Keys.lbEnabled] ?: d.lbEnabled,
+            lbToken = p[Keys.lbToken] ?: d.lbToken,
             rgEnabled = p[Keys.rgEnabled] ?: d.rgEnabled,
             rgMode = p[Keys.rgMode] ?: d.rgMode,
             rgPreamp = p[Keys.rgPreamp] ?: d.rgPreamp,
@@ -497,6 +538,11 @@ class SettingsRepository(private val context: Context) {
             darDsd = p[Keys.darDsd] ?: d.darDsd,
             darDsd48 = p[Keys.darDsd48] ?: d.darDsd48,
             darInteger = p[Keys.darInteger] ?: d.darInteger,
+            featuresOff = p[Keys.featuresOff] ?: "",
+            playerHide = p[Keys.playerHide] ?: "",
+            setupDone = p[Keys.setupDone] ?: false,
+            loaded = true,
+            anyPrefs = p.asMap().isNotEmpty(),
         )
     }
 

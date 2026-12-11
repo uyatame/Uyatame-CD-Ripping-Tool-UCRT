@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.net.Uri
 import android.provider.DocumentsContract
 import androidx.compose.foundation.background
@@ -21,21 +22,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -97,19 +94,19 @@ internal fun NetworkPage(vm: MainViewModel, s: AppSettings) {
     Column(Modifier.fillMaxSize()) {
         PageTop(vm, S(R.string.network)) {
             IconButton({ editing = NetSource(NetSourceStore.newId(), "", NetProtocol.SMB, "", 0, "", "", "") }) {
-                Icon(Icons.Filled.Add, S(R.string.net_add))
+                Icon(FluentIcons.Add, S(R.string.net_add))
             }
         }
         if (sources.isEmpty()) {
             Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-                Text(S(R.string.net_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(S(R.string.net_empty), color = FluentTheme.colors.foreground2)
             }
         } else {
             LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + barInset())) {
                 item {
                     Text(
-                        S(R.string.net_section_hint), style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 8.dp),
+                        S(R.string.net_section_hint), style = FluentTheme.typography.caption1,
+                        color = FluentTheme.colors.foreground2, modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
                 items(sources, key = { it.id }) { src ->
@@ -117,20 +114,20 @@ internal fun NetworkPage(vm: MainViewModel, s: AppSettings) {
                     val inLib = root in s.libraryFolders
                     Column(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(themedCorner(16.dp)))
-                            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
+                            .background(FluentTheme.colors.background4).padding(12.dp),
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             RoundIcon(AppIcons.Network, 40)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(src.name.ifEmpty { src.host }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(src.name.ifEmpty { src.host }, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
-                                    src.summary(), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    src.summary(), style = FluentTheme.typography.caption1,
+                                    color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
-                            IconButton({ editing = src }) { Icon(Icons.Filled.Edit, S(R.string.net_edit)) }
-                            IconButton({ deleting = src }) { Icon(Icons.Filled.Delete, S(R.string.delete)) }
+                            IconButton({ editing = src }) { Icon(FluentIcons.Edit, S(R.string.net_edit)) }
+                            IconButton({ deleting = src }) { Icon(FluentIcons.Delete, S(R.string.delete)) }
                         }
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             UOutlinedButton({ vm.libPush("netdir:" + NetworkProvider.docId(src.id, "/")) }) { Text(S(R.string.net_browse)) }
@@ -140,8 +137,8 @@ internal fun NetworkPage(vm: MainViewModel, s: AppSettings) {
                         }
                         if (inLib) {
                             Text(
-                                S(R.string.net_in_library), style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 4.dp),
+                                S(R.string.net_in_library), style = FluentTheme.typography.caption2,
+                                color = FluentTheme.colors.brandForeground1, modifier = Modifier.padding(top = 4.dp),
                             )
                         }
                     }
@@ -194,7 +191,7 @@ private fun NetEditDialog(init: NetSource, onDismiss: () -> Unit, onSave: (NetSo
                     }
                 }
                 if (!NetHub.supported(proto)) {
-                    Text(S(R.string.net_needs_android8), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    Text(S(R.string.net_needs_android8), color = FluentTheme.colors.dangerForeground1, style = FluentTheme.typography.caption1)
                 }
                 OutlinedTextField(
                     host, { host = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(S(R.string.net_host)) },
@@ -228,9 +225,9 @@ private fun NetEditDialog(init: NetSource, onDismiss: () -> Unit, onSave: (NetSo
                         },
                         enabled = !testing && host.isNotBlank() && NetHub.supported(proto),
                     ) { Text(S(R.string.net_test)) }
-                    result?.let { Text(it, Modifier.padding(start = 8.dp).weight(1f), style = MaterialTheme.typography.bodySmall) }
+                    result?.let { Text(it, Modifier.padding(start = 8.dp).weight(1f), style = FluentTheme.typography.caption1) }
                 }
-                Text(S(R.string.net_notice), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(S(R.string.net_notice), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
             }
         },
         confirmButton = { TextButton({ onSave(build()) }, enabled = host.isNotBlank()) { Text(S(R.string.save)) } },
@@ -300,7 +297,7 @@ internal fun NetworkBrowsePage(vm: MainViewModel, docId: String) {
             list.isEmpty() -> Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
                 Text(
                     browseError?.let { S(R.string.net_test_fail, it) } ?: S(R.string.net_folder_empty),
-                    color = if (browseError != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (browseError != null) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
                 )
             }
             else -> LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {

@@ -113,6 +113,12 @@ object UsbDac {
     @Volatile private var volumeRestored = false
     /** 再生を始めた直後の、音を出さない時刻(SystemClock.elapsedRealtime)。DAC が音量を初期値に戻してしまうことがあるので、送り直し終えるまで待つ */
     @Volatile private var startMuteUntil = 0L
+    /** 調査用(テスト版の設定): 転送を始めてから音を送り始めるまで、少なくともこれだけ無音を送る(ミリ秒。0 = いつもどおり) */
+    @Volatile var debugSettleMs = 0L
+    /** PCM と DSD をまたいで切り替えたとき、音を送り始めるまでに無音(DSD は無音パターン)を送る時間(ミリ秒) */
+    private const val FAMILY_SETTLE_MS = 1200L
+    /** 前の転送が DSD だったか(null = まだ転送していない) */
+    @Volatile private var lastWasDsd: Boolean? = null
 
     /** 今、音を出さずにおくべきか(保存してある音量をまだ受け取っていない・再生を始めた直後) */
     fun muted(): Boolean = !volumeRestored || SystemClock.elapsedRealtime() < startMuteUntil
@@ -312,7 +318,7 @@ object UsbDac {
             }
             val fmt = DacFormat(rate, alt.channels, alt.subslot, alt.subslot * 8, dsd = true)
             if (!fmt.same(format) || curAlt !== alt || stream?.isAlive != true) {
-                stopStream()
+                stopStream(fmt)
                 if (!startStream(alt, fmt)) return@synchronized null
             }
             format
@@ -444,7 +450,7 @@ object UsbDac {
         }
         val fmt = DacFormat(rate, alt.channels, alt.subslot, alt.bits)
         if (!fmt.same(format) || curAlt !== alt || stream?.isAlive != true) {
-            stopStream()
+            stopStream(fmt)
             if (!startStream(alt, fmt)) {
                 close(reattach = true)
                 return null
@@ -773,7 +779,12 @@ object UsbDac {
                 synchronized(lock) { if (conn != null) applyVolume() }
             }
         }
-        val st = StreamThread(c.fileDescriptor, alt, fmt, speed)
+        // PCM と DSD をまたいで切り替えたときは、DAC が中の回路を切り替え終えるまで長めに無音を送る
+        // (送り始めが早いと、DAC がまだ前の形式のつもりで受け取って、数秒間ザーッという雑音になることがある)
+        val cross = lastWasDsd != null && lastWasDsd != fmt.dsd
+        lastWasDsd = fmt.dsd
+        val st = StreamThread(c.fileDescriptor, alt, fmt, speed, if (cross) FAMILY_SETTLE_MS else 0L)
+        if (cross) AudioEngine.log("usb dac: switching ${if (fmt.dsd) "PCM -> DSD" else "DSD -> PCM"}, settle ${FAMILY_SETTLE_MS}ms")
         stream = st
         format = fmt
         curAlt = alt
@@ -783,13 +794,15 @@ object UsbDac {
         return true
     }
 
-    private fun stopStream() {
+    private fun stopStream(next: DacFormat? = null) {
         UsbStabilizer.stop()
         stream?.let {
             // いきなり止めると DAC から雑音が出ることがあるので、少しのあいだ無音を送ってから止める
+            // (PCM と DSD をまたいで切り替えるときは、DAC が黙りきるまで長めに)
             if (it.isAlive) {
                 it.silenceOnly = true
-                runCatching { Thread.sleep(80) }
+                val cross = next != null && next.dsd != it.fmt.dsd
+                runCatching { Thread.sleep(if (cross) 250 else 80) }
             }
             it.halt()
             runCatching { it.join(1500) }
@@ -857,6 +870,8 @@ object UsbDac {
         // 音切れ対策の無音を、Android の経路から確実に下ろしてから止める(返すとき)
         if (reattach && c != null && Looper.myLooper() != Looper.getMainLooper()) UsbStabilizer.stopAndAwait()
         stopStream()
+        // (手放したあとは DAC の状態が分からないので、次の転送は切り替えとみなさない)
+        lastWasDsd = null
         if (c != null) {
             suppressNoisy()
             val fd = c.fileDescriptor
@@ -1029,7 +1044,7 @@ object UsbDac {
     /** 速さの報告の桁を探す順(毎回配列を作らないように) */
     private val FB_SHIFTS = intArrayOf(0, -1, 1, -2, 2, -3, 3, -4, 4)
 
-    private class StreamThread(val fd: Int, val alt: UacAlt, val fmt: DacFormat, speed: Int) : Thread("usb-dac") {
+    private class StreamThread(val fd: Int, val alt: UacAlt, val fmt: DacFormat, speed: Int, val settleMs: Long = 0L) : Thread("usb-dac") {
         /** 何本目の転送か(切り替えの前後を記録で見分けるため) */
         val id = nextStreamId.incrementAndGet()
         init { name = "usb-dac-$id" }
@@ -1099,6 +1114,7 @@ object UsbDac {
         private val startedAt = SystemClock.elapsedRealtime()
         /** DAC から正しい速度の報告を受け取った回数 */
         @Volatile private var fbAccepted = 0
+        private var firstAudioLogged = false
         /** 止める前に無音だけを送る(切り替え時の雑音を防ぐ) */
         @Volatile var silenceOnly = false
 
@@ -1106,7 +1122,7 @@ object UsbDac {
         private fun warmedUp(): Boolean {
             if (silenceOnly) return false
             val t = SystemClock.elapsedRealtime() - startedAt
-            if (t < 150) return false
+            if (t < 150 || t < debugSettleMs || t < settleMs) return false
             val needFb = alt.syncType == 1 && alt.epFb >= 0
             // 速度の報告が正しい値になるまで待つ(最大 1 秒)
             return !needFb || fbAccepted >= 4 || t > 1000
@@ -1125,6 +1141,11 @@ object UsbDac {
             // リングからは取り出さない(音は捨てずに、整ってから頭から鳴らす。書き込む側で 0 にすると、
             // その間に書いた約 1 秒分のリングが無音で埋まり、鳴り出すまで数秒遅れていたため)
             val got = if (warmedUp() && !muted()) ring.read(u.buf, 0L, total) else 0
+            // (記録: 始めてから初めて音を送った時刻。切り替えのときの雑音を調べるため)
+            if (got > 0 && !firstAudioLogged) {
+                firstAudioLogged = true
+                AudioEngine.log("usb dac: stream #$id first audio at ${SystemClock.elapsedRealtime() - startedAt}ms (feedback accepted $fbAccepted, rejected $fbRejected, settle ${maxOf(debugSettleMs, settleMs)}ms)")
+            }
             if (got < total) u.buf.setMemory(got.toLong(), (total - got).toLong(), fmt.fill)
             u.dataFrames = got / fmt.frameBytes
             u.epoch = ring.epoch
@@ -1181,6 +1202,12 @@ object UsbDac {
             if (freqShift != shiftUsed) {
                 freqShift = shiftUsed
                 AudioEngine.log("usb dac: feedback ${"%.4f".format(picked / 65536.0)} frames/interval (shift $shiftUsed, nominal ${"%.4f".format(freqn / 65536.0)})")
+            }
+            // (記録: 正しい速さの報告を初めて受けた時刻と、その後に値が大きく変わったとき)
+            if (fbAccepted == 0) {
+                AudioEngine.log("usb dac: stream #$id first feedback ${"%.4f".format(picked / 65536.0)} at ${SystemClock.elapsedRealtime() - startedAt}ms")
+            } else if (kotlin.math.abs(picked - freqm) > freqn / 200 && fbAccepted < 2000) {
+                AudioEngine.log("usb dac: stream #$id feedback ${"%.4f".format(freqm / 65536.0)} -> ${"%.4f".format(picked / 65536.0)} at ${SystemClock.elapsedRealtime() - startedAt}ms")
             }
             freqm = picked
             fbAccepted++

@@ -32,11 +32,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -392,8 +390,8 @@ private fun LockClock(pos: Int, colorArgb: Int) {
     val at = if (pos == 1) Alignment.BottomCenter else Alignment.TopCenter
     Box(Modifier.fillMaxSize().padding(vertical = 56.dp), contentAlignment = at) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(time, style = MaterialTheme.typography.headlineMedium, color = base.copy(alpha = 0.9f * base.alpha))
-            Text(date, style = MaterialTheme.typography.labelMedium, color = base.copy(alpha = 0.7f * base.alpha))
+            Text(time, style = FluentTheme.typography.title1, color = base.copy(alpha = 0.9f * base.alpha))
+            Text(date, style = FluentTheme.typography.caption1Strong, color = base.copy(alpha = 0.7f * base.alpha))
         }
     }
 }

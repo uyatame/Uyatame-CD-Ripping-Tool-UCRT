@@ -18,11 +18,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -167,17 +167,17 @@ fun ColorSettingRow(title: String, desc: String?, shown: Color, isDefault: Boole
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = FluentTheme.typography.body1)
             if (desc != null) {
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
             }
         }
         Spacer(Modifier.width(12.dp))
         Box(
-            Modifier.size(36.dp).clip(CircleShape).background(shown).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            Modifier.size(36.dp).clip(CircleShape).background(shown).border(1.dp, FluentTheme.colors.stroke1, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (isDefault) Text("A", color = MaterialTheme.colorScheme.surface, style = MaterialTheme.typography.labelLarge)
+            if (isDefault) Text("A", color = FluentTheme.colors.background1, style = FluentTheme.typography.body2Strong)
         }
     }
 }

@@ -60,8 +60,8 @@ data class UiTheme(
     val background: String = "plain",
     /** 画面の見出し: plain(標準) / large(大きく太く、下に差し色の短い線) / caps(字間を空け、下に細い線) */
     val header: String = "plain",
-    /** ボタンの形: round(丸い端) / soft(角丸) / square(小さな角) */
-    val button: String = "round",
+    /** ボタンの形: default(標準。Fluent 2 の角 4dp) / round(丸い端) / soft(角丸) / square(小さな角) */
+    val button: String = "default",
     /** アイコンの台(ライブラリのカテゴリー・設定の項目・頭文字の丸など): default(画面ごとの標準) / circle / soft / square */
     val tile: String = "default",
     /** 進み具合のバー(取り込み・変換・ミニプレーヤー): default / thick(太く丸い) / blocks(区切った四角) */
@@ -91,7 +91,7 @@ object UiThemeFormat {
     private val BARS = setOf("bar", "floating", "line")
     private val BACKGROUND = setOf("plain", "tint")
     private val HEADER = setOf("plain", "large", "caps")
-    private val BUTTON = setOf("round", "soft", "square")
+    private val BUTTON = setOf("default", "round", "soft", "square")
     private val TILE = setOf("default", "circle", "soft", "square")
     private val PROGRESS = setOf("default", "thick", "blocks")
 
@@ -232,7 +232,7 @@ object UiThemeFormat {
             put("app.headlineWeight", "400..900  (screen titles / 画面の見出し)")
             put("app.background", "plain | tint")
             put("app.header", "plain | large | caps  (screen titles / 画面の見出し)")
-            put("app.button", "round | soft | square  (button shape / ボタンの形)")
+            put("app.button", "default | round | soft | square  (button shape / ボタンの形)")
             put("app.tile", "default | circle | soft | square  (icon tiles, avatars / アイコンの台)")
             put("app.progress", "default | thick | blocks  (progress bars / 進み具合のバー)")
             put("app.glass", "true | false  (liquid glass bars / リキッドグラス)")

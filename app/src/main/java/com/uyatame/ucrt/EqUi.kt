@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,16 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -161,12 +159,12 @@ fun EqualizerPanel(vm: MainViewModel, s: AppSettings) {
         }
     }
 
-    Section(S(R.string.equalizer)) {
+    Section(S(R.string.equalizer), help = "eq") {
         SwitchRow(S(R.string.use_equalizer), null, s.eqEnabled) { vm.set(Keys.eqEnabled, it) }
         if (s.sourceDirect) {
             Text(
                 S(R.string.equalizer_is_bypassed_while_source),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1,
             )
         }
         // シンプル: 10 バンドを上下に動かすだけ。PRO: 帯域の数・種類・周波数・幅まで自由に決める(パラメトリック EQ)
@@ -212,14 +210,14 @@ fun EqualizerPanel(vm: MainViewModel, s: AppSettings) {
         val hint: @Composable () -> Unit = {
             Text(
                 S(R.string.drag_point_to_change_its),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
         }
         val bandList: @Composable () -> Unit = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     S(R.string.bands, bands.size, ParamEq.MAX_BANDS),
-                    style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f),
+                    style = FluentTheme.typography.body2Strong, modifier = Modifier.weight(1f),
                 )
                 UOutlinedButton(
                     {
@@ -230,7 +228,7 @@ fun EqualizerPanel(vm: MainViewModel, s: AppSettings) {
                     },
                     enabled = on && bands.size < ParamEq.MAX_BANDS,
                 ) {
-                    Icon(Icons.Filled.Add, null)
+                    Icon(FluentIcons.Add, null)
                     Spacer(Modifier.width(4.dp))
                     Text(S(R.string.add))
                 }
@@ -279,7 +277,7 @@ fun EqualizerPanel(vm: MainViewModel, s: AppSettings) {
         }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(S(R.string.preamp), style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(76.dp))
+            Text(S(R.string.preamp), style = FluentTheme.typography.caption1Strong, modifier = Modifier.width(76.dp))
             Slider(
                 value = preamp,
                 onValueChange = {
@@ -363,13 +361,13 @@ private fun BandEditor(
     onDelete: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(themedCorner(12.dp))).background(MaterialTheme.colorScheme.surfaceVariant).padding(12.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(themedCorner(12.dp))).background(FluentTheme.colors.background5).padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(S(R.string.band, index + 1), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+            Text(S(R.string.band, index + 1), style = FluentTheme.typography.body2Strong, modifier = Modifier.weight(1f))
             TextButton(onDelete, enabled = enabled) {
-                Icon(Icons.Filled.Delete, null)
+                Icon(FluentIcons.Delete, null)
                 Spacer(Modifier.width(4.dp))
                 Text(S(R.string.delete))
             }
@@ -422,7 +420,7 @@ private fun ParamSlider(
     label: String, value: String, pos: Float, enabled: Boolean, onChange: (Float) -> Unit, onDone: () -> Unit, onEdit: () -> Unit,
 ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = MaterialTheme.typography.labelMedium, modifier = Modifier.width(68.dp))
+        Text(label, style = FluentTheme.typography.caption1Strong, modifier = Modifier.width(68.dp))
         Slider(pos.coerceIn(0f, 1f), onChange, Modifier.weight(1f), enabled = enabled, onValueChangeFinished = onDone)
         EqValueLabel(value, enabled, Modifier.width(76.dp), onEdit)
     }
@@ -431,16 +429,16 @@ private fun ParamSlider(
 /** 値の表示(押すと数値で入れられる。押せることが分かるよう、枠で囲む) */
 @Composable
 fun EqValueLabel(value: String, enabled: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
+    val cs = FluentTheme.colors
     Text(
         value,
-        style = MaterialTheme.typography.labelMedium,
+        style = FluentTheme.typography.caption1Strong,
         textAlign = TextAlign.Center,
         maxLines = 1,
-        color = if (enabled) cs.primary else cs.onSurfaceVariant,
+        color = if (enabled) cs.brandForeground1 else cs.foreground2,
         modifier = modifier.padding(start = 4.dp)
             .clip(RoundedCornerShape(8.dp))
-            .border(1.dp, if (enabled) cs.outline else cs.outlineVariant, RoundedCornerShape(8.dp))
+            .border(1.dp, if (enabled) cs.stroke1 else cs.stroke2, RoundedCornerShape(8.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 4.dp),
     )
@@ -459,12 +457,12 @@ fun EqNumberDialog(
     val ok = v != null && v >= min && v <= max
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    androidx.compose.material3.AlertDialog(
+    com.uyatame.ucrt.fluent.AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                androidx.compose.material3.OutlinedTextField(
+                com.uyatame.ucrt.fluent.OutlinedTextField(
                     text, { text = it },
                     singleLine = true,
                     suffix = { Text(unit) },
@@ -478,8 +476,8 @@ fun EqNumberDialog(
                 )
                 Text(
                     S(R.string.eq_value_range, fmt(min), fmt(max), unit) + if (kilo) S(R.string.eq_value_kilo) else "",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (ok) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    style = FluentTheme.typography.caption1,
+                    color = if (ok) FluentTheme.colors.foreground2 else FluentTheme.colors.dangerForeground1,
                 )
             }
         },
@@ -500,11 +498,11 @@ private fun EqCurve(
     onMoveEnd: () -> Unit,
     onAdd: (Float, Float) -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val cs = FluentTheme.colors
     val measurer = rememberTextMeasurer()
-    val labelStyle = TextStyle(fontSize = 10.sp, color = cs.onSurfaceVariant)
-    val handleText = TextStyle(fontSize = 11.sp, color = cs.onPrimary)
-    val handleTextOff = TextStyle(fontSize = 11.sp, color = cs.primary)
+    val labelStyle = TextStyle(fontSize = 10.sp, color = cs.foreground2)
+    val handleText = TextStyle(fontSize = 11.sp, color = cs.foregroundOnColor)
+    val handleTextOff = TextStyle(fontSize = 11.sp, color = cs.brandForeground1)
     val maxDb = ParamEq.MAX_DB
     // 保存すると設定から帯域の一覧が作り直されるので、ドラッグの処理(最初に作ったまま)からは、いつも今の一覧と処理を使う
     // (古い一覧を書き換えて、2 回目からのドラッグで曲線が指についてこなくなるのを防ぐ)
@@ -514,7 +512,7 @@ private fun EqCurve(
     val moveEndNow by rememberUpdatedState(onMoveEnd)
     val addNow by rememberUpdatedState(onAdd)
     Canvas(
-        Modifier.fillMaxWidth().height(curveH).clip(RoundedCornerShape(themedCorner(12.dp))).background(cs.surfaceVariant)
+        Modifier.fillMaxWidth().height(curveH).clip(RoundedCornerShape(themedCorner(12.dp))).background(cs.background5)
             .pointerInput(enabled) {
                 var lastTap = 0L
                 var lastPos = Offset.Zero
@@ -576,7 +574,7 @@ private fun EqCurve(
         // 目盛り(周波数)
         for (f in listOf(50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f)) {
             val x = xOf(f)
-            drawLine(cs.outlineVariant.copy(alpha = 0.6f), Offset(x, 0f), Offset(x, h), 1f)
+            drawLine(cs.stroke2.copy(alpha = 0.6f), Offset(x, 0f), Offset(x, h), 1f)
             if (f == 100f || f == 1000f || f == 10000f || f == 50f || f == 500f || f == 5000f) {
                 val t = if (f >= 1000f) "${(f / 1000).toInt()}k" else "${f.toInt()}"
                 drawText(measurer, t, Offset(x + 3, h - 14.dp.toPx()), labelStyle)
@@ -586,7 +584,7 @@ private fun EqCurve(
         for (db in listOf(-12f, -6f, 0f, 6f, 12f)) {
             val y = yOf(db)
             drawLine(
-                if (db == 0f) cs.outline else cs.outlineVariant.copy(alpha = 0.6f),
+                if (db == 0f) cs.stroke1 else cs.stroke2.copy(alpha = 0.6f),
                 Offset(0f, y), Offset(w, y), if (db == 0f) 2f else 1f,
             )
             drawText(measurer, (if (db > 0) "+" else "") + db.toInt(), Offset(4f, y - 13.dp.toPx()), labelStyle)
@@ -607,18 +605,18 @@ private fun EqCurve(
         }
         fill.lineTo(w, yOf(0f))
         fill.close()
-        drawPath(fill, cs.primary.copy(alpha = 0.15f * alpha))
-        drawPath(path, cs.primary.copy(alpha = alpha), style = Stroke(width = 3.dp.toPx()))
+        drawPath(fill, cs.brandForeground1.copy(alpha = 0.15f * alpha))
+        drawPath(path, cs.brandForeground1.copy(alpha = alpha), style = Stroke(width = 3.dp.toPx()))
         // 点
         val r = 11.dp.toPx()
         list.forEachIndexed { i, b ->
             val y = yOf(if (b.type.hasGain) b.gain else ParamEq.responseDb(listOf(b), b.freq.toDouble()).toFloat())
             val c = Offset(xOf(b.freq), y.coerceIn(r, h - r))
             if (i == selected) {
-                drawCircle(cs.primary.copy(alpha = alpha), r, c)
+                drawCircle(cs.brandForeground1.copy(alpha = alpha), r, c)
             } else {
-                drawCircle(cs.surface.copy(alpha = alpha), r, c)
-                drawCircle(cs.primary.copy(alpha = alpha), r, c, style = Stroke(width = 2.dp.toPx()))
+                drawCircle(cs.background1.copy(alpha = alpha), r, c)
+                drawCircle(cs.brandForeground1.copy(alpha = alpha), r, c, style = Stroke(width = 2.dp.toPx()))
             }
             val label = measurer.measure("${i + 1}", if (i == selected) handleText else handleTextOff)
             drawText(label, topLeft = Offset(c.x - label.size.width / 2f, c.y - label.size.height / 2f))

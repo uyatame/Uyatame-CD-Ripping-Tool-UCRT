@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,19 +14,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -123,8 +120,8 @@ fun TagEditorPage(
     BackHandlerCompat(onCancel)
     Column(Modifier.fillMaxSize().imePadding()) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onCancel) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.cancel)) }
-            Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            IconButton(onCancel) { Icon(FluentIcons.ArrowLeft, S(R.string.cancel)) }
+            Text(title, style = FluentTheme.typography.title2, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             UButton(onSave, enabled = !loading, modifier = Modifier.padding(end = 8.dp)) { Text(S(R.string.save)) }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -137,10 +134,10 @@ fun TagEditorPage(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     cover()
                     if (note != null) {
-                        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                        Text(note, style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
                     }
                     // アルバムの情報(ここで入れた値は、全曲に書き込む)
-                    Text(S(R.string.tag_album_common), style = MaterialTheme.typography.titleMedium)
+                    Text(S(R.string.tag_album_common), style = FluentTheme.typography.body1Strong)
                     OutlinedTextField(form.album, { form.album = it }, Modifier.fillMaxWidth(), label = { Text(S(R.string.album)) }, singleLine = true)
                     OutlinedTextField(
                         form.albumArtist, { form.albumArtist = it }, Modifier.fillMaxWidth(),
@@ -166,8 +163,8 @@ fun TagEditorPage(
             item(key = "tracks-head") {
                 Column {
                     HorizontalDivider(Modifier.padding(vertical = 4.dp))
-                    Text(S(R.string.mb_tracks), style = MaterialTheme.typography.titleMedium)
-                    Text(S(R.string.tag_detail_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(S(R.string.mb_tracks), style = FluentTheme.typography.body1Strong)
+                    Text(S(R.string.tag_detail_hint), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
             }
             itemsIndexed(form.tracks, key = { i, _ -> "t$i" }) { _, t -> TrackFormCard(t, form.albumArtist, loading, form.numbers) }
@@ -181,7 +178,7 @@ private fun TrackFormCard(t: TrackForm, albumArtist: String, loading: Boolean, n
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
                 t.number + if (t.length.isNotEmpty()) "（${t.length}）" else "",
-                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1,
             )
             // 何曲目か・何枚目か(ライブラリ)
             if (numbers) {
@@ -207,12 +204,12 @@ private fun TrackFormCard(t: TrackForm, albumArtist: String, loading: Boolean, n
                         t.hasDetail && !t.open -> S(R.string.tag_detail) + "（" + detailSummary(t) + "）"
                         else -> S(R.string.tag_detail)
                     },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (t.detailSupported) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.body2,
+                    color = if (t.detailSupported) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
                     modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (t.detailSupported) {
-                    Icon(if (t.open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(20.dp))
+                    Icon(if (t.open) FluentIcons.ChevronUp else FluentIcons.ChevronDown, null, Modifier.size(20.dp))
                 }
             }
             if (t.open && t.detailSupported) {
@@ -224,7 +221,7 @@ private fun TrackFormCard(t: TrackForm, albumArtist: String, loading: Boolean, n
                 OutlinedTextField(
                     t.lyrics, { t.lyrics = it }, Modifier.fillMaxWidth(), label = { Text(S(R.string.lyrics)) },
                     minLines = 4, maxLines = 14,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = if (t.lyrics.trimStart().startsWith("[")) FontFamily.Monospace else FontFamily.Default),
+                    textStyle = FluentTheme.typography.body2.copy(fontFamily = if (t.lyrics.trimStart().startsWith("[")) FontFamily.Monospace else FontFamily.Default),
                     supportingText = { Text(S(R.string.lyrics_hint)) },
                 )
             }
@@ -246,10 +243,10 @@ private fun BulkCard(form: TagForm, loading: Boolean) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text(S(R.string.tag_bulk), style = MaterialTheme.typography.titleMedium)
-                    Text(S(R.string.tag_bulk_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(S(R.string.tag_bulk), style = FluentTheme.typography.body1Strong)
+                    Text(S(R.string.tag_bulk_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 }
-                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(24.dp))
+                Icon(if (open) FluentIcons.ChevronUp else FluentIcons.ChevronDown, null, Modifier.size(24.dp))
             }
             if (!open) return@Column
             var artist by remember { mutableStateOf(form.tracks.firstOrNull()?.artist.orEmpty()) }
@@ -259,7 +256,7 @@ private fun BulkCard(form: TagForm, loading: Boolean) {
             var disc by remember { mutableStateOf("") }
             BulkRow(artist, { artist = it }, S(R.string.artist), placeholder = form.albumArtist) { form.tracks.forEach { t -> t.artist = artist } }
             // アルバムアーティストを、そのまま曲のアーティストにも入れる(よくある使い方なので、ボタン 1 つで)
-            androidx.compose.material3.TextButton({ form.tracks.forEach { t -> t.artist = form.albumArtist } }, enabled = form.albumArtist.isNotBlank()) {
+            com.uyatame.ucrt.fluent.TextButton({ form.tracks.forEach { t -> t.artist = form.albumArtist } }, enabled = form.albumArtist.isNotBlank()) {
                 Text(S(R.string.tag_bulk_artist_from_album))
             }
             BulkRow(composer, { composer = it }, S(R.string.composer), enabled = !loading) { form.tracks.filter { it.detailSupported }.forEach { t -> t.composer = composer } }
@@ -268,7 +265,7 @@ private fun BulkCard(form: TagForm, loading: Boolean) {
             if (form.numbers) {
                 BulkRow(disc, { disc = digits(it) }, S(R.string.tag_disc_no), number = true) { form.tracks.forEach { t -> t.discNo = disc } }
                 // 曲番号を、並んでいる順に 1 から振り直す
-                androidx.compose.material3.TextButton({
+                com.uyatame.ucrt.fluent.TextButton({
                     form.tracks.forEachIndexed { i, t -> t.trackNo = (i + 1).toString() }
                     form.trackTotal = form.tracks.size.toString()
                 }) { Text(S(R.string.tag_renumber)) }

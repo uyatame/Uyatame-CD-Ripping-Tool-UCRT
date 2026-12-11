@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -16,25 +17,23 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.SegmentedButton
+import com.uyatame.ucrt.fluent.SegmentedButtonDefaults
+import com.uyatame.ucrt.fluent.SingleChoiceSegmentedButtonRow
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -76,6 +75,7 @@ private fun builtinName(p: DsreParams): String = when (p.name) {
     "natural" -> S(R.string.dsre_natural)
     "clear" -> S(R.string.dsre_clear)
     "strong" -> S(R.string.dsre_strong)
+    "pure" -> S(R.string.dsre_pure)
     else -> S(R.string.dsre_light)
 }
 
@@ -106,32 +106,40 @@ fun UpsampleScreen(vm: MainViewModel, s: AppSettings) {
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ScreenHeader(S(R.string.upsample))
-            // ---- DSRE か DSD 変換か ----
+            // ---- DSRE か DSD 変換か、ハイブリッドか ----
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                listOf("DSRE", S(R.string.up_dsd_convert)).forEachIndexed { i, label ->
+                listOf("DSRE", S(R.string.up_dsd_convert), S(R.string.up_hybrid)).forEachIndexed { i, label ->
                     SegmentedButton(
                         selected = spec.mode == i, onClick = { if (!running) save(spec.copy(mode = i, format = defaultFormat(spec, i))) },
-                        shape = SegmentedButtonDefaults.itemShape(i, 2), enabled = !running,
+                        shape = SegmentedButtonDefaults.itemShape(i, 3), enabled = !running,
                     ) { Text(label, maxLines = 1) }
                 }
             }
             Text(
-                if (spec.mode == 0) S(R.string.up_dsre_desc) else S(R.string.up_dsd_desc),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                when (spec.mode) {
+                    0 -> S(R.string.up_dsre_desc)
+                    2 -> S(R.string.up_hybrid_desc)
+                    else -> S(R.string.up_dsd_desc)
+                },
+                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
             // ---- 曲の並び ----
             QueueCard(running, onAdd = { pick.launch(arrayOf("audio/*", "application/octet-stream")) })
             // ---- 変換の設定 ----
-            if (spec.mode == 0) DsreCard(vm, s, spec, running, ::save) else DsdCard(spec, running, ::save)
+            when (spec.mode) {
+                0 -> DsreCard(vm, s, spec, running, ::save)
+                2 -> HybridCard(vm, s, spec, running, ::save)
+                else -> DsdCard(spec, running, ::save)
+            }
             EditCard(spec, running, ::save)
             // ---- 書き出し先 ----
             Section(S(R.string.up_output_folder)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(AppIcons.Folder, null, tint = MaterialTheme.colorScheme.primary)
+                    Icon(AppIcons.Folder, null, tint = FluentTheme.colors.brandForeground1)
                     Spacer(Modifier.width(12.dp))
                     Text(
                         if (s.upOutUri == null) S(R.string.up_choose_folder_first) else folderLabel(s.upOutUri),
-                        Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                        Modifier.weight(1f), style = FluentTheme.typography.body2,
                     )
                     TextButton({ folder.launch(null) }, enabled = !running) { Text(S(R.string.change)) }
                 }
@@ -150,15 +158,17 @@ fun UpsampleScreen(vm: MainViewModel, s: AppSettings) {
                 ) { Text(if (s.upOutUri == null) S(R.string.up_choose_folder) else S(R.string.up_start, waiting)) }
             }
             Text(
-                S(R.string.up_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                S(R.string.up_note), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             )
         }
     }
 }
 
-/** 切り替えたときの出力の形式(DSRE は PCM だけ) */
-private fun defaultFormat(spec: ConvertSpec, mode: Int): OutFormat =
-    if (mode == 0 && spec.format.dsd) OutFormat.FLAC else spec.format
+/** 切り替えたときの出力の形式(DSRE は PCM だけ。ハイブリッドは DSD / PCM どちらも可なので形式はそのまま) */
+private fun defaultFormat(spec: ConvertSpec, mode: Int): OutFormat = when {
+    mode == 0 && spec.format.dsd -> OutFormat.FLAC
+    else -> spec.format
+}
 
 @Composable
 private fun QueueCard(running: Boolean, onAdd: () -> Unit) {
@@ -167,8 +177,8 @@ private fun QueueCard(running: Boolean, onAdd: () -> Unit) {
         Column(Modifier.padding(vertical = 8.dp)) {
             Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    S(R.string.up_queue, items.size), style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
+                    S(R.string.up_queue, items.size), style = FluentTheme.typography.body1Strong,
+                    color = FluentTheme.colors.brandForeground1, modifier = Modifier.weight(1f),
                 )
                 if (items.any { it.state == UpsampleJobs.State.DONE || it.state == UpsampleJobs.State.FAILED || it.state == UpsampleJobs.State.CANCELLED } && !running) {
                     TextButton({ UpsampleJobs.clearFinished() }) { Text(S(R.string.up_clear_done)) }
@@ -178,17 +188,17 @@ private fun QueueCard(running: Boolean, onAdd: () -> Unit) {
             if (items.isEmpty()) {
                 Text(
                     S(R.string.up_empty), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                 )
             }
             items.forEachIndexed { i, it ->
                 if (i > 0) HorizontalDivider(Modifier.padding(horizontal = 16.dp))
                 Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(it.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(it.name, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            it.info + "  ·  " + stateText(it), style = MaterialTheme.typography.bodySmall,
-                            color = if (it.state == UpsampleJobs.State.FAILED) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                            it.info + "  ·  " + stateText(it), style = FluentTheme.typography.caption1,
+                            color = if (it.state == UpsampleJobs.State.FAILED) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
                             maxLines = 2, overflow = TextOverflow.Ellipsis,
                         )
                         if (it.state == UpsampleJobs.State.ANALYZING || it.state == UpsampleJobs.State.CONVERTING) {
@@ -196,7 +206,7 @@ private fun QueueCard(running: Boolean, onAdd: () -> Unit) {
                         }
                     }
                     if (!running || (it.state != UpsampleJobs.State.CONVERTING && it.state != UpsampleJobs.State.ANALYZING)) {
-                        IconButton({ UpsampleJobs.remove(it) }) { Icon(Icons.Filled.Clear, S(R.string.up_remove), Modifier.size(20.dp)) }
+                        IconButton({ UpsampleJobs.remove(it) }) { Icon(FluentIcons.Dismiss, S(R.string.up_remove), Modifier.size(20.dp)) }
                     }
                 }
             }
@@ -217,7 +227,7 @@ private fun stateText(it: UpsampleJobs.Item): String = when (it.state) {
 @Composable
 private fun <T> Chips(title: String, options: List<T>, selected: T, enabled: Boolean, label: (T) -> String, onSelect: (T) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = FluentTheme.typography.body1)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (o in options) FilterChip(o == selected, { onSelect(o) }, { Text(label(o)) }, enabled = enabled)
         }
@@ -246,18 +256,41 @@ private fun DsdCard(spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> 
             if (it != dsd) save(spec.copy(format = if (it) OutFormat.DSF else OutFormat.FLAC))
         }
         if (dsd) {
-            Chips(S(R.string.up_format), listOf(OutFormat.DSF, OutFormat.DFF), spec.format, !running, { it.name }) { save(spec.copy(format = it)) }
-            val fam48 = spec.dsdRate % 48000 == 0
-            Chips(S(R.string.up_dsd_rate), DSD_RATES.filter { (it % 48000 == 0) == fam48 }, spec.dsdRate, !running, {
-                dsdLabel(it) + " (" + "%.1f".format(java.util.Locale.US, it / 1e6) + " MHz)"
-            }) { save(spec.copy(dsdRate = it)) }
-            Chips(S(R.string.up_dsd_family), listOf(false, true), fam48, !running, { if (it) S(R.string.up_family_48) else S(R.string.up_family_44) }) {
-                if (it != fam48) {
-                    val mult = spec.dsdRate / (if (fam48) 3072000 else 2822400)
-                    save(spec.copy(dsdRate = (if (it) 3072000 else 2822400) * mult))
-                }
-            }
-            Text(S(R.string.up_dsd_note), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            DsdOutputOptions(spec, running, save)
+        } else {
+            PcmOptions(spec, running, PCM_RATES, save)
+        }
+    }
+}
+
+/** DSD の書き出しの選択肢(形式・周波数・系統)。DSD 変換とハイブリッドで共用する */
+@Composable
+private fun DsdOutputOptions(spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> Unit) {
+    Chips(S(R.string.up_format), listOf(OutFormat.DSF, OutFormat.DFF), spec.format, !running, { it.name }) { save(spec.copy(format = it)) }
+    val fam48 = spec.dsdRate % 48000 == 0
+    Chips(S(R.string.up_dsd_rate), DSD_RATES.filter { (it % 48000 == 0) == fam48 }, spec.dsdRate, !running, {
+        dsdLabel(it) + " (" + "%.1f".format(java.util.Locale.US, it / 1e6) + " MHz)"
+    }) { save(spec.copy(dsdRate = it)) }
+    Chips(S(R.string.up_dsd_family), listOf(false, true), fam48, !running, { if (it) S(R.string.up_family_48) else S(R.string.up_family_44) }) {
+        if (it != fam48) {
+            val mult = spec.dsdRate / (if (fam48) 3072000 else 2822400)
+            save(spec.copy(dsdRate = (if (it) 3072000 else 2822400) * mult))
+        }
+    }
+    Text(S(R.string.up_dsd_note), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+}
+
+/** ハイブリッドの設定(DSRE の設定 + 書き出し)。書き出しは DSD / PCM を選べる(DSD 変換と同じ切替) */
+@Composable
+private fun HybridCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> Unit) {
+    DsreCard(vm, s, spec, running, save, hybrid = true)
+    Section(S(R.string.up_output)) {
+        val dsd = spec.format.dsd
+        Chips(S(R.string.up_output_kind), listOf(true, false), dsd, !running, { if (it) "DSD" else "PCM" }) {
+            if (it != dsd) save(spec.copy(format = if (it) OutFormat.DSF else OutFormat.FLAC))
+        }
+        if (dsd) {
+            DsdOutputOptions(spec, running, save)
         } else {
             PcmOptions(spec, running, PCM_RATES, save)
         }
@@ -265,7 +298,7 @@ private fun DsdCard(spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> 
 }
 
 @Composable
-private fun DsreCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> Unit) {
+private fun DsreCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, running: Boolean, save: (ConvertSpec) -> Unit, hybrid: Boolean = false) {
     val ctx = LocalContext.current
     val p = spec.dsre
     val users = remember(s.dsrePresets) { userPresets(s.dsrePresets) }
@@ -310,9 +343,17 @@ private fun DsreCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, runni
             dismissButton = { TextButton({ naming = false }) { Text(S(R.string.cancel)) } },
         )
     }
-    Section(S(R.string.dsre_settings)) {
+    Section(S(R.string.dsre_settings), help = "dsre") {
+        // ---- エンジン (従来 / 純正) ----
+        Chips(S(R.string.dsre_engine), listOf(0, 1), spec.dsreEngine, !running, { if (it == 1) S(R.string.dsre_engine_pure) else S(R.string.dsre_engine_legacy) }) {
+            if (it != spec.dsreEngine) save(spec.copy(dsreEngine = it))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(S(R.string.dsre_engine_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, modifier = Modifier.weight(1f))
+            HelpButton("dsre_engine")
+        }
         // ---- プリセット ----
-        Text(S(R.string.dsre_presets), style = MaterialTheme.typography.bodyLarge)
+        Text(S(R.string.dsre_presets), style = FluentTheme.typography.body1)
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (b in DsreParams.BUILTIN) {
                 FilterChip(p.copy(name = b.name) == b, { setP(b) }, { Text(builtinName(b)) }, enabled = !running)
@@ -332,7 +373,7 @@ private fun DsreCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, runni
             TextButton({ export.launch("UCRT-DSRE-Presets.json") }, enabled = users.isNotEmpty()) { Text(S(R.string.dsre_export)) }
             TextButton({ import.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }) { Text(S(R.string.dsre_import)) }
         }
-        message?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary) }
+        message?.let { Text(it, style = FluentTheme.typography.caption1, color = FluentTheme.colors.brandForeground1) }
         // ---- 細かい値(変えると、名前のない設定になる) ----
         IntSlider(S(R.string.dsre_harmonics), p.harmonics, 1..24, { "$it" }, S(R.string.dsre_harmonics_desc)) { setP(p.copy(name = "", harmonics = it)) }
         IntSlider(S(R.string.dsre_strength), (p.strength * 100).toInt(), 10..80, { "%.2f".format(java.util.Locale.US, it / 100f) }, S(R.string.dsre_strength_desc)) {
@@ -341,11 +382,19 @@ private fun DsreCard(vm: MainViewModel, s: AppSettings, spec: ConvertSpec, runni
         IntSlider(S(R.string.dsre_width), (p.width * 100).toInt(), 50..150, { "%.2f".format(java.util.Locale.US, it / 100f) }, S(R.string.dsre_width_desc)) {
             setP(p.copy(name = "", width = it / 100f))
         }
+        if (spec.dsreEngine == 1) {
+            Text(S(R.string.dsre_width_pure_note), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+        }
         IntSlider(S(R.string.dsre_dynamic), (p.dynamic * 100).toInt(), 100..150, { "%.2f".format(java.util.Locale.US, it / 100f) }, S(R.string.dsre_dynamic_desc)) {
             setP(p.copy(name = "", dynamic = it / 100f))
         }
-        Chips(S(R.string.up_rate), DsreParams.RATES, p.rate, !running, { khzLabel(it) + " kHz" }) { setP(p.copy(name = "", rate = it)) }
-        PcmOptions(spec, running, null, save)
+        if (hybrid) {
+            // ハイブリッドでは DSRE の動作レートは書き出しで決まる (DSD は系統の 352.8 / 384 kHz、PCM は PCM レート) ので、レートの選択は出さない
+            Text(S(if (spec.format.dsd) R.string.up_hybrid_rate_note else R.string.up_hybrid_rate_note_pcm), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+        } else {
+            Chips(S(R.string.up_rate), DsreParams.RATES, p.rate, !running, { khzLabel(it) + " kHz" }) { setP(p.copy(name = "", rate = it)) }
+            PcmOptions(spec, running, null, save)
+        }
     }
 }
 

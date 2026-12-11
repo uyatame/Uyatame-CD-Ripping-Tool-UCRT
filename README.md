@@ -34,7 +34,7 @@
 - **Spotify**: Spotifyの曲・アルバム・プレイリストを検索やライブラリから選んで、公式Spotifyアプリで再生。次に再生される曲、キュー、お気に入り、プレイリストの編集、再生する機器（Spotify Connect）の切り替えにも対応（下の「Spotifyとの連携」を参照）
 - **曲情報の編集**: 曲名・アーティスト・アルバム・年・ジャケットの変更（FLAC / MP3 / M4A / WAV / DSF）、取り込み済みの曲への曲情報の後付け
 - **CUEシート**: 1つのWAV / FLACをCUEシートで曲ごとに分けて表示・再生（Shift_JIS / UTF-8）
-- Material Design 3、ダイナミックカラー、日本語 / English
+- Fluent 2 デザイン、ダイナミックカラー、日本語 / English
 
 ## 動作環境
 
@@ -93,6 +93,8 @@ GitHubへのプッシュとプルリクエストのたびに、GitHub Actionsが
 ### 署名について
 
 プロジェクト直下に `keystore.properties` を置くと、その鍵でリリース版に署名します（このファイルと鍵はGitに含めないでください）。ファイルがない場合は、デバッグ鍵で署名します。
+
+デバッグ版は、リポジトリに入っている共通のデバッグ鍵（`keystores/debug.keystore`、パスワードは `android`）で署名します。どこでビルドしても同じ署名になるので、ほかの環境でビルドしたデバッグ版の上にそのまま上書きでインストールできます。この鍵は公開用ではありません。
 
 ```properties
 storeFile=/path/to/ucrt-release.jks
