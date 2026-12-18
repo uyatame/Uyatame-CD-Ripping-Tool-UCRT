@@ -101,11 +101,12 @@ fun CastSheet(onDismiss: () -> Unit) {
             // AirPlay 送信先 (同じシートに同居させる)
             Text("AirPlay", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
             val apCur = AirPlaySendBridge.connected
-            val apBusy = AirPlaySendBridge.connecting
+            val apSelected = AirPlaySendBridge.connectedDevices.map { it.id }.toSet()
+            val apBusy = AirPlaySendBridge.connectingIds
             for (d in AirPlaySendBridge.devices) {
                 CastRow(
                     AppIcons.AirPlay, d.name, d.model.ifEmpty { null },
-                    selected = apCur?.id == d.id, busy = apBusy?.id == d.id,
+                    selected = d.id in apSelected, busy = d.id in apBusy,
                 ) { AirPlaySendBridge.connect(ctx, d) }
             }
             if (allowed && AirPlaySendBridge.devices.isEmpty() && apCur == null) {

@@ -35,10 +35,15 @@ object AirPlaySendBridge {
     var devices by mutableStateOf<List<Device>>(emptyList())
         private set
 
-    var connected by mutableStateOf<Device?>(null)
+    /** 接続中の受信機 (マルチキャスト: 複数台へ同時送信できる)。 */
+    var connectedDevices by mutableStateOf<List<Device>>(emptyList())
         private set
 
-    var connecting by mutableStateOf<Device?>(null)
+    /** 先頭の接続先 (従来の単体表示用)。 */
+    val connected: Device? get() = connectedDevices.firstOrNull()
+
+    /** 接続処理中の受信機 id。 */
+    var connectingIds by mutableStateOf<Set<String>>(emptySet())
         private set
 
     /** 送信音量 (0..1)。dB へは -30..0 に線形変換する (0.7 で -9 dB)。 */
@@ -48,7 +53,7 @@ object AirPlaySendBridge {
     var lastError by mutableStateOf<String?>(null)
         private set
 
-    val active: Boolean get() = connected != null
+    val active: Boolean get() = connectedDevices.isNotEmpty()
 
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor { r ->
@@ -58,11 +63,16 @@ object AirPlaySendBridge {
     @Volatile
     private var player: PlayerController? = null
 
-    @Volatile
-    private var sender: AirPlaySender? = null
+    /** 受信機ごとの独立セッション (接続・送出・再接続は台ごとに分離する)。 */
+    private class Session(val device: Device, val sender: AirPlaySender, val streamer: LiveAirPlayStreamer) {
+        @Volatile var streamThread: Thread? = null
+        @Volatile var feedGen: Int = -1
+    }
 
-    @Volatile
-    private var streamer: LiveAirPlayStreamer? = null
+    private val sessions = java.util.concurrent.CopyOnWriteArrayList<Session>()
+
+    /** ユーザーが選び続けている送信先 (脱落したら自動再接続の対象)。 */
+    private val desired = java.util.concurrent.ConcurrentHashMap<String, Device>()
     private var wifiLock: android.net.wifi.WifiManager.WifiLock? = null
 
     /** 送信中は Wi-Fi を眠らせない (省電力で UDP が止まるのを防ぐ)。 */
@@ -198,9 +208,6 @@ object AirPlaySendBridge {
     @Volatile
     private var sessionOn = false
     @Volatile
-    private var streamThread: Thread? = null
-
-    @Volatile
     private var feedThread: Thread? = null
     private val loadGen = java.util.concurrent.atomic.AtomicInteger(0)
     @Volatile
@@ -210,45 +217,83 @@ object AirPlaySendBridge {
     @Volatile
     private var appCtx: Context? = null
 
+    /**
+     * 受信機を送信先に加える (既に接続中なら外すトグル)。
+     * 複数台選ぶと全台へ同時送信する (マルチキャスト)。
+     */
     fun connect(ctx: Context, device: Device) {
-        if (connecting != null || connected != null) return
-        connecting = device
+        if (desired.containsKey(device.id)) {
+            disconnectDevice(device)
+            return
+        }
+        desired[device.id] = device
         lastError = null
         val app = ctx.applicationContext
         appCtx = app
-        executor.execute {
-            var snd: AirPlaySender? = null
-            val step = "接続 (${device.host}:${device.port})"
-            try {
-                snd = AirPlaySender(device.host, device.port) { Log.d(TAG, it) }
-                snd.connect()
-                val strm = LiveAirPlayStreamer(snd, device.host) { Log.d(TAG, it) }
-                sender = snd
-                streamer = strm
-                sessionOn = true
-                acquireWifiLock(app)
-                snd.setVolume(volume * 30.0 - 30.0)
-                main.post {
-                    connected = device
-                    connecting = null
-                    // プレイヤーの出力先を AirPlay に切り替え、今の曲を同じ位置から送らせる。
-                    player?.onAirPlayConnectionChanged(true)
-                }
-            } catch (e: Throwable) {
-                Log.w(TAG, "connect failed at step $step", e)
-                try {
-                    snd?.teardown()
-                } catch (ignored: Exception) {
-                    // 後片付けの失敗は無視する。
-                }
-                sender = null
-                streamer = null
-                sessionOn = false
-                main.post {
-                    connecting = null
-                    lastError = "$step: ${e.javaClass.simpleName}: ${e.message}"
-                }
+        main.post { connectingIds = connectingIds + device.id }
+        executor.execute { connectSession(app, device, reconnect = false) }
+    }
+
+    /** 1 台分の接続。失敗時は desired に残っていれば少し待って再接続を試みる。 */
+    private fun connectSession(app: Context, device: Device, reconnect: Boolean) {
+        var snd: AirPlaySender? = null
+        try {
+            snd = AirPlaySender(device.host, device.port) { Log.d(TAG, "[${device.name}] $it") }
+            snd.connect()
+            val strm = LiveAirPlayStreamer(snd, device.host) { Log.d(TAG, "[${device.name}] $it") }
+            val session = Session(device, snd, strm)
+            sessions.add(session)
+            val first = sessions.size == 1
+            sessionOn = true
+            acquireWifiLock(app)
+            snd.setVolume(volume * 30.0 - 30.0)
+            main.post {
+                connectingIds = connectingIds - device.id
+                connectedDevices = sessions.map { it.device }
+                // 出力先を AirPlay に切り替え、今の曲を同じ位置から全台へ送らせる。
+                // 追加接続のときも位置をそろえるため同じ経路で再ロードする。
+                player?.onAirPlayConnectionChanged(true)
+                if (!first) Log.d(TAG, "multicast: added ${device.name} (${sessions.size} receivers)")
             }
+        } catch (e: Throwable) {
+            Log.w(TAG, "connect failed (${device.host}:${device.port})", e)
+            runCatching { snd?.teardown() }
+            main.post {
+                connectingIds = connectingIds - device.id
+                if (!reconnect) lastError = "接続 (${device.name}): ${e.javaClass.simpleName}: ${e.message}"
+            }
+            scheduleReconnect(app, device)
+        }
+    }
+
+    /** 脱落した受信機への自動再接続 (ユーザーが外すまで 5 秒おき)。 */
+    private fun scheduleReconnect(app: Context, device: Device) {
+        if (!desired.containsKey(device.id)) return
+        executor.execute {
+            Thread.sleep(5000)
+            if (desired.containsKey(device.id) && sessions.none { it.device.id == device.id }) {
+                connectSession(app, device, reconnect = true)
+            }
+        }
+    }
+
+    /** 1 台だけ送信先から外す。最後の 1 台なら全体を終了する。 */
+    fun disconnectDevice(device: Device) {
+        desired.remove(device.id)
+        val session = sessions.firstOrNull { it.device.id == device.id }
+        if (desired.isEmpty()) {
+            disconnect()
+            return
+        }
+        if (session == null) {
+            main.post { connectingIds = connectingIds - device.id }
+            return
+        }
+        sessions.remove(session)
+        executor.execute {
+            session.streamer.stop()
+            runCatching { session.sender.teardown() }
+            main.post { connectedDevices = sessions.map { it.device } }
         }
     }
 
@@ -259,8 +304,7 @@ object AirPlaySendBridge {
      * 実際の送信は executor / 送信スレッドで行う (ここは予約だけ)。
      */
     fun load(item: PlayItem, fromMs: Long, play: Boolean) {
-        val snd = sender ?: return
-        val strm = streamer ?: return
+        if (sessions.isEmpty()) return
         val app = appCtx ?: return
         val gen = loadGen.incrementAndGet()
         executor.execute {
@@ -287,38 +331,62 @@ object AirPlaySendBridge {
                     return@execute
                 }
                 step = "送信"
-                runCatching { snd.flush() }
-                val base = strm.currentTimestamp()
-                snd.sendProgress(base, base + fromFrames, base + maxOf(totalFrames, fromFrames))
-                snd.sendMetadata(item.title, item.artist, item.album, "")
-                artworkOf(app, item)?.let { (bytes, mime) -> snd.sendArtwork(bytes, mime) }
-                snd.setVolume(volume * 30.0 - 30.0)
-                runCatching { AirPlaySendService.start(app, item.title, connected?.name ?: "") }
+                val art = artworkOf(app, item)
+                val targets = sessions.toList()
+                for (session in targets) {
+                    val snd = session.sender
+                    val strm = session.streamer
+                    runCatching { snd.flush() }
+                    val base = strm.currentTimestamp()
+                    runCatching {
+                        snd.sendProgress(base, base + fromFrames, base + maxOf(totalFrames, fromFrames))
+                        snd.sendMetadata(item.title, item.artist, item.album, "")
+                        art?.let { (bytes, mime) -> snd.sendArtwork(bytes, mime) }
+                        snd.setVolume(volume * 30.0 - 30.0)
+                    }
+                    strm.paused = !play
+                    session.feedGen = strm.beginInput()
+                }
+                runCatching {
+                    AirPlaySendService.start(app, item.title, targets.joinToString(", ") { it.device.name })
+                }
                 loadedFromMs = fromMs
                 loadedId = item.id
-                strm.paused = !play
-                val feedGen = strm.beginInput()
-                val feed = Thread { feedLoop(opened, dec, targetSample, feedGen, gen) }
+                val feed = Thread { feedLoop(opened, dec, targetSample, targets, gen) }
                 feed.isDaemon = true
                 feed.name = "airplay-send-feed"
                 feedThread = feed
                 feed.start()
-                val th = Thread {
-                    try {
-                        strm.streamLive()
-                        if (strm.finishedNaturally && gen == loadGen.get() && sessionOn) {
-                            // 送り切ったらプレイヤーに次の曲へ進んでもらう。
-                            main.post { player?.next(auto = true) }
+                for (session in targets) {
+                    val strm = session.streamer
+                    val th = Thread {
+                        try {
+                            strm.streamLive()
+                            if (strm.finishedNaturally && gen == loadGen.get() && sessionOn &&
+                                targets.all { it.streamer.finishedNaturally }
+                            ) {
+                                // 全台送り切ったらプレイヤーに次の曲へ進んでもらう。
+                                main.post { player?.next(auto = true) }
+                            }
+                        } catch (e: Throwable) {
+                            // 1 台の脱落は他へ波及させない。外して自動再接続へ回す。
+                            Log.w(TAG, "stream failed (${session.device.name})", e)
+                            sessions.remove(session)
+                            runCatching { session.sender.teardown() }
+                            main.post {
+                                connectedDevices = sessions.map { it.device }
+                                if (sessions.isEmpty() && desired.isNotEmpty()) {
+                                    lastError = "送信 (${session.device.name}): ${e.javaClass.simpleName}: ${e.message}"
+                                }
+                            }
+                            appCtx?.let { scheduleReconnect(it, session.device) }
                         }
-                    } catch (e: Throwable) {
-                        Log.w(TAG, "stream failed", e)
-                        main.post { lastError = "送信: ${e.javaClass.simpleName}: ${e.message}" }
                     }
+                    th.isDaemon = true
+                    th.name = "airplay-send-stream-${session.device.name}"
+                    session.streamThread = th
+                    th.start()
                 }
-                th.isDaemon = true
-                th.name = "airplay-send-stream"
-                streamThread = th
-                th.start()
             } catch (e: Throwable) {
                 Log.w(TAG, "load failed at step $step", e)
                 main.post { lastError = "$step: ${e.javaClass.simpleName}: ${e.message}" }
@@ -331,12 +399,19 @@ object AirPlaySendBridge {
      * PCM を流し込む。リングが一杯の間は offer が待つので、デコードは
      * 送信の少し先を行く程度に自然と律速される。
      */
-    private fun feedLoop(opened: Decoders.Opened, dec: PcmDecoder, targetSample: Long, feedGen: Int, gen: Int) {
+    private fun feedLoop(opened: Decoders.Opened, dec: PcmDecoder, targetSample: Long, targets: List<Session>, gen: Int) {
         try {
-            val strm = streamer ?: return
             val resampler = StreamingResampler()
             resampler.configure(dec.sampleRate, dec.channels)
-            resampler.sink = { buf, n -> strm.offer(buf, n, feedGen) }
+            // デコードは 1 回だけ行い、全セッションのリングへ同じ PCM を配る。
+            // 1 台が脱落しても残りへ配り続ける (全滅したときだけ中止)。
+            resampler.sink = { buf, n ->
+                var any = false
+                for (session in targets) {
+                    if (session in sessions && session.streamer.offer(buf, n, session.feedGen)) any = true
+                }
+                any
+            }
             var first = true
             while (dec.decodeNext()) {
                 if (gen != loadGen.get() || !sessionOn) break
@@ -358,7 +433,7 @@ object AirPlaySendBridge {
             runCatching { opened.close() }
             // 供給が終わったことを送出側へ伝える (異常時も、送出を
             // 永遠に待たせないため必ず呼ぶ)。
-            runCatching { streamer?.finishInput(feedGen) }
+            for (session in targets) runCatching { session.streamer.finishInput(session.feedGen) }
         }
     }
 
@@ -366,14 +441,16 @@ object AirPlaySendBridge {
     private class FeedCancelled : Exception()
 
     private fun stopStreamRun() {
-        streamer?.stop()
-        val th = streamThread
-        streamThread = null
-        if (th != null && th !== Thread.currentThread()) {
-            try {
-                th.join(2000)
-            } catch (ie: InterruptedException) {
-                Thread.currentThread().interrupt()
+        for (session in sessions) session.streamer.stop()
+        for (session in sessions) {
+            val th = session.streamThread
+            session.streamThread = null
+            if (th != null && th !== Thread.currentThread()) {
+                try {
+                    th.join(2000)
+                } catch (ie: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
             }
         }
         val fd = feedThread
@@ -389,16 +466,14 @@ object AirPlaySendBridge {
 
     /** PlayerController の pause から: 送出を止める。 */
     fun pause() {
-        streamer?.paused = true
-        val snd = sender ?: return
-        executor.execute { runCatching { snd.pause() } }
+        for (session in sessions) session.streamer.paused = true
+        executor.execute { for (session in sessions) runCatching { session.sender.pause() } }
     }
 
     /** PlayerController の resume から: 送出を再開する。 */
     fun play() {
-        streamer?.paused = false
-        val snd = sender ?: return
-        executor.execute { runCatching { snd.resume() } }
+        for (session in sessions) session.streamer.paused = false
+        executor.execute { for (session in sessions) runCatching { session.sender.resume() } }
     }
 
     /** PlayerController の stop から: 今の曲だけ止めてセッションは残す。 */
@@ -411,32 +486,35 @@ object AirPlaySendBridge {
 
     /** プレイヤーの位置表示用: 今の曲の送出位置。 */
     fun positionMs(): Long {
-        val strm = streamer ?: return loadedFromMs
-        return loadedFromMs + strm.sentFrames * 1000L / 44100L
+        val sent = sessions.maxOfOrNull { it.streamer.sentFrames } ?: return loadedFromMs
+        return loadedFromMs + sent * 1000L / 44100L
     }
 
     /** 送信セッションを終える (シートの「この端末」などから)。 */
     fun disconnect() {
-        if (!sessionOn && connected == null) return
+        if (!sessionOn && connectedDevices.isEmpty() && desired.isEmpty()) return
         sessionOn = false
+        desired.clear()
         loadGen.incrementAndGet()
-        val snd = sender
+        val targets = sessions.toList()
+        sessions.clear()
         val app = appCtx
         executor.execute {
+            for (session in targets) session.streamer.stop()
             stopStreamRun()
-            try {
-                snd?.teardown()
-            } catch (ignored: Exception) {
-                // 後片付けの失敗は無視する。
+            for (session in targets) {
+                try {
+                    session.sender.teardown()
+                } catch (ignored: Exception) {
+                    // 後片付けの失敗は無視する。
+                }
             }
-            sender = null
-            streamer = null
             loadedId = Long.MIN_VALUE
             if (app != null) runCatching { AirPlaySendService.stop(app) }
             releaseWifiLock()
             main.post {
-                connected = null
-                connecting = null
+                connectedDevices = emptyList()
+                connectingIds = emptySet()
                 // 出力先を端末に戻す (同じ位置で一時停止した状態)。
                 player?.onAirPlayConnectionChanged(false)
             }
@@ -445,12 +523,13 @@ object AirPlaySendBridge {
 
     fun changeVolume(v: Float) {
         volume = v
-        val snd = sender ?: return
         executor.execute {
-            try {
-                snd.setVolume(v * 30.0 - 30.0)
-            } catch (e: Exception) {
-                Log.w(TAG, "setVolume failed: ${e.message}")
+            for (session in sessions) {
+                try {
+                    session.sender.setVolume(v * 30.0 - 30.0)
+                } catch (e: Exception) {
+                    Log.w(TAG, "setVolume failed (${session.device.name}): ${e.message}")
+                }
             }
         }
     }
