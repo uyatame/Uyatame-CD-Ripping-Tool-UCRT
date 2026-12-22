@@ -89,6 +89,7 @@ Termuxでのビルド、署名、リリースの手順は [docs/build.md](docs/b
 ## コントリビューター
 
 - [CrossDarkrix](https://github.com/CrossDarkrix): DSRE、アイコンの切り替え、スペクトラムアナライザー（[#11](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/pull/11)）、384kHz再生の不具合修正（[#12](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/pull/12)）
+- [yuna1107-k](https://github.com/yuna1107-k): Spotifyタブ、アンビエントモードのぼかしの強さの設定、Premiumが必要な機能の説明（[#9](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/pull/9)）
 
 バグ報告や機能の要望は [Issues](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/issues) へお願いします。
 
