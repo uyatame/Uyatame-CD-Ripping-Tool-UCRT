@@ -46,7 +46,7 @@ Legacyでは、ストリーミング、リキッドグラス、アップサン�
 
 ## 動作環境
 
-- Android 6.0以上（6.0〜7.1は試験的に対応）。Legacyは4.0以上
+- Android 6.0以上（6.0〜7.1は試験的に対応）Legacyは4.0以上
 - USB OTG（USBホスト）対応の端末
 - USB接続の光学ドライブ（Bulk-Only Transport対応のもの）
   - 動作確認済み: Pioneer BDR-XS07JL
