@@ -205,6 +205,8 @@ internal class OggReader(private val src: RandomInput) {
         fun copy() = Packet(data.copyOf(len), len, granule, last)
     }
 
+    private companion object { const val MAX_PACKET = 64 * 1024 * 1024 }
+
     private var serial = -1
     private var page = ByteArray(65536 + 282)
     /** 今のページの区切り(lacing)と、読んでいる位置 */
@@ -282,6 +284,8 @@ internal class OggReader(private val src: RandomInput) {
                 continue
             }
             val s = segs[segIndex++]
+            // 壊れたファイルで、終わらないパケットをためてメモリを使い切らないように
+            if (pkLen + s > MAX_PACKET) throw java.io.IOException("Ogg: packet too large")
             if (pkLen + s > pk.size) pk = pk.copyOf(maxOf(pk.size * 2, pkLen + s))
             System.arraycopy(page, bodyPos, pk, pkLen, s)
             pkLen += s

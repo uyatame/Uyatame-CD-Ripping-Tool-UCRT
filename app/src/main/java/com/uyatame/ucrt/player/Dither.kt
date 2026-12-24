@@ -28,9 +28,10 @@ class Tpdf(seed: Long = System.nanoTime()) {
  * 範囲の外は端に収める
  */
 fun quantize16(x: Float, gain: Float, dither: Tpdf?): Int {
-    val v = x * gain
-    if (v == 0f) return 0
-    val y = v * 32768f + (dither?.next() ?: 0f)
+    // 倍率を掛けるのは double で(float だと掛けた結果が 24 bit の精度に丸められる)
+    val v = x.toDouble() * gain
+    if (v == 0.0) return 0
+    val y = v * 32768.0 + (dither?.next() ?: 0f)
     val r = Math.round(y)
-    return if (r > 32767) 32767 else if (r < -32768) -32768 else r
+    return if (r > 32767) 32767 else if (r < -32768) -32768 else r.toInt()
 }

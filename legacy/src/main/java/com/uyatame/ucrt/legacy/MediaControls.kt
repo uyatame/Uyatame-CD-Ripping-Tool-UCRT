@@ -45,7 +45,7 @@ object MediaControls {
             if (cur.uri.startsWith("cd:")) art = Disc.cover
             else Art.load(ctx, Actions.artRef(ctx, cur.track), 512) { b -> if (artKey == key) { art = b; lastKey = ""; update(ctx); PlaybackService.update(ctx, LegacyApp.app.player) } }
         }
-        LegacyWidget.update(ctx, LegacyWidget.State(cur.title, cur.artist, p.isPlaying, art))
+        LegacyWidget.update(ctx, LegacyWidget.State(cur.title, cur.artist, p.isPlaying, art, p.formatText))
         val sig = "${cur.id}/${p.isPlaying}/${art != null}"
         if (Build.VERSION.SDK_INT >= 21) {
             com.uyatame.ucrt.legacy.compat.Api21Media.update(ctx, cur.title, cur.artist, cur.track.album, p.durationMs, p.positionMs, p.isPlaying, art)
@@ -74,6 +74,8 @@ object MediaControls {
         }
         if (rcc == null) {
             val i = Intent(Intent.ACTION_MEDIA_BUTTON).setComponent(receiver)
+            // (Android 4.x だけで通る。Android 12 からの「変えられる・変えられない」の指定は要らない)
+            @android.annotation.SuppressLint("UnspecifiedImmutableFlag")
             val pi = PendingIntent.getBroadcast(ctx, 0, i, 0)
             val r = RemoteControlClient(pi)
             r.setTransportControlFlags(

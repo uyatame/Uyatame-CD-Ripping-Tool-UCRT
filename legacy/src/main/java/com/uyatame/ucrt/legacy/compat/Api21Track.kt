@@ -5,6 +5,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 
 /** Android 5.0 から: float(32bit)の AudioTrack。24bit の曲を 16bit に丸めずに渡す */
+@android.annotation.TargetApi(21) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Api21Track {
     /** 作れなければ null(16bit に戻す) */
     fun create(rate: Int, cfg: Int): AudioTrack? = runCatching {

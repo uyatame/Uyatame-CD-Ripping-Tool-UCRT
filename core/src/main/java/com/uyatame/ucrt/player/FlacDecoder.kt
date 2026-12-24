@@ -278,7 +278,11 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
                 for (ch in 0 until channels) {
                     // サイドチャンネルは 1 ビット多い
                     val side = (h.chAssign == 8 && ch == 1) || (h.chAssign == 9 && ch == 0) || (h.chAssign == 10 && ch == 1)
-                    subframe(samples[ch], bs, h.bps + if (side) 1 else 0)
+                    // 32 bit の音のサイドは 33 bit になり、Int に入らない
+                    if (side && h.bps == 32) {
+                        if (wide.size < bs) wide = LongArray(maxOf(bs, maxBlock))
+                        subframe(samples[ch], bs, 33, wide)
+                    } else subframe(samples[ch], bs, h.bps + if (side) 1 else 0)
                 }
                 alignByte()
                 bits(16) // CRC-16
@@ -294,7 +298,20 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
         val bs = h.blockSize
         val l = samples.getOrNull(0)
         val r = samples.getOrNull(1)
-        when (h.chAssign) {
+        if (h.bps == 32 && h.chAssign in 8..10) {
+            for (i in 0 until bs) {
+                val s = wide[i]
+                when (h.chAssign) {
+                    8 -> r!![i] = (l!![i] - s).toInt()
+                    9 -> l!![i] = (s + r!![i]).toInt()
+                    else -> {
+                        val m = (l!![i].toLong() shl 1) or (s and 1L)
+                        l[i] = ((m + s) shr 1).toInt()
+                        r!![i] = ((m - s) shr 1).toInt()
+                    }
+                }
+            }
+        } else when (h.chAssign) {
             8 -> for (i in 0 until bs) r!![i] = l!![i] - r[i] // 左・サイド
             9 -> for (i in 0 until bs) l!![i] += r!![i] // サイド・右
             10 -> for (i in 0 until bs) { // ミッド・サイド
@@ -309,7 +326,11 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
         return true
     }
 
-    private fun subframe(out: IntArray, n: Int, bps0: Int) {
+    /** 32 bit の音のサイドチャンネル(33 bit) */
+    private var wide = LongArray(0)
+
+    /** w があれば(33 bit のとき)、値は w に入れる。out は予測の残りを読む場所に使う */
+    private fun subframe(out: IntArray, n: Int, bps0: Int, w: LongArray? = null) {
         bits(1)
         val type = bits(6)
         var wasted = 0
@@ -318,21 +339,21 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
         if (bps < 0) throw BadFrame("FLAC: bad wasted bits")
         when {
             type == 0 -> {
-                val v = signed(bps).toInt()
-                java.util.Arrays.fill(out, 0, n, v)
+                val v = signed(bps)
+                if (w != null) java.util.Arrays.fill(w, 0, n, v) else java.util.Arrays.fill(out, 0, n, v.toInt())
             }
-            type == 1 -> for (i in 0 until n) out[i] = signed(bps).toInt()
+            type == 1 -> for (i in 0 until n) { val v = signed(bps); if (w != null) w[i] = v else out[i] = v.toInt() }
             type in 8..12 -> {
                 val order = type - 8
                 if (order > n) throw BadFrame("FLAC: bad predictor order")
-                for (i in 0 until order) out[i] = signed(bps).toInt()
+                for (i in 0 until order) { val v = signed(bps); if (w != null) w[i] = v else out[i] = v.toInt() }
                 residual(out, n, order)
-                fixed(out, n, order)
+                if (w != null) lpcWide(out, w, n, order, FIXED[order], 0) else fixed(out, n, order)
             }
             type >= 32 -> {
                 val order = type - 31
                 if (order > n) throw BadFrame("FLAC: bad predictor order")
-                for (i in 0 until order) out[i] = signed(bps).toInt()
+                for (i in 0 until order) { val v = signed(bps); if (w != null) w[i] = v else out[i] = v.toInt() }
                 val precision = bits(4) + 1
                 if (precision == 16) throw BadFrame("FLAC: bad LPC precision")
                 val shift = signed(5).toInt()
@@ -340,12 +361,13 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
                 val coef = IntArray(order) { signed(precision).toInt() }
                 residual(out, n, order)
                 // 値の範囲が 32bit に収まるとき(libFLAC と同じ判定)は、32bit の整数で計算する(32bit の CPU では 64bit の計算が遅い)
-                if (bps + precision + (31 - Integer.numberOfLeadingZeros(order)) <= 32) lpc32(out, n, order, coef, shift)
+                if (w != null) lpcWide(out, w, n, order, coef, shift)
+                else if (bps + precision + (31 - Integer.numberOfLeadingZeros(order)) <= 32) lpc32(out, n, order, coef, shift)
                 else lpc(out, n, order, coef, shift)
             }
             else -> throw BadFrame("FLAC: reserved subframe $type")
         }
-        if (wasted > 0) for (i in 0 until n) out[i] = out[i] shl wasted
+        if (wasted > 0) for (i in 0 until n) if (w != null) w[i] = w[i] shl wasted else out[i] = out[i] shl wasted
     }
 
     private fun residual(out: IntArray, n: Int, order: Int) {
@@ -397,6 +419,15 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
             var sum = 0L
             for (j in 0 until order) sum += c[j].toLong() * x[i - 1 - j]
             x[i] += (sum shr shift).toInt()
+        }
+    }
+
+    /** 予測の残り res と、33 bit の値 w から計算する */
+    private fun lpcWide(res: IntArray, w: LongArray, n: Int, order: Int, c: IntArray, shift: Int) {
+        for (i in order until n) {
+            var sum = 0L
+            for (j in 0 until order) sum += c[j].toLong() * w[i - 1 - j]
+            w[i] = res[i] + (sum shr shift)
         }
     }
 
@@ -452,6 +483,8 @@ internal class FlacDecoder(private val src: RandomInput) : PcmDecoder {
     private class BadFrame(msg: String) : IOException(msg)
 
     companion object {
+        /** 決まった係数の予測(次数 0〜4) */
+        private val FIXED = arrayOf(intArrayOf(), intArrayOf(1), intArrayOf(2, -1), intArrayOf(3, -3, 1), intArrayOf(4, -6, 4, -1))
         private val EOF = IOException("end of FLAC data")
     }
 }

@@ -1,6 +1,7 @@
 package com.uyatame.ucrt.player
 
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RadialGradient
@@ -53,7 +54,7 @@ class VuMeter {
             var sq = 0.0
             var mx = 0f
             if (ok && n > 0) {
-                for (i in 0 until n) { val v = src[i]; sq += v * v; val a = abs(v); if (a > mx) mx = a }
+                for (i in 0 until n) { val v = src[i]; if (v.isNaN() || v.isInfinite()) continue; sq += v * v; val a = abs(v); if (a > mx) mx = a }
             }
             val rms = if (ok && n > 0) sqrt(sq / n).toFloat() else 0f
             // VU: 2 段のなめらかさ(本物の VU 計のように、少し遅れて柔らかく振れる。約 0.3 秒で 99%)
@@ -98,7 +99,7 @@ class VuMeter {
 class VuPainter(private val density: Float) {
     companion object {
         /** 選べる文字盤の数 */
-        const val FACES = 3
+        const val FACES = 4
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -109,7 +110,7 @@ class VuPainter(private val density: Float) {
     private class Shaders(val key: FloatArray, val face: Shader, val shade: Shader, val glass: Shader)
     private val cache = arrayOfNulls<Shaders>(2)
 
-    /** 文字盤: 0 = 暖色(明かりの入った琥珀色。今まで)、1 = 寒色(青白い明かり)、2 = 白盤 */
+    /** 文字盤: 0 = 暖色(明かりの入った琥珀色)、1 = 寒色(青白い明かり)、2 = 白盤、3 = なし(白の目盛りと針を、背景の上に直接描く。Calm の標準) */
     var face = 0
         set(v) {
             val n = v.coerceIn(0, FACES - 1)
@@ -123,9 +124,12 @@ class VuPainter(private val density: Float) {
         else -> intArrayOf(0xFFFFF2CC.toInt(), 0xFFF8CF7E.toInt(), 0xFFE39B3D.toInt())
     }
 
+    /** 文字盤なしのときの、目盛り・文字・針の色(設定の「色」。標準は白) */
+    var bareColor: Int = 0xFFFFFFFF.toInt()
+
     /** 目盛り・文字の色と、針の色 */
-    private fun inkColor(): Int = when (face) { 1 -> 0xFF13202E.toInt(); 2 -> 0xFF111111.toInt(); else -> 0xFF1C1A17.toInt() }
-    private fun needleColor(): Int = when (face) { 1 -> 0xFF0E1824.toInt(); 2 -> 0xFF0C0C0C.toInt(); else -> 0xFF151311.toInt() }
+    private fun inkColor(): Int = when (face) { 1 -> 0xFF13202E.toInt(); 2 -> 0xFF111111.toInt(); 3 -> bareColor; else -> 0xFF1C1A17.toInt() }
+    private fun needleColor(): Int = when (face) { 1 -> 0xFF0E1824.toInt(); 2 -> 0xFF0C0C0C.toInt(); 3 -> bareColor; else -> 0xFF151311.toInt() }
 
     private fun shadersFor(i: Int, fx0: Float, fy0: Float, fw: Float, fh: Float): Shaders {
         val c = cache[i]
@@ -149,39 +153,49 @@ class VuPainter(private val density: Float) {
         return ((10.0.pow(v.coerceIn(-22f, 4f) / 20.0) - lo) / (hi - lo)).toFloat()
     }
 
-    /** 針の VU 計を左右 2 つ描く */
-    fun drawNeedles(c: Canvas, w: Float, h: Float, vuL: Float, vuR: Float) {
+    /**
+     * 針の VU 計を左右 2 つ描く。peakL・peakR はその間のピーク(dBFS)。文字盤なしのときは、
+     * −1 dBFS を超えたら右上の PEAK のランプを灯す
+     */
+    fun drawNeedles(c: Canvas, w: Float, h: Float, vuL: Float, vuR: Float, peakL: Float = -100f, peakR: Float = -100f) {
         val gap = max(6f * density, w * 0.04f)
         // 窓の縦横は、いつも横 1 : 縦 0.56(横向きの画面などで幅が余っても、横に伸ばさない。2 つを真ん中に寄せる)
         val mw = min((w - gap) / 2, h / 0.56f)
         val mh = mw * 0.56f
+        // (とても小さい枠では描けない。グラデーションの半径が 0 以下になると例外になる)
+        if (mw < 12f * density || mh < 6f * density) return
         val top = (h - mh) / 2
         val left = (w - (mw * 2 + gap)) / 2
         for (ch in 0..1) {
             val x0 = left + ch * (mw + gap)
-            drawOne(c, ch, x0, top, mw, mh, if (ch == 0) vuL else vuR, if (ch == 0) "L" else "R")
+            drawOne(c, ch, x0, top, mw, mh, if (ch == 0) vuL else vuR, if (ch == 0) "L" else "R", if (ch == 0) peakL else peakR)
         }
     }
 
-    private fun drawOne(c: Canvas, idx: Int, x0: Float, y0: Float, mw: Float, mh: Float, vu: Float, label: String) {
+    private fun drawOne(c: Canvas, idx: Int, x0: Float, y0: Float, mw: Float, mh: Float, vu: Float, label: String, peak: Float) {
+        // 文字盤なし: 枠・文字盤・映り込み・針の影を描かない
+        val bare = face == 3
         // 枠(黒い縁)
         val bez = max(3f * density, mw * 0.025f)
         p.shader = null
         p.style = Paint.Style.FILL
         p.color = 0xFF0E0E0F.toInt()
         r.set(x0, y0, x0 + mw, y0 + mh)
-        c.drawRoundRect(r, 6f * density, 6f * density, p)
+        if (!bare) c.drawRoundRect(r, 6f * density, 6f * density, p)
         // 文字盤(明かりの入った暖かい色)
         val fx0 = x0 + bez; val fy0 = y0 + bez; val fx1 = x0 + mw - bez; val fy1 = y0 + mh - bez
         val fw = fx1 - fx0; val fh = fy1 - fy0
         val cx = (fx0 + fx1) / 2
+        if (fw < 1f || fh < 1f) return
         c.save()
         r.set(fx0, fy0, fx1, fy1)
         // 角の丸い切り抜き(clipPath)は Android 4.2 以前のハードウェア描画で使えないので、四角で切る
         c.clipRect(r)
-        val sh0 = shadersFor(idx, fx0, fy0, fw, fh)
-        p.shader = sh0.face
-        c.drawRect(r, p)
+        val sh0 = if (bare) null else shadersFor(idx, fx0, fy0, fw, fh)
+        if (sh0 != null) {
+            p.shader = sh0.face
+            c.drawRect(r, p)
+        }
         p.shader = null
 
         // 針の軸は、窓の下に隠す
@@ -192,7 +206,7 @@ class VuPainter(private val density: Float) {
         fun px(a: Float, k: Float) = cx + cos(a) * rad * k
         fun py(a: Float, k: Float) = py + sin(a) * rad * k
         val ink = inkColor()
-        val red = 0xFFC8231B.toInt()
+        val red = if (bare) 0xFFE07B70.toInt() else 0xFFC8231B.toInt()
 
         // 目盛りの弧(0 から右は赤い帯)
         p.style = Paint.Style.STROKE
@@ -264,17 +278,35 @@ class VuPainter(private val density: Float) {
         p.strokeWidth = max(1.2f, fh * 0.018f)
         p.color = 0x33000000
         val sh = fh * 0.025f
-        c.drawLine(px(a, 0.25f) + sh, py(a, 0.25f) + sh, px(a, 1.08f) + sh, py(a, 1.08f) + sh, p)
+        if (!bare) c.drawLine(px(a, 0.25f) + sh, py(a, 0.25f) + sh, px(a, 1.08f) + sh, py(a, 1.08f) + sh, p)
         p.color = needleColor()
         c.drawLine(px(a, 0.25f), py(a, 0.25f), px(a, 1.08f), py(a, 1.08f), p)
         p.strokeCap = Paint.Cap.BUTT
 
+        // 文字盤なし: 右上の PEAK のランプ(−1 dBFS を超えたら赤く灯す)
+        if (bare) {
+            p.style = Paint.Style.FILL
+            val lit = peak > -1f
+            val lr = max(2.5f * density, fh * 0.035f)
+            val lx = fx1 - fw * 0.06f
+            val ly = fy0 + fh * 0.1f
+            // (消えているランプと文字は、目盛りと同じ色を薄くする。明るい背景で白が見えなかった)
+            p.color = if (lit) red else (bareColor and 0xFFFFFF) or 0x40000000
+            c.drawCircle(lx, ly, lr, p)
+            txt.textSize = fh * 0.075f
+            txt.color = if (lit) red else (bareColor and 0xFFFFFF) or (0x99 shl 24)
+            txt.textAlign = Paint.Align.RIGHT
+            c.drawText("PEAK", lx - lr * 2f, ly + txt.textSize * 0.35f, txt)
+            txt.textAlign = Paint.Align.CENTER
+            c.restore()
+            return
+        }
         // ガラスの映り込みと、縁の内側の影
         p.style = Paint.Style.FILL
-        p.shader = sh0.shade
+        p.shader = sh0?.shade
         r.set(fx0, fy0, fx1, fy0 + fh * 0.22f)
         c.drawRect(r, p)
-        p.shader = sh0.glass
+        p.shader = sh0?.glass
         r.set(fx0, fy0, fx1, fy1)
         c.drawRect(r, p)
         p.shader = null
@@ -296,6 +328,10 @@ class VuPainter(private val density: Float) {
         val rowH = ((h - scaleH - gapY) / 2).coerceAtLeast(2f)
         val bx = labW
         val bw = w - labW - 2f * density
+        if (bw < 12f || h <= 0f) return
+        // ピークの印: 暗い背景では白、明るい背景では目盛りの数字の色
+        val lightText = (Color.red(textColor) * 299 + Color.green(textColor) * 587 + Color.blue(textColor) * 114) / 1000 >= 128
+        val mark = if (lightText) 0xFFFFFFFF.toInt() else textColor or (0xFF shl 24)
         val segW = 5f * density
         val segs = max(12, (bw / segW).toInt())
         val sw = bw / segs
@@ -317,7 +353,7 @@ class VuPainter(private val density: Float) {
                 p.shader = null
                 p.style = Paint.Style.FILL
                 p.color = if (on) (if (hot) red else color) else ((if (hot) red else color) and 0x00FFFFFF) or 0x26000000
-                r.set(bx + i * sw, y, bx + (i + 1) * sw - 1.5f * density, y + rowH)
+                r.set(bx + i * sw, y, bx + (i + 1) * sw - min(1.5f * density, sw * 0.4f), y + rowH)
                 c.drawRoundRect(r, 1f * density, 1f * density, p)
             }
             if (hold) {
@@ -325,8 +361,8 @@ class VuPainter(private val density: Float) {
                 if (hv > lo) {
                     val i = (((hv.coerceIn(lo, 0f) - lo) / -lo * segs).toInt() - 1).coerceIn(0, segs - 1)
                     val db = lo + (i + 1) * (-lo) / segs
-                    p.color = if (db > -redFromDb) red else 0xFFFFFFFF.toInt()
-                    r.set(bx + i * sw, y - 1f * density, bx + (i + 1) * sw - 1.5f * density, y + rowH + 1f * density)
+                    p.color = if (db > -redFromDb) red else mark
+                    r.set(bx + i * sw, y - 1f * density, bx + (i + 1) * sw - min(1.5f * density, sw * 0.4f), y + rowH + 1f * density)
                     c.drawRoundRect(r, 1f * density, 1f * density, p)
                 }
             }

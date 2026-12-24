@@ -82,10 +82,8 @@ class CdBurner(private val drive: UsbScsiDrive, private val opt: BurnOptions, pr
         }
     }
 
-    private fun bcd(v: Int) = ((v / 10) shl 4) or (v % 10)
-
     /** SAO の CUE シート(1 項目 8 バイト: CTL/ADR・曲番号・インデックス・データの形式・SCMS・分・秒・フレーム) */
-    private fun cueSheet(img: BurnImage): ByteArray {
+    internal fun cueSheet(img: BurnImage): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         fun entry(tno: Int, index: Int, form: Int, lba: Int) {
             val a = lba + 150
@@ -101,7 +99,8 @@ class CdBurner(private val drive: UsbScsiDrive, private val opt: BurnOptions, pr
         // リードイン(ドライブが作る)
         entry(0x00, 0x00, 0x01, -150)
         img.tracks.forEachIndexed { i, start ->
-            val n = bcd(i + 1)
+            // 曲番号は 2 進のまま入れる(BCD にすると 10 曲目から番号が飛び、ドライブが受け付けない)
+            val n = i + 1
             // 1 曲目は LBA -150 からの 2 秒の無音がインデックス 00。2 曲目からは曲間があるときだけ
             if (i == 0) entry(n, 0x00, 0x00, -150)
             else if (img.gaps[i] > 0) entry(n, 0x00, 0x00, start - img.gaps[i])
@@ -160,10 +159,10 @@ class CdBurner(private val drive: UsbScsiDrive, private val opt: BurnOptions, pr
             }
             syncCache()
             waitReady()
-            runCatching { drive.closeTrackSession(1, i + 1) }.onFailure { log("burn: close track: ${it.message}") }
+            close(1, i + 1)
             waitReady()
         }
-        runCatching { drive.closeTrackSession(2) }.onFailure { log("burn: close session: ${it.message}") }
+        close(2)
         waitReady()
         onProgress(1f)
     }
@@ -217,6 +216,17 @@ class CdBurner(private val drive: UsbScsiDrive, private val opt: BurnOptions, pr
         }
     }
 
+    /** トラック(1)・セッション(2)を閉じる。書けなかったと分かる失敗だけ止める(ドライブによっては、閉じ終わっていても断るため) */
+    private fun close(func: Int, track: Int = 0) {
+        try {
+            drive.closeTrackSession(func, track)
+        } catch (e: ScsiException) {
+            log("burn: close ${if (func == 1) "track" else "session"}: ${e.message}")
+            if (e.senseKey == -1 || writeFault(e.senseKey, e.asc, opt.testWrite)) throw e
+        }
+    }
+
+    /** ドライブが落ち着くまで待つ。書き込みの失敗を知らせてきたら例外(黙って「完了」にしない) */
     private fun waitReady(maxMs: Long = 15 * 60_000L) {
         val t0 = System.currentTimeMillis()
         while (System.currentTimeMillis() - t0 < maxMs) {
@@ -229,8 +239,19 @@ class CdBurner(private val drive: UsbScsiDrive, private val opt: BurnOptions, pr
                 if (e.senseKey == 2 && e.asc == 0x04) { Thread.sleep(1000); continue }
                 // ディスク交換などの知らせは一度読めば消える
                 if (e.senseKey == 6) { Thread.sleep(100); continue }
+                if (writeFault(e.senseKey, e.asc, opt.testWrite)) throw e
                 return
             }
         }
+        throw IOException(S(R.string.burn_finish_timeout))
+    }
+
+    companion object {
+        /**
+         * ディスクに書けなかったことを表すエラーか: 機器の故障(4)、書き込みの失敗(3/0C・3/03・3/73)、
+         * セッションを閉じられない(3/72。書き込みのテストでは何も書かないので、失敗とみなさない)
+         */
+        internal fun writeFault(key: Int, asc: Int, test: Boolean): Boolean =
+            key == 4 || (key == 3 && (asc == 0x0C || asc == 0x03 || asc == 0x73 || (asc == 0x72 && !test)))
     }
 }

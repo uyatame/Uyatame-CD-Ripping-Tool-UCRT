@@ -30,6 +30,8 @@ internal class DsdConvertOutput private constructor(
     align: Int,
     /** DSD64 なら 64 など(処理が追いつかないときに下げるため) */
     private val mult: Int,
+    /** 曲の ReplayGain(使わなければ null。ギャップレスで次の曲に移ったら差し替える) */
+    @Volatile override var rg: com.uyatame.ucrt.player.RgInfo?,
 ) : PcmOut {
     @Volatile override var framesWritten = 0L
         private set
@@ -56,18 +58,22 @@ internal class DsdConvertOutput private constructor(
 
     override fun headFrames(): Long {
         val sh = sink.headFrames()
-        // 出力が鳴らし終えていれば、書いた分はすべて再生済み(端数で終わりを待ち続けないように)
-        if (sh >= sink.framesWritten) return framesWritten
+        // 変換も終わっていて、出力が鳴らし終えていれば、書いた分はすべて再生済み(端数で終わりを待ち続けないように)
+        // (変換の途中のものがある間に済んだことにすると、再生位置が先へ飛び、曲の終わりが欠ける)
+        if (conv.drained && sh >= sink.framesWritten) return framesWritten
         val bits = sh * sink.bytesPerFrame * 8
         return minOf(framesWritten, (bits / ratio).toLong())
     }
+
+    /** DSD への変換は、複数のコアでかたまりごとに計算する */
+    override val heldMs: Long get() = 150L
 
     override fun play() = sink.play()
     override fun pause() = sink.pause()
     override fun release() {
         released = true
         com.uyatame.ucrt.player.SpectrumTap.forget(this)
-        conv.close()
+        conv.closeAndWait()
         sink.release()
     }
 
@@ -104,8 +110,9 @@ internal class DsdConvertOutput private constructor(
         val samples = frames * OUT_CH
         if (fbuf.size < samples) fbuf = FloatArray(samples)
         toFloat.read(src, enc, frames, srcChannels, OUT_CH, fbuf)
-        // DAC 本体で音量を変えられないときは、ソフトウェアの音量を変換の前に掛ける
-        var gain = UsbDac.softGain.toFloat()
+        // DAC 本体で音量を変えられないときは、ソフトウェアの音量を変換の前に掛ける。
+        // ReplayGain と、スリープタイマーのフェードアウトも、ここで掛ける
+        var gain = (UsbDac.softGain * com.uyatame.ucrt.player.ReplayGain.linear(rg) * AudioEngine.fadeGain()).toFloat()
         if (AudioEngine.eqEnabled) {
             // 番号を先に読む(読むあいだに設定が変わっても、古い帯域のまま新しい番号を覚えてしまわないように)
             val v = AudioEngine.version
@@ -126,7 +133,7 @@ internal class DsdConvertOutput private constructor(
          * 変換して出せる DSD の出力先を開く。設定の周波数から順に、DAC が受け付けるものを探す。
          * 使えなければ null(呼び出し側は PCM のまま出力する)
          */
-        fun open(ctx: Context, attrs: AudioAttributes, srcRate: Int, srcChannels: Int): DsdConvertOutput? {
+        fun open(ctx: Context, attrs: AudioAttributes, srcRate: Int, srcChannels: Int, rg: com.uyatame.ucrt.player.RgInfo? = null): DsdConvertOutput? {
             if (srcChannels !in 1..2) return null
             if (srcRate % 44100 != 0 && srcRate % 48000 != 0) return null
             // DSD は初めは 44.1 kHz 系(DSD64 = 2.8224 MHz など)にする。48 kHz 系の DSD(DSD64 = 3.072 MHz など)は
@@ -155,7 +162,7 @@ internal class DsdConvertOutput private constructor(
                         AudioEngine.bitrateText(dsdRate.toLong() * OUT_CH),
                 )
                 AudioEngine.log("dar: pcm ${AudioEngine.khz(srcRate)} ${srcChannels}ch -> DSD$m ($dsdRate Hz, x${"%.4g".format(java.util.Locale.US, ratio)}) via $how")
-                return DsdConvertOutput(srcRate, srcChannels, sink, dsdRate, align, m)
+                return DsdConvertOutput(srcRate, srcChannels, sink, dsdRate, align, m, rg)
             }
             return null
         }

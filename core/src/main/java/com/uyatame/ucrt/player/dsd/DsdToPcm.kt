@@ -49,6 +49,15 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
         taps2 = (if (m2 == 1) 64 else 32 * m2) * (if (hq) 2 else 1)
         h2 = kaiserLowpass(taps2, 45000.0 / stage1Rate, if (hq) 12.0 else 8.0).map { it.toFloat() }.toFloatArray()
         for (c in 0 until channels) hist2[c] = FloatArray(taps2 * 2)
+        reset()
+    }
+
+    /** フィルターの中身を無音にする(始めと、位置を動かしたとき。前の場所の音が混ざらないように) */
+    fun reset() {
+        // DSD の無音は 0x69(0 で埋めると、振り切れた値になって小さな雑音になる)
+        for (h in hist1) java.util.Arrays.fill(h, 0x69.toByte())
+        for (h in hist2) java.util.Arrays.fill(h, 0f)
+        p1 = 0; phase1 = 0; p2 = 0; phase2 = 0
     }
 
     private fun kaiserLowpass(n: Int, fc: Double, beta: Double): DoubleArray {

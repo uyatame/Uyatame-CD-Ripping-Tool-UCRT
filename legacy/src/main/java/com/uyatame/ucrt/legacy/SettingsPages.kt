@@ -29,6 +29,8 @@ import com.uyatame.ucrt.legacy.ui.UDialog
 import com.uyatame.ucrt.legacy.ui.WRAP
 import com.uyatame.ucrt.legacy.ui.add
 import com.uyatame.ucrt.legacy.ui.addDivider
+import com.uyatame.ucrt.legacy.ui.Glass
+import com.uyatame.ucrt.legacy.ui.GlassStack
 import com.uyatame.ucrt.legacy.ui.bgd
 import com.uyatame.ucrt.legacy.ui.button
 import com.uyatame.ucrt.legacy.ui.card
@@ -108,6 +110,17 @@ object SettingsPages {
         private val frame = FrameLayout(act)
         private val scroll = ScrollView(act)
         override val view: View get() = frame
+        private var insTop = 0
+        private var insBottom = 0
+
+        /** 重なる帯(ガラス)の高さだけ余白を取る。余白の所にも中身が流れる */
+        private fun applyInsets() {
+            scroll.clipToPadding = false
+            scroll.setPadding(0, insTop, 0, insBottom)
+        }
+
+        override fun onBottomInset(px: Int) { insBottom = px; applyInsets() }
+
         override val mask = Bus.SETTINGS or Bus.LIBRARY or Bus.SCAN or Bus.DISC or Bus.RIP
 
         init {
@@ -127,10 +140,19 @@ object SettingsPages {
                 col.setPadding(dp(16), 0, dp(16), dp(24))
                 main(act, col)
             } else {
-                val outer = vbox(act)
-                outer.add(header(act, pageTitle(page)) { goBack() }, h = WRAP)
-                outer.add(scroll, h = 0, weight = 1f)
-                frame.add(outer, h = MATCH)
+                val head = header(act, pageTitle(page)) { goBack() }
+                if (Glass.on) {
+                    Glass.header(head as android.view.ViewGroup, edge = true)
+                    head.isClickable = true
+                    val stack = GlassStack(act) { t, _ -> insTop = t; applyInsets() }
+                    stack.set(scroll, head)
+                    frame.add(stack, h = MATCH)
+                } else {
+                    val outer = vbox(act)
+                    outer.add(head, h = WRAP)
+                    outer.add(scroll, h = 0, weight = 1f)
+                    frame.add(outer, h = MATCH)
+                }
                 scroll.removeAllViews()
                 scroll.addView(col)
                 col.setPadding(dp(16), 0, dp(16), dp(32))
@@ -176,9 +198,9 @@ object SettingsPages {
     /** 戻るボタン付きの見出し(本家の PageHeader) */
     private fun header(act: LegacyActivity, title: String, onBack: () -> Unit): View {
         val row = hbox(act)
-        row.setPadding(dp(4), dp(4), dp(4), dp(4))
+        row.setPadding(dp(if (Glass.on) 12 else 4), dp(4), dp(4), dp(4))
         row.add(iconButton(act, Icons.ArrowBack, S(R.string.back), Pal.onSurface) { onBack() }, w = 48, h = 48)
-        row.add(text(act, title, Type.TitleLarge), w = 0, weight = 1f)
+        row.add(text(act, title, Type.TitleLarge), w = 0, weight = 1f, l = if (Glass.on) 10 else 0)
         return row
     }
 
@@ -201,7 +223,7 @@ object SettingsPages {
             categoryRow(act, Icons.Headphones, S(R.string.sound_settings),
                 (if (p.sourceDirect) S(R.string.source_direct) else S(R.string.eq) + (if (p.eqEnabled) "ON" else "OFF") +
                     (if (p.sp.getInt("darMode", 0) == 1) S(R.string.separator) + "DAR" else "")) + (if (p.usbDirect) S(R.string.usb_dac_direct) else "")) { act.openSettings(8) },
-            categoryRow(act, Icons.PlayArrow, S(R.string.player_screen), S(R.string.ambient_mode) + " " + (if (p.ambientPlayer) "ON" else "OFF")) { act.openSettings(9) },
+            categoryRow(act, Icons.PlayArrow, S(R.string.player_screen), S(R.string.bg_title) + " " + listOf(S(R.string.player_bg_ambient), S(R.string.bg_washi), S(R.string.player_bg_jacket), S(R.string.bg_none))[p.playerBg]) { act.openSettings(9) },
         )), b = 12)
         col.add(groupLabel(act, S(R.string.settings_group_general)), b = 12)
         col.add(cardOf(act, listOf(
@@ -257,6 +279,8 @@ object SettingsPages {
         s3.add(switchRow(act, S(R.string.embed_cover_art_in_files), null, p.embedCover) { p.set("embedCover", it) })
         s3.add(switchRow(act, S(R.string.save_cover_art_to_folder), null, p.saveCover) { p.set("saveCover", it) })
         s3.add(switchRow(act, S(R.string.eject_cd_after_ripping), null, p.ejectAfter) { p.set("ejectAfter", it) })
+        s3.add(switchRow(act, S(R.string.ctdb_verify), S(R.string.ctdb_verify_desc), p.ctdbVerify) { p.set("ctdbVerify", it) })
+        s3.add(switchRow(act, S(R.string.gap_fill), S(R.string.gap_fill_desc_legacy), p.gapFill) { p.set("gapFill", it) })
         s3.add(switchRow(act, S(R.string.keep_screen_on_while_ripping), null, p.keepScreenOn) { p.set("keepScreenOn", it) })
         return listOf(s1.view, s2.view, s3.view)
     }
@@ -279,7 +303,7 @@ object SettingsPages {
                     p.set("mp3Kbps", MP3_RATES[it])
                 })
                 s2.add(segmented(act, S(R.string.encoding_quality), listOf(S(R.string.fast), S(R.string.standard), S(R.string.high)),
-                    when { p.mp3Quality >= 5 -> 0; p.mp3Quality >= 3 -> 1; else -> 2 }) { p.set("mp3Quality", listOf(7, 5, 2)[it]) })
+                    when { p.mp3Quality >= 6 -> 0; p.mp3Quality >= 3 -> 1; else -> 2 }) { p.set("mp3Quality", listOf(7, 5, 2)[it]) })
             }
             AudioFormat.WAV -> s2.add(note(act, S(R.string.wav_files_are_saved_uncompressed)))
         }
@@ -360,6 +384,20 @@ object SettingsPages {
             a.add(button(act, S(if (granted) R.string.open_settings_to_revoke else R.string.allow), Btn.Tonal) { com.uyatame.ucrt.legacy.compat.Api30.request(act) })
             out.add(a.view)
         }
+        // フォルダの見せ方(アルバムでまとめる・エクスプローラー。本家と同じ)
+        val fv = Section(act, S(R.string.folder_view))
+        fv.add(segmented(act, S(R.string.folder_view), listOf(S(R.string.folder_view_albums), S(R.string.folder_view_files)), p.sp.getInt("folderView", 0).coerceIn(0, 1)) { p.set("folderView", it) })
+        out.add(fv.view)
+        // 全曲シャッフルに入れない曲・ジャンル(ライブラリのページで選ぶ。本家と同じ)
+        val sk = Section(act, S(R.string.shuffle_skip_title))
+        sk.add(note(act, S(R.string.shuffle_skip_summary, app.store.skipTracks.size, app.store.skipGenres.size)))
+        sk.add(button(act, S(R.string.shuffle_skip_open), Btn.Text) { act.openRoute("shuffleskip") })
+        out.add(sk.view)
+        // 重なっている曲(本家と同じ)
+        val dup = Section(act, S(R.string.duplicates_title))
+        dup.add(note(act, S(R.string.duplicates_desc)))
+        dup.add(button(act, S(R.string.duplicates_open), Btn.Text) { act.openRoute("duplicates") })
+        out.add(dup.view)
         return out
     }
 
@@ -382,7 +420,7 @@ object SettingsPages {
             val col = vbox(act)
             col.add(text(act, p.name, Type.BodyLarge))
             if (p.savedAt > 0) col.add(note(act, fmt.format(java.util.Date(p.savedAt))))
-            val row = hbox(act)
+            val row = com.uyatame.ucrt.legacy.ui.Flow(act)
             row.add(button(act, S(R.string.profiles_apply), Btn.Tonal) {
                 confirm(S(R.string.profiles_apply_confirm, p.name)) {
                     act.snack(S(if (Profiles.load(act, p.id)) R.string.profiles_applied else R.string.profiles_failed)); reload()
@@ -411,7 +449,7 @@ object SettingsPages {
         @Suppress("DEPRECATION")
         fun oldFile() = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), fileName)
         if (Build.VERSION.SDK_INT < 19) f.add(note(act, oldFile().path))
-        val io = hbox(act)
+        val io = com.uyatame.ucrt.legacy.ui.Flow(act, gapDp = 8)
         io.add(button(act, S(R.string.profiles_export), Btn.Outlined) {
             val text = Profiles.export(act).toString(1).toByteArray()
             val ok = { r: Result<Unit> -> act.snack(S(if (r.isSuccess) R.string.profiles_exported else R.string.profiles_failed)) }
@@ -420,7 +458,7 @@ object SettingsPages {
                     ok(runCatching { act.contentResolver.openOutputStream(u, "wt")?.use { it.write(text) } ?: error("open"); Unit })
                 }
             } else ok(runCatching { oldFile().parentFile?.mkdirs(); oldFile().writeBytes(text) })
-        }, w = WRAP, r = 8)
+        }, w = WRAP, t = 2, b = 2)
         io.add(button(act, S(R.string.profiles_import), Btn.Outlined) {
             confirm(S(R.string.profiles_import_confirm)) {
                 fun use(bytes: ByteArray?) {
@@ -433,7 +471,7 @@ object SettingsPages {
                     }
                 } else use(runCatching { oldFile().readBytes() }.getOrNull())
             }
-        }, w = WRAP)
+        }, w = WRAP, t = 2, b = 2)
         f.add(io)
         return listOf(intro, s.view, f.view)
     }
@@ -441,11 +479,23 @@ object SettingsPages {
     // ---------------- 表示 ----------------
 
     private fun displayPage(act: LegacyActivity): List<View> {
+        // 見た目: Calm と Liquid Glass(Legacy は「静止」で動く)
+        val look = Section(act, S(R.string.glass_look))
+        look.add(radioRows(act, listOf(S(R.string.look_calm) to S(R.string.look_calm_desc), S(R.string.look_glass) to S(R.string.glass_legacy_desc)), p.look) { p.set("look", it) })
+        if (p.look == 1) {
+            look.add(switchRow(act, S(R.string.glass_contrast), S(R.string.glass_contrast_desc), p.glassContrast) { p.set("glassContrast", it) })
+            look.add(switchRow(act, S(R.string.glass_still), S(R.string.glass_still_desc), p.glassStill) { p.set("glassStill", it) })
+            look.add(note(act, S(R.string.glass_runs, Build.VERSION.RELEASE, S(R.string.glass_tier_static))))
+        }
         val s = Section(act, S(R.string.appearance))
         val home = homeSection(act)
         val silent = silentSection(act)
         val lock = lockSection(act)
         s.add(segmented(act, S(R.string.theme), listOf(S(R.string.auto), S(R.string.light), S(R.string.dark)), p.themeMode) { p.set("themeMode", it) })
+        // 画面の背景(本家と同じ): 和紙・なし
+        s.add(segmented(act, S(R.string.bg_title), listOf(S(R.string.bg_washi), S(R.string.bg_none)), p.appBg) { p.set("appBg", it) })
+        s.add(text(act, S(R.string.app_bg_desc), Type.BodySmall, Pal.onSurfaceVariant, lines = 0))
+        s.add(switchRow(act, S(R.string.nav_labels), S(R.string.nav_labels_desc), p.navLabels) { p.set("navLabels", it) })
         s.add(themeColors(act))
         s.add(textColor(act))
         s.add(switchRow(act, S(R.string.show_artwork_in_lists), S(R.string.turn_off_to_skip_loading), p.listArt) { p.set("listArt", it) })
@@ -456,7 +506,7 @@ object SettingsPages {
         s.add(switchRow(act, S(R.string.hide_status_bar), S(R.string.hide_status_bar_desc), p.sp.getBoolean("hideStatusBar", false)) { p.set("hideStatusBar", it) })
         s.add(segmented(act, S(R.string.tablet_mode), listOf(S(R.string.auto), S(R.string.on), S(R.string.off)), p.sp.getInt("tabletMode", 0)) { p.set("tabletMode", it) })
         s.add(note(act, S(R.string.moves_tabs_to_left_side)))
-        return listOf(home, lock, silent, s.view)
+        return listOf(look.view, home, lock, silent, s.view)
     }
 
     /**
@@ -581,7 +631,8 @@ object SettingsPages {
         col.add(text(act, S(R.string.theme_color), Type.BodyLarge))
         col.add(note(act, S(R.string.used_when_dynamic_color_is)))
         val row = hbox(act)
-        val std = 0xFF6750A4.toInt()
+        // 「標準」のときに実際に使う差し色(Pal の明るいテーマの色)
+        val std = 0xFF3D6A99.toInt()
         val value = p.themeColor
         for (c in Pal.presets) {
             val f = FrameLayout(act)
@@ -638,8 +689,12 @@ object SettingsPages {
     // ---------------- 再生画面 ----------------
 
     private fun playerPage(act: LegacyActivity): List<View> {
-        val s = Section(act, S(R.string.ambient_mode))
-        s.add(switchRow(act, S(R.string.ambient_mode), S(R.string.tints_player_background_to_match), p.ambientPlayer) { p.set("ambientPlayer", it) })
+        val s = Section(act, S(R.string.bg_title))
+        // 背景(本家と同じ 4 つ: アンビエント・和紙・ジャケット・なし)
+        s.add(segmented(act, S(R.string.bg_title), listOf(S(R.string.player_bg_ambient), S(R.string.bg_washi), S(R.string.player_bg_jacket), S(R.string.bg_none)), p.playerBg) {
+            p.set("playerBg", it)
+        })
+        s.add(note(act, S(R.string.player_bg_desc)))
         s.add(switchRow(act, S(R.string.fine_volume), S(R.string.fine_volume_desc), p.sp.getBoolean("fineVolume", false)) { p.set("fineVolume", it) })
         s.add(switchRow(act, S(R.string.auto_resume), S(R.string.auto_resume_desc), p.sp.getBoolean("autoResume", true)) { p.set("autoResume", it) })
         s.add(switchRow(act, S(R.string.auto_next_list), S(R.string.auto_next_list_desc), p.sp.getBoolean("autoNextList", false)) { p.set("autoNextList", it) })
@@ -663,7 +718,7 @@ object SettingsPages {
             row.add(iconButton(act, Icons.ArrowDown, S(R.string.move_down), if (i < 4) Pal.onSurface else Pal.outline) { if (i < 4) p.set("controlOrder", swap(i, i + 1)) }, w = 44, h = 44)
             o.add(row)
         }
-        o.add(button(act, S(R.string.control_order_reset), Btn.Text) { p.set("controlOrder", "RPXNS") })
+        o.add(button(act, S(R.string.control_order_reset), Btn.Text) { p.set("controlOrder", "SPXNR") })
         // スペクトラムアナライザー(初めはオフ。オンにしても、再生画面を開いている間だけ計算する)
         val sp = Section(act, S(R.string.spectrum))
         sp.add(switchRow(act, S(R.string.spectrum), S(R.string.legacy_spectrum_desc), p.sp.getBoolean("spectrum", false)) { p.set("spectrum", it) })

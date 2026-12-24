@@ -299,6 +299,8 @@ internal class WavPackDecoder(private val src: RandomInput) : PcmDecoder {
         val flt = (flags and FLOAT) != 0
         // 出すときに左へずらす量(下位の 0 のビット + ファイル全体のビット数とのちがい)
         var postShift = ((flags ushr 13) and 31) + bitsPerSample - origBpp
+        // (壊れたデータで 32 以上になると、ずらす量が一周してしまう)
+        if (postShift !in -31..31) throw IOException("WavPack: bad shift")
         maxClip = (1L shl (origBpp - 1)) - 1
         minClip = -(1L shl (origBpp - 1))
 

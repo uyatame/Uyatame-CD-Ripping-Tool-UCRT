@@ -1,10 +1,18 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.glass.GlassLead
+import com.uyatame.ucrt.glass.GlassTopFrame
+import com.uyatame.ucrt.glass.backdropSource
+import com.uyatame.ucrt.glass.onGlassSub
+import com.uyatame.ucrt.glass.onGlassText
+import com.uyatame.ucrt.glass.topInset
+import com.uyatame.ucrt.glass.artBlurHeader
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.runtime.collectAsState
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.DropdownMenu
 import androidx.compose.ui.graphics.luminance
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -13,6 +21,13 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import com.uyatame.ucrt.player.ExternalMedia
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import com.uyatame.ucrt.library.ArtLoader
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.layout.widthIn
@@ -50,42 +65,25 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Checkbox
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.LocalContentColor
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -110,6 +108,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.uyatame.ucrt.data.AppSettings
 import com.uyatame.ucrt.data.Keys
+import com.uyatame.ucrt.library.genreRows
+import com.uyatame.ucrt.library.sortGenres
 import com.uyatame.ucrt.library.LibAlbum
 import com.uyatame.ucrt.library.LibTrack
 import com.uyatame.ucrt.library.Quality
@@ -140,14 +140,15 @@ fun LibraryScreen(vm: MainViewModel, s: AppSettings) {
     }
     // 行き先ごとに、スクロールの位置などを覚えておく(曲を再生してから戻ったときなどに、元の位置に戻れるように)
     val holder = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val glass = com.uyatame.ucrt.glass.LocalGlass.current
     Box(Modifier.fillMaxSize()) {
         // 選んでいる間は、一覧の終わりが下の帯に隠れないよう、その分だけ上げる
-        // (リキッドグラスでは、帯はミニプレーヤーと同じ下のガラスの列に出す(Ui.kt)。一覧の終わりはその分だけ自動で上がる)
-        val glass = LocalGlass.current
-        Box(Modifier.fillMaxSize().padding(bottom = if (vm.selecting && !glass) 72.dp else 0.dp)) {
+        // (Liquid Glass では、選ぶ帯は下部バーの場所に出す(Ui.kt)。一覧の下の余白は自動で合う)
+        val lift = if (vm.selecting && !glass.on) 72.dp else 0.dp
+        Box(Modifier.fillMaxSize().padding(bottom = lift)) {
             holder.SaveableStateProvider(route ?: "home") { LibraryRoute(vm, s, route) }
         }
-        if (vm.selecting && !glass) SelectionBar(vm, Modifier.align(Alignment.BottomCenter))
+        if (vm.selecting && !glass.on) SelectionBar(vm, Modifier.align(Alignment.BottomCenter).padding(bottom = barInset()))
     }
     // 選んでいる間の戻るボタンは、選ぶのをやめる(ページの戻るより先に受け取る)
     BackHandler(enabled = vm.selecting) { vm.endSelection() }
@@ -156,12 +157,20 @@ fun LibraryScreen(vm: MainViewModel, s: AppSettings) {
 @Composable
 private fun LibraryRoute(vm: MainViewModel, s: AppSettings, route: String?) {
     when {
-        route == null -> LibraryHome(vm, s)
+        route == null -> if (s.libTop == 1) LibraryHome(vm, s) else LibraryTop(vm, s)
         route == "search" -> SearchPage(vm)
         route.startsWith("cat:") -> CategoryPage(vm, s, route.removePrefix("cat:"))
         route.startsWith("album:") -> {
             val a = vm.albumByKey(route.removePrefix("album:"))
             if (a != null) AlbumDetail(vm, a) else MissingPage(vm)
+        }
+        // 曲情報の編集(曲・アルバムのメニューや再生画面から開く。アルバムの画面の編集と同じもの)
+        // ("edit:<アルバム>\n<曲>" なら、その曲までスクロールして開く)
+        route.startsWith("edit:") -> {
+            val rest = route.removePrefix("edit:")
+            val a = vm.albumByKey(rest.substringBefore('\n'))
+            val focus = rest.substringAfter('\n', "").takeIf { it.isNotEmpty() }
+            if (a != null) EditTagsPage(vm, a, focus) { vm.libPop() } else MissingPage(vm)
         }
         route.startsWith("artist:") -> ArtistPage(vm, route.removePrefix("artist:"))
         route.startsWith("genre:") -> GenrePage(vm, route.removePrefix("genre:"))
@@ -186,7 +195,10 @@ private fun LibraryRoute(vm: MainViewModel, s: AppSettings, route: String?) {
         }
         route.startsWith("playlist:") -> PlaylistPage(vm, route.removePrefix("playlist:"))
         route.startsWith("dir:") -> FolderBrowsePage(vm, route.removePrefix("dir:"))
+        route.startsWith("files:") -> FileExplorerPage(vm, route.removePrefix("files:"))
         route.startsWith("netdir:") -> NetworkBrowsePage(vm, route.removePrefix("netdir:"))
+        route == "shuffleskip" -> ShuffleSkipPage(vm)
+        route == "duplicates" -> DuplicatesPage(vm)
         else -> LibraryHome(vm, s)
     }
 }
@@ -196,12 +208,17 @@ private fun LibraryRoute(vm: MainViewModel, s: AppSettings, route: String?) {
 /** 戻るボタン付きの見出し */
 @Composable
 internal fun PageTop(vm: MainViewModel, title: String, sub: String? = null, actions: @Composable RowScope.() -> Unit = {}) {
+    if (com.uyatame.ucrt.glass.LocalGlass.current.on) {
+        com.uyatame.ucrt.glass.GlassHeader(title, sub, lead = { IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) } }, actions = actions)
+        return
+    }
     Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+        IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
         Column(Modifier.weight(1f).padding(start = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // (右にボタンが多いと題の幅が狭いので、2 行まで折り返す)
+            Text(title, style = FluentTheme.typography.title2, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!sub.isNullOrEmpty()) {
-                Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, style = FluentTheme.typography.caption1, color = onGlassSub(FluentTheme.colors.foreground2), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         actions()
@@ -210,12 +227,17 @@ internal fun PageTop(vm: MainViewModel, title: String, sub: String? = null, acti
 
 @Composable
 private fun MissingPage(vm: MainViewModel) {
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, "")
-        EmptyState(
-            AppIcons.Album, S(R.string.not_found),
-            S(R.string.library_may_still_be_loading),
-        )
+    GlassTopFrame({
+        Column {
+            PageTop(vm, "")
+        }
+    }) {
+        EmptyArea {
+            EmptyState(
+                AppIcons.Album, S(R.string.not_found),
+                S(R.string.library_may_still_be_loading),
+            )
+        }
     }
 }
 
@@ -238,7 +260,7 @@ private fun norm(s: String): String {
 /** 選ぶモードを始めるボタン(ページの上の帯に置く) */
 @Composable
 private fun SelectButton(vm: MainViewModel) {
-    IconButton({ vm.startSelection(null) }) { Icon(Icons.Filled.CheckCircle, S(R.string.select_songs)) }
+    IconButton({ vm.startSelection(null) }) { Icon(FluentIcons.CheckmarkCircle, S(R.string.select_songs)) }
 }
 
 /** このページの曲を「すべて選択」の対象にする(ページを離れたら外す) */
@@ -256,35 +278,49 @@ private fun SelectionPool(vm: MainViewModel, all: List<LibTrack>) {
  */
 @Composable
 internal fun SelectionBar(vm: MainViewModel, modifier: Modifier) {
-    val glass = LocalGlass.current
+    val glassOn = com.uyatame.ucrt.glass.LocalGlass.current.on
     val box: @Composable (@Composable () -> Unit) -> Unit = { inner ->
-        // リキッドグラスでは浮かぶガラスにする
-        if (glass) GlassSurface(modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), RoundedCornerShape(26.dp)) {
-            Box(Modifier.padding(horizontal = 6.dp)) { inner() }
-        } else Surface(
+        // (Liquid Glass では、下部バーのカプセルの中に出る)
+        if (glassOn) Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) { inner() }
+        else Surface(
             modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
             shape = RoundedCornerShape(themedCorner(20.dp)),
-            color = MaterialTheme.colorScheme.secondaryContainer,
+            color = FluentTheme.colors.brandBackgroundTint,
             shadowElevation = 6.dp,
         ) { inner() }
     }
     box {
         Row(Modifier.padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.endSelection() }) { Icon(Icons.Filled.Close, S(R.string.cancel)) }
+            IconButton({ vm.endSelection() }) { Icon(FluentIcons.Dismiss, S(R.string.cancel)) }
             Text(
-                S(R.string.songs_selected, vm.selectedSongs.size), style = MaterialTheme.typography.titleMedium,
+                S(R.string.songs_selected, vm.selectedSongs.size), style = FluentTheme.typography.body1Strong,
                 maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
             vm.selectionPool?.let { pool ->
                 val allPicked = pool.isNotEmpty() && pool.all { vm.isSelected(it.uri) }
-                TextButton({ if (allPicked) vm.unselectAll(pool) else vm.selectAll(pool) }) {
-                    Text(if (allPicked) S(R.string.deselect_all) else S(R.string.select_all))
-                }
+                val label = if (allPicked) S(R.string.deselect_all) else S(R.string.select_all)
+                val flip = { if (allPicked) vm.unselectAll(pool) else vm.selectAll(pool) }
+                // (狭い画面や大きな文字では、選んだ曲の数が見えるようにアイコンにする)
+                if (roomWidth() < 380f) IconButton(flip) {
+                    Icon(FluentIcons.CheckmarkCircle, label, tint = if (allPicked) FluentTheme.colors.brandForeground1 else LocalContentColor.current)
+                } else TextButton(flip) { Text(label, maxLines = 1) }
+            }
+            // 選んだ曲を全曲シャッフルに入れない(全部もう外していれば、入れる)
+            val picked = vm.selectedSongs.toList()
+            val allSkip = picked.isNotEmpty() && picked.all { vm.store.isSkip(it) }
+            IconButton({
+                val tracks = picked.mapNotNull { vm.trackMap[it] }
+                if (tracks.isNotEmpty()) { vm.setShuffleSkip(tracks, !allSkip); vm.endSelection() }
+            }, enabled = picked.isNotEmpty()) {
+                Icon(AppIcons.Shuffle, if (allSkip) S(R.string.shuffle_skip_include) else S(R.string.shuffle_skip_exclude))
             }
             UTonalButton({ vm.addSelectedToPlaylist() }, enabled = vm.selectedSongs.isNotEmpty()) {
-                Icon(AppIcons.PlaylistAdd, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(S(R.string.add_to_playlist))
+                // (狭い画面では、選んだ曲の数が見えるようにアイコンだけにする)
+                val wide = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp / it.fontScale.coerceAtLeast(1f) >= 480 }
+                Icon(AppIcons.PlaylistAdd, if (wide) null else S(R.string.add_to_playlist), Modifier.size(18.dp))
+                if (wide) {
+                    Text(S(R.string.add_to_playlist))
+                }
             }
         }
     }
@@ -298,9 +334,9 @@ private val TILE_IDS = listOf(
 
 private fun tileIcon(id: String): ImageVector = when (id) {
     "albums" -> AppIcons.Album
-    "artists" -> Icons.Filled.Person
+    "artists" -> FluentIcons.Person
     "songs" -> AppIcons.MusicNote
-    "favorites" -> Icons.Filled.Favorite
+    "favorites" -> FluentIcons.Heart
     "check" -> AppIcons.Headphones
     "playlists" -> AppIcons.Queue
     "recent" -> AppIcons.NewAdded
@@ -308,7 +344,7 @@ private fun tileIcon(id: String): ImageVector = when (id) {
     "top" -> AppIcons.Trending
     "hires" -> AppIcons.HiRes
     "genres" -> AppIcons.Genre
-    "years" -> Icons.Filled.DateRange
+    "years" -> FluentIcons.Calendar
     "network" -> AppIcons.Network
     else -> AppIcons.Folder
 }
@@ -436,13 +472,218 @@ private fun GroupStrip(vm: MainViewModel, list: List<GroupArt>) {
                 if (c != null) ArtImage(c.key, c.first.uri, c.first.coverUri, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
                 else CoverBox(null, Modifier.fillMaxWidth().aspectRatio(1f), 12.dp)
                 Text(
-                    g.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    g.name, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(start = 4.dp, top = 8.dp),
                 )
                 Text(
-                    g.sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                    g.sub, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = FluentTheme.colors.foreground2, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
                 )
+            }
+        }
+    }
+}
+
+/**
+ * ライブラリのトップ(リスト。UAPP のような形): 上に棚(最近再生・最近追加・よく聴く。CD が入っていれば取り込みの入口)、
+ * 下にカテゴリーの一覧(アイコン・名前・件数)。並びと出す・出さないは、アイコンのトップと同じ設定(libTiles)。
+ * 右上は 検索・ライブラリの表示・並べ替え・設定
+ */
+@Composable
+private fun LibraryTop(vm: MainViewModel, s: AppSettings) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) vm.addLibraryFolder(uri)
+    }
+    var viewSheet by remember { mutableStateOf(false) }
+    if (viewSheet) LibraryViewSheet(vm, s) { viewSheet = false }
+    var editTiles by remember { mutableStateOf(false) }
+    if (editTiles) TileEditDialog(vm, s) { editTiles = false }
+    val albums = vm.albums
+    val store = vm.store
+    val counts = rememberLibCounts(vm)
+    val albumByKey = remember(albums) { albums.associateBy { it.key } }
+    // 棚の中身は、その持ち主(ライブラリ・再生履歴・再生回数)が変わったときだけ、画面の処理の外で作る
+    // (よく聴くは再生回数の全部を並べ替えるので、曲が変わるたびに画面の処理の中で作ると引っかかる)
+    val played by androidx.compose.runtime.produceState<List<LibAlbum>>(emptyList(), albums, store.history) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { artRow(vm, "history", albums, albumByKey).albums }
+    }
+    val added by androidx.compose.runtime.produceState<List<LibAlbum>>(emptyList(), albums) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { artRow(vm, "recent", albums, albumByKey).albums }
+    }
+    val top by androidx.compose.runtime.produceState<List<LibAlbum>>(emptyList(), albums, store.counts) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { artRow(vm, "top", albums, albumByKey).albums }
+    }
+    // サイドメニューのとき: カテゴリーはメニューにあるので、一覧の代わりに最近の曲をジャケットの格子で出す
+    val side = LocalSideNav.current
+    // 2 枚に満たない棚は出さない(1 枚だけだと寂しく見えるため)。出さない棚は、下の一覧から開ける
+    val shelves = if (side) emptyList() else listOf(
+        Triple("history", R.string.home_shelf_played, played),
+        Triple("recent", R.string.home_shelf_added, added),
+        Triple("top", R.string.home_shelf_top, top),
+    ).filter { it.third.size >= 2 }
+    val shelfIds = shelves.map { it.first }.toSet()
+    val nasOn = s.featureOn(Features.NAS)
+    val rows = remember(s.libTiles, nasOn, shelfIds) {
+        tileOrder(s.libTiles).filter { (id, on) -> on && (nasOn || id != "network") && id !in shelfIds }.map { it.first }
+    }
+    val st = androidx.compose.foundation.lazy.rememberLazyListState()
+    // トップでライブラリのタブをもう一度押したら、先頭へ戻す
+    ResetScrollOn(vm.libScrollTop) { st.animateScrollToItem(0) }
+    Box(Modifier.fillMaxSize()) {
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        ScreenHeader(S(R.string.library)) {
+            IconButton({ vm.libPush("search") }, Modifier.size(44.dp)) { Icon(FluentIcons.Search, S(R.string.search_songs_albums_and_artists)) }
+            IconButton({ viewSheet = true }, Modifier.size(44.dp)) { Icon(AppIcons.Tune, S(R.string.lib_view)) }
+            IconButton({ editTiles = true }, Modifier.size(44.dp)) { Icon(FluentIcons.Edit, S(R.string.reorder_categories)) }
+        }
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyColumn(
+            Modifier.fillMaxSize(), state = st,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset(), bottom = 24.dp + barInset()),
+        ) {
+            item(key = "\u0000head") {
+                if (!glassTop) headTop()
+            }
+            // 新しい曲を探している間は、細い線と件数(新しい曲が無いときの自動の確認では、何も出さない)
+            if (vm.libScanning && (vm.libFull || vm.libNew > 0 || albums.isEmpty())) {
+                item(key = "scan") {
+                    Column {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            if (vm.libFull) S(R.string.rescanning_library, vm.libProgress) else S(R.string.scanning_for_new_songs, vm.libProgress),
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (albums.isEmpty() && !vm.libScanning) {
+                item(key = "empty") {
+                    EmptyState(
+                        AppIcons.Library, S(R.string.no_songs_yet), S(R.string.ripped_cds_appear_here_you), S(R.string.add_music_folder),
+                    ) { picker.launch(null) }
+                }
+                return@LazyColumn
+            }
+            // 「○枚・○曲」と全曲シャッフル(前の版のトップと同じ)
+            item(key = "summary") {
+                Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        S(R.string.albums_songs, albums.size, albums.sumOf { it.tracks.size }),
+                        style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
+                    )
+                    UTonalButton({ vm.shuffleAll() }) {
+                        Icon(AppIcons.Shuffle, null, Modifier.size(18.dp))
+                        Text(S(R.string.shuffle_all))
+                    }
+                }
+            }
+            if (side) {
+                // 最近再生・最近追加・よく聴く を、それぞれ 3 列 × 2 段の格子で(見出しの「すべて」で全部)
+                for ((id, title, list) in listOf(
+                    Triple("history", R.string.home_shelf_played, played),
+                    Triple("recent", R.string.home_shelf_added, added),
+                    Triple("top", R.string.home_shelf_top, top),
+                )) {
+                    if (list.isEmpty()) continue
+                    item(key = "gh:$id") {
+                        ListHeading(S(title), Modifier.padding(start = 4.dp, top = 8.dp)) {
+                            TextButton({ vm.libPush("cat:$id") }) { Text(S(R.string.all)) }
+                        }
+                    }
+                    val order = MainViewModel.AlbumOrder("lib:$id", list.map { it.key })
+                    list.take(6).chunked(3).forEachIndexed { i, row ->
+                        item(key = "g:$id:$i") {
+                            Row(Modifier.fillMaxWidth().padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                for (a in row) AlbumTile(vm, a, Modifier.weight(1f), order = order)
+                                repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "shelves") { LibraryShelves(vm, shelves) }
+            if (shelves.isNotEmpty()) item(key = "catHead") { Spacer(Modifier.height(8.dp)) }
+            // カテゴリーの一覧(行 56: 灰のアイコン・名前・件数)。サイドメニューのときはメニューにあるので出さない
+            items(if (side) emptyList() else rows, key = { "cat:$it" }) { id ->
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(12.dp)).clickable { vm.libPush("cat:$id") }.padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(tileIcon(id), null, Modifier.size(24.dp), tint = FluentTheme.colors.foreground2)
+                    Spacer(Modifier.width(20.dp))
+                    Text(tileLabel(id), fontSize = 15.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    counts[id]?.takeIf { it.isNotEmpty() }?.let { Text(it, fontSize = 13.sp, color = FluentTheme.colors.foreground2, style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")) }
+                    Spacer(Modifier.width(8.dp))
+                    Icon(FluentIcons.ChevronRight, null, Modifier.size(18.dp), tint = FluentTheme.colors.foreground3)
+                }
+            }
+        }
+    }
+    }
+}
+
+/** カテゴリーごとの件数(アイコンのトップと、リストのトップで使う) */
+@Composable
+private fun rememberLibCounts(vm: MainViewModel): Map<String, String> {
+    val albums = vm.albums
+    val store = vm.store
+    val netCtx = androidx.compose.ui.platform.LocalContext.current
+    // ネットワークの場所の数は保存場所から読むので、画面の処理の外で(画面に戻ったときに読み直す)
+    val netCount by androidx.compose.runtime.produceState(0, vm.resumeTick) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.uyatame.ucrt.network.NetSourceStore.all(netCtx).size }.getOrDefault(0)
+        }
+    }
+    // ライブラリから数えるもの(全曲を調べるので重い)は、ライブラリが変わったときだけ、画面の処理の外で数える
+    // (数え終わるまでは前の数を出したまま。曲の多いライブラリで画面が引っかからないように)。
+    // 再生履歴は曲が変わるたびに増えるので、そちらは別に数える
+    val libCounts by androidx.compose.runtime.produceState<Map<String, String>>(emptyMap(), albums) { value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+        val tracks = albums.sumOf { it.tracks.size }
+        mapOf(
+            "albums" to "${albums.size}",
+            "artists" to "${albums.map { it.artist }.distinct().size}",
+            "songs" to "$tracks",
+            "hires" to S(R.string.hi_res_2, albums.count { Quality.classOf(it) == QualityClass.HiRes }),
+            "genres" to "${HashSet<String>().also { g -> for (a in albums) for (t in a.tracks) if (t.genre.isNotEmpty()) g.add(t.genre) }.size}",
+            "years" to "${albums.map { it.year }.filter { it.isNotEmpty() }.distinct().size}",
+            // フォルダの名前は、同じフォルダでは 1 度だけ作る(曲ごとに Uri.decode しない)
+            "folders" to "${HashSet<String>().also { f -> val seen = HashSet<String>(); for (a in albums) for (t in a.tracks) if (seen.add(t.folderId)) f.add(trackFolder(t)) }.size}",
+        )
+    } }
+    val counts = remember(libCounts, netCount, vm.trackMap, store.favTracks, store.favAlbums, store.favArtists, store.checkTracks, store.playlists, store.history) {
+        libCounts + mapOf(
+            "favorites" to "${store.favTracks.size + store.favAlbums.size + store.favArtists.size}",
+            // ライブラリに今ある曲だけを数える(無くなった曲を数えない)
+            "check" to "${store.checkTracks.count { vm.trackMap.containsKey(it) }}",
+            "network" to "${netCount}",
+            "playlists" to "${store.playlists.size}",
+            "history" to "${store.history.size}",
+        )
+    }
+    return counts
+}
+
+/** 「ライブラリの表示」: トップ(アルバム/アイコン)、アルバムの列数、ジャケットに再生ボタン、リスト表示、読み直す */
+@Composable
+internal fun LibraryViewSheet(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(S(R.string.lib_view), style = FluentTheme.typography.title3)
+            Segmented(S(R.string.lib_top), listOf(S(R.string.lib_top_list), S(R.string.lib_top_icons)), s.libTop) { vm.set(Keys.libTop, it) }
+            Segmented(S(R.string.lib_cols), listOf("2", "3"), s.albumCols - 2) { vm.set(Keys.albumCols, it + 2) }
+            SwitchRow(S(R.string.lib_cover_play), null, s.coverPlay) { vm.set(Keys.coverPlay, it) }
+            SwitchRow(S(R.string.list_view), null, s.libraryList) { vm.set(Keys.libraryList, it) }
+            val hasFolders = s.outputUri != null || s.libraryFolders.isNotEmpty()
+            UOutlinedButton({ onDismiss(); vm.refreshLibrary(fresh = true) }, enabled = !vm.libScanning && hasFolders) {
+                Icon(FluentIcons.ArrowClockwise, null, Modifier.size(18.dp))
+                Text(S(R.string.rescan_library))
             }
         }
     }
@@ -456,36 +697,14 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
     val hasFolders = s.outputUri != null || s.libraryFolders.isNotEmpty()
     var editTiles by remember { mutableStateOf(false) }
     if (editTiles) TileEditDialog(vm, s) { editTiles = false }
+    var viewSheet by remember { mutableStateOf(false) }
+    if (viewSheet) LibraryViewSheet(vm, s) { viewSheet = false }
     val albums = vm.albums
     val store = vm.store
-    val netCtx = androidx.compose.ui.platform.LocalContext.current
-    val netCount = com.uyatame.ucrt.network.NetSourceStore.all(netCtx).size
-    // ライブラリから数えるもの(全曲を調べるので重い)は、ライブラリが変わったときだけ数える。
-    // 再生履歴は曲が変わるたびに増えるので、そちらは別に数える
-    val libCounts = remember(albums) {
-        val tracks = albums.sumOf { it.tracks.size }
-        mapOf(
-            "albums" to "${albums.size}",
-            "artists" to "${albums.map { it.artist }.distinct().size}",
-            "songs" to "$tracks",
-            "hires" to S(R.string.hi_res_2, albums.count { Quality.classOf(it) == QualityClass.HiRes }),
-            "genres" to "${HashSet<String>().also { g -> for (a in albums) for (t in a.tracks) if (t.genre.isNotEmpty()) g.add(t.genre) }.size}",
-            "years" to "${albums.map { it.year }.filter { it.isNotEmpty() }.distinct().size}",
-            // フォルダの名前は、同じフォルダでは 1 度だけ作る(曲ごとに Uri.decode しない)
-            "folders" to "${HashSet<String>().also { f -> val seen = HashSet<String>(); for (a in albums) for (t in a.tracks) if (seen.add(t.folderId)) f.add(trackFolder(t)) }.size}",
-        )
-    }
-    val counts = remember(libCounts, netCount, vm.trackMap, store.favTracks, store.favAlbums, store.favArtists, store.checkTracks, store.playlists, store.history) {
-        libCounts + mapOf(
-            "favorites" to "${store.favTracks.size + store.favAlbums.size + store.favArtists.size}",
-            // ライブラリに今ある曲だけを数える(無くなった曲を数えない)
-            "check" to "${store.checkTracks.count { vm.trackMap.containsKey(it) }}",
-            "network" to "${netCount}",
-            "playlists" to "${store.playlists.size}",
-            "history" to "${store.history.size}",
-        )
-    }
-    val order = remember(s.libTiles) { tileOrder(s.libTiles) }
+    val counts = rememberLibCounts(vm)
+    // (NAS を使わないなら、ネットワークのカテゴリーは出さない)
+    val nasOn = s.featureOn(Features.NAS)
+    val order = remember(s.libTiles, nasOn) { tileOrder(s.libTiles).filter { nasOn || it.first != "network" } }
     // アイコンを出すカテゴリー(表示がオンで、アイコンを消していないもの)
     val tiles = remember(order, s.libTiles) { order.filter { it.second && !iconOff(s.libTiles, it.first) }.map { it.first } }
     // ジャケットの列を出すカテゴリー(列の並びも、カテゴリーの並びに従う)。
@@ -505,107 +724,123 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
     val albumByKey = remember(albums) { albums.associateBy { it.key } }
     // 列の中身: ライブラリだけで決まる列(アルバム・年・フォルダなど)は、ライブラリが変わったときだけ作り直す。
     // 再生履歴・お気に入りなどで変わる列は、その持ち主(store)が変わったときだけ作り直す(曲が変わるたびに全部を作り直さない)
-    val libRows = remember(rowIds, albums, albumByKey) {
-        rowIds.filter { it in LIBRARY_ROWS }.associateWith { artRow(vm, it, albums, albumByKey) }
+    // (どちらも画面の処理の外で作る。作り終わるまでは前の列を出したまま)
+    val libRows by androidx.compose.runtime.produceState<Map<String, ArtRow>>(emptyMap(), rowIds, albums) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            rowIds.filter { it in LIBRARY_ROWS }.associateWith { artRow(vm, it, albums, albumByKey) }
+        }
     }
-    val storeRows = remember(rowIds, albums, albumByKey, vm.trackMap, store.history, store.favAlbums, store.favTracks, store.checkTracks, store.counts, store.playlists) {
-        rowIds.filter { it !in LIBRARY_ROWS }.associateWith { artRow(vm, it, albums, albumByKey) }
+    val storeRows by androidx.compose.runtime.produceState<Map<String, ArtRow>>(
+        emptyMap(), rowIds, albums, store.history, store.favAlbums, store.favTracks, store.checkTracks, store.counts, store.playlists,
+    ) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            rowIds.filter { it !in LIBRARY_ROWS }.associateWith { artRow(vm, it, albums, albumByKey) }
+        }
     }
     val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
 
     val homeState = rememberLazyGridState()
+    // トップでライブラリのタブをもう一度押したら、先頭へ戻す
+    ResetScrollOn(vm.libScrollTop) { homeState.animateScrollToItem(0) }
     Box(Modifier.fillMaxSize()) {
-    LazyVerticalGrid(
-        state = homeState,
-        columns = GridCells.Adaptive(96.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + barInset()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        item(key = "head", span = full) {
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                ScreenTitle(S(R.string.library), Modifier.weight(1f).padding(start = 4.dp))
-                IconButton({ editTiles = true }) { Icon(Icons.Filled.Edit, S(R.string.reorder_categories)) }
-                // 手動の更新: すべての曲を読み直す(普段は新しく入った曲だけを自動で読み込む)
-                IconButton({ vm.refreshLibrary(fresh = true) }, enabled = !vm.libScanning && hasFolders) {
-                    Icon(Icons.Filled.Refresh, S(R.string.rescan_library))
-                }
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        ScreenHeader(S(R.string.library)) {
+            // ライブラリの表示(トップをアルバムに戻すなど)。アイコンのトップからも必ず開けるようにする
+            IconButton({ viewSheet = true }) { Icon(AppIcons.Tune, S(R.string.lib_view)) }
+            IconButton({ editTiles = true }) { Icon(FluentIcons.Edit, S(R.string.reorder_categories)) }
+            // 手動の更新: すべての曲を読み直す(普段は新しく入った曲だけを自動で読み込む)
+            IconButton({ vm.refreshLibrary(fresh = true) }, enabled = !vm.libScanning && hasFolders) {
+                Icon(FluentIcons.ArrowClockwise, S(R.string.rescan_library))
             }
         }
-        // 新しい曲が無いときの自動確認では、何も表示しない
-        if (vm.libScanning && (vm.libFull || vm.libNew > 0 || albums.isEmpty())) {
-            item(key = "scan", span = full) {
-                Column {
-                    LinearProgressIndicator(Modifier.fillMaxWidth())
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyVerticalGrid(
+            state = homeState,
+            // カードの格子(電話の縦は 3 列。幅があれば増やす)
+            columns = GridCells.Adaptive(108.dp),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset(), bottom = 24.dp + barInset()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "\u0000head", span = full) {
+                if (!glassTop) headTop()
+            }
+            // 新しい曲が無いときの自動確認では、何も表示しない
+            if (vm.libScanning && (vm.libFull || vm.libNew > 0 || albums.isEmpty())) {
+                item(key = "scan", span = full) {
+                    Column {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(
+                            if (vm.libFull) S(R.string.rescanning_library, vm.libProgress)
+                            else S(R.string.scanning_for_new_songs, vm.libProgress),
+                            style = FluentTheme.typography.caption1,
+                            modifier = Modifier.padding(vertical = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (albums.isEmpty() && !vm.libScanning) {
+                item(key = "empty", span = full) {
+                    EmptyState(
+                        AppIcons.Library, S(R.string.no_songs_yet),
+                        S(R.string.ripped_cds_appear_here_you),
+                        S(R.string.add_music_folder),
+                    ) { picker.launch(null) }
+                }
+                return@LazyVerticalGrid
+            }
+            item(key = "search", span = full) {
+                Surface(
+                    onClick = { vm.libPush("search") },
+                    // 検索の枠の形は、テーマのボタンの形に合わせる
+                    shape = themedButtonShape(),
+                    color = FluentTheme.colors.background4,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                ) {
+                    Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(FluentIcons.Search, null, tint = FluentTheme.colors.foreground2)
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            S(R.string.search_songs_albums_and_artists),
+                            color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            item(key = "shuffle", span = full) {
+                Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (vm.libFull) S(R.string.rescanning_library, vm.libProgress)
-                        else S(R.string.scanning_for_new_songs, vm.libProgress),
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(vertical = 4.dp),
+                        S(R.string.albums_songs, albums.size, albums.sumOf { it.tracks.size }),
+                        style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp),
                     )
+                    UTonalButton({ vm.shuffleAll() }) {
+                        Icon(AppIcons.Shuffle, null, Modifier.size(18.dp))
+                        Text(S(R.string.shuffle_all))
+                    }
                 }
             }
-        }
-        if (albums.isEmpty() && !vm.libScanning) {
-            item(key = "empty", span = full) {
-                EmptyState(
-                    AppIcons.Library, S(R.string.no_songs_yet),
-                    S(R.string.ripped_cds_appear_here_you),
-                    S(R.string.add_music_folder),
-                ) { picker.launch(null) }
+            items(tiles, key = { "tile:$it" }) { id ->
+                CategoryTile(tileIcon(id), tileLabel(id), counts[id].orEmpty()) { vm.libPush("cat:$id") }
             }
-            return@LazyVerticalGrid
-        }
-        item(key = "search", span = full) {
-            Surface(
-                onClick = { vm.libPush("search") },
-                // 検索の枠の形は、テーマのボタンの形に合わせる
-                shape = if (LocalGlass.current) RoundedCornerShape(28.dp) else themedButtonShape(),
-                color = if (LocalGlass.current) MaterialTheme.colorScheme.surface.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = if (LocalGlass.current) androidx.compose.foundation.BorderStroke(1.dp, glassRim(MaterialTheme.colorScheme.surface.luminance() < 0.5f)) else null,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-            ) {
-                Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Search, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        S(R.string.search_songs_albums_and_artists),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
+            // ジャケットの列(カテゴリーごと。見出しを押すと、そのカテゴリーのページへ)
+            for (id in rowIds) {
+                val row = libRows[id] ?: storeRows[id] ?: continue
+                // 中身が空でも、見出しは出す(アイコンを消したカテゴリーでも、入口がなくならないように)。見出しを押すと、そのカテゴリーが開く
+                item(key = "rowHead:$id", span = full) {
+                    val title = if (id == "recent") S(R.string.recently_added_2) else if (id == "history") S(R.string.recently_played_2) else tileLabel(id)
+                    ListHeading(title, Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.libPush("cat:$id") }.padding(start = 4.dp)) {
+                        TextButton({ vm.libPush("cat:$id") }) { Text(if (id == "history") S(R.string.history) else S(R.string.all)) }
+                    }
                 }
-            }
-        }
-        item(key = "shuffle", span = full) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    S(R.string.albums_songs, albums.size, counts["songs"]),
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).padding(start = 4.dp),
-                )
-                UTonalButton({ vm.shuffleAll() }) {
-                    Icon(AppIcons.Shuffle, null, Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(S(R.string.shuffle_all))
-                }
-            }
-        }
-        items(tiles, key = { "tile:$it" }) { id ->
-            CategoryTile(tileIcon(id), tileLabel(id), counts[id].orEmpty()) { vm.libPush("cat:$id") }
-        }
-        // ジャケットの列(カテゴリーごと。見出しを押すと、そのカテゴリーのページへ)
-        for (id in rowIds) {
-            val row = libRows[id] ?: storeRows[id] ?: continue
-            // 中身が空でも、見出しは出す(アイコンを消したカテゴリーでも、入口がなくならないように)。見出しを押すと、そのカテゴリーが開く
-            item(key = "rowHead:$id", span = full) {
-                val title = if (id == "recent") S(R.string.recently_added_2) else if (id == "history") S(R.string.recently_played_2) else tileLabel(id)
-                ListHeading(title, Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.libPush("cat:$id") }.padding(start = 4.dp)) {
-                    TextButton({ vm.libPush("cat:$id") }) { Text(if (id == "history") S(R.string.history) else S(R.string.all)) }
-                }
-            }
-            if (!row.isEmpty) {
-                item(key = "row:$id", span = full) {
-                    if (row.groups.isNotEmpty()) GroupStrip(vm, row.groups) else AlbumStrip(vm, row.albums, "strip:$id")
+                if (!row.isEmpty) {
+                    item(key = "row:$id", span = full) {
+                        if (row.groups.isNotEmpty()) GroupStrip(vm, row.groups) else AlbumStrip(vm, row.albums, "strip:$id")
+                    }
                 }
             }
         }
@@ -616,31 +851,69 @@ private fun LibraryHome(vm: MainViewModel, s: AppSettings) {
 
 /** 横に流れるアルバムの列 */
 @Composable
-private fun AlbumStrip(vm: MainViewModel, list: List<LibAlbum>, from: String) {
+private fun AlbumStrip(vm: MainViewModel, list: List<LibAlbum>, from: String, tile: androidx.compose.ui.unit.Dp = 132.dp) {
     // 列に並んでいる順(最近追加・最近再生など)で、次のアルバムへ進む
     val order = remember(list, from) { MainViewModel.AlbumOrder(from, list.map { it.key }) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
-        items(list, key = { it.key }) { a -> AlbumTile(vm, a, Modifier.width(132.dp), order = order) }
+        items(list, key = { it.key }) { a -> AlbumTile(vm, a, Modifier.width(tile), order = order) }
+    }
+}
+
+/**
+ * ライブラリのトップ(アルバム)の上の棚: 最近再生・最近追加・よく聴く(前の版のホームの役割)。
+ * CD が入っていて取り込み中でなければ、先頭に取り込みの入口も出す
+ */
+@Composable
+private fun LibraryShelves(vm: MainViewModel, shelves: List<Triple<String, Int, List<LibAlbum>>>) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+        if (vm.connected && vm.audioTracks.isNotEmpty() && !vm.busy) {
+            UCard(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { vm.requestOpenDisc() }.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).background(FluentTheme.colors.brandBackgroundTint),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(AppIcons.Album, null, Modifier.size(24.dp), tint = FluentTheme.colors.brandForeground1) }
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(S(R.string.home_rip_t), style = FluentTheme.typography.body1Strong)
+                        Text(vm.albumTitle, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    Icon(FluentIcons.ChevronRight, null, tint = FluentTheme.colors.foreground2)
+                }
+            }
+        }
+        for ((id, title, list) in shelves) {
+            ListHeading(S(title), Modifier.padding(start = 4.dp)) {
+                TextButton({ vm.libPush("cat:$id") }) { Text(S(R.string.all)) }
+            }
+            AlbumStrip(vm, list, "lib:$id", 120.dp)
+            Spacer(Modifier.height(8.dp))
+        }
     }
 }
 
 /** カテゴリーのアイコン(タップで一覧へ) */
 @Composable
 private fun CategoryTile(icon: ImageVector, label: String, count: String, onClick: () -> Unit) {
+    // Calm: 平らな面に細い線の四角いカード。左上に灰のアイコン、下に名前と件数(左寄せ)
+    val sch = FluentTheme.colors
+    val shape = RoundedCornerShape(12.dp)
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(vertical = 10.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxWidth().heightIn(min = 88.dp).clip(shape).background(sch.background2)
+            .border(1.dp, sch.stroke1, shape).clickable(onClick = onClick).padding(12.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
-        Box(
-            Modifier.size(56.dp).clip(themedTileShape(RoundedCornerShape(18.dp))).background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, null, Modifier.size(28.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer) }
-        Spacer(Modifier.height(6.dp))
-        Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
-        Text(
-            count.ifEmpty { " " }, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        Icon(icon, null, Modifier.size(22.dp), tint = sch.foreground2)
+        Column(Modifier.padding(top = 4.dp)) {
+            Text(label, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                count.ifEmpty { " " }, fontSize = 12.sp, color = sch.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+            )
+        }
     }
 }
 
@@ -652,7 +925,9 @@ private fun CategoryTile(icon: ImageVector, label: String, count: String, onClic
  */
 @Composable
 private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) {
-    val list = remember { mutableStateListOf<Pair<String, Boolean>>().apply { addAll(tileOrder(s.libTiles)) } }
+    val list = remember {
+        mutableStateListOf<Pair<String, Boolean>>().apply { addAll(tileOrder(s.libTiles).filter { s.featureOn(Features.NAS) || it.first != "network" }) }
+    }
     // カテゴリーごとに、アイコンと列(ジャケット)を別々に選ぶ。
     // icon: アイコンを出すか / art: ジャケットの列を出すか。どちらもオフなら、カテゴリーごと隠す(list の表示がオフ)
     val icon = remember {
@@ -672,7 +947,7 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
         title = { Text(S(R.string.reorder_categories_2)) },
         text = {
             Column {
-                Text(S(R.string.home_layout_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(S(R.string.home_layout_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                 LazyColumn(Modifier.heightIn(max = 460.dp).padding(top = 8.dp)) {
                     itemsIndexed(list, key = { _, it -> it.first }) { i, (id, _) ->
                         val hasArt = id in ART_IDS
@@ -683,14 +958,14 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
                                     icon[id] = checked
                                     list[i] = id to (checked || art[id] == true)
                                 })
-                                Icon(tileIcon(id), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(tileIcon(id), null, Modifier.size(20.dp), tint = FluentTheme.colors.foreground2)
                                 Spacer(Modifier.width(10.dp))
                                 Text(tileLabel(id), modifier = Modifier.weight(1f))
                                 IconButton({ if (i > 0) list.add(i - 1, list.removeAt(i)) }, enabled = i > 0) {
-                                    Icon(Icons.Filled.KeyboardArrowUp, S(R.string.up))
+                                    Icon(FluentIcons.ChevronUp, S(R.string.up))
                                 }
                                 IconButton({ if (i < list.lastIndex) list.add(i + 1, list.removeAt(i)) }, enabled = i < list.lastIndex) {
-                                    Icon(Icons.Filled.KeyboardArrowDown, S(R.string.down))
+                                    Icon(FluentIcons.ChevronDown, S(R.string.down))
                                 }
                             }
                             if (hasArt) {
@@ -700,12 +975,12 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
                                         // 列だけをオンにしても、アイコンのチェックは変えない(アイコンを消したままジャケットだけ出せる)
                                         list[i] = id to (checked || icon[id] == true)
                                     })
-                                    Text(S(R.string.home_show_artwork_row), style = MaterialTheme.typography.bodyMedium)
+                                    Text(S(R.string.home_show_artwork_row), style = FluentTheme.typography.body2)
                                 }
                             } else {
                                 Text(
                                     S(R.string.home_no_artwork), Modifier.padding(start = 48.dp),
-                                    style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    style = FluentTheme.typography.caption2, color = FluentTheme.colors.foreground2,
                                 )
                             }
                         }
@@ -726,10 +1001,8 @@ private fun TileEditDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> U
             }) { Text(S(R.string.save)) }
         },
         dismissButton = {
-            Row {
-                TextButton({ vm.set(Keys.libTiles, ""); onDismiss() }) { Text(S(R.string.reset_2)) }
-                TextButton(onDismiss) { Text(S(R.string.cancel)) }
-            }
+            TextButton({ vm.set(Keys.libTiles, ""); onDismiss() }) { Text(S(R.string.reset_2)) }
+            TextButton(onDismiss) { Text(S(R.string.cancel)) }
         },
     )
 }
@@ -758,7 +1031,8 @@ private fun CategoryPage(vm: MainViewModel, s: AppSettings, id: String) {
         "genres" -> GenresPage(vm)
         "years" -> YearsPage(vm)
         "network" -> NetworkPage(vm, s)
-        else -> FoldersPage(vm)
+        // フォルダ: 見せ方の設定(今までの・エクスプローラー)
+        else -> if (s.folderView == 1) FileExplorerPage(vm, "") else FoldersPage(vm)
     }
 }
 
@@ -777,8 +1051,14 @@ private fun AlbumCollectionPage(
     subtitle: String? = null,
     initialQuality: Int = -1,
     subOf: ((LibAlbum) -> String)? = null,
+    /** 一覧のいちばん上に出すもの(ライブラリのトップの棚) */
+    header: (@Composable () -> Unit)? = null,
 ) {
-    var sort by rememberSaveable(key) { mutableIntStateOf(0) }
+    // 並べ替えと逆の順(選んでいる並べ替えのチップをもう一度押すと切り替わる。発売年は設定の古い順・新しい順を使う)。
+    // 一覧ごとに覚えておき、アプリを開き直しても同じ並びにする
+    val (sort, rev) = remember(s.listSorts, key) { com.uyatame.ucrt.library.ListSorts.get(s.listSorts, key) }
+    // (押したときの最新の設定から作る。画面に出ている値から作ると、続けて押したときに 1 回分が消えることがある)
+    val tapSort: (Int) -> Unit = { i -> vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, key, i)) }
     var qf by rememberSaveable(key) { mutableIntStateOf(initialQuality) }
     // 音質の区分の中の細かい分類(ハイレゾなら "DSD256"・"96kHz/24bit"、圧縮音源なら "AAC" など。空 = すべて)
     var qd by rememberSaveable(key) { mutableStateOf("") }
@@ -795,13 +1075,18 @@ private fun AlbumCollectionPage(
         }
     }
     val yearAsc = s.albumYearAsc
-    val shown = remember(inClass, sort, qd, sortable, yearAsc) {
+    val shown = remember(inClass, sort, qd, sortable, yearAsc, rev) {
         val f = if (qd.isEmpty()) inClass else inClass.filter { Quality.detail(it) == qd }
-        if (!sortable) f else when (sort) {
-            1 -> f.sortedBy { it.title.lowercase() }
-            2 -> f.sortedByDescending { it.added }
-            3 -> f.sortedWith(com.uyatame.ucrt.library.albumYearOrder(yearAsc).thenBy { it.artist.lowercase() })
-            else -> f.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
+        if (!sortable) f else {
+            // 小文字にした鍵はアルバムごとに 1 度だけ作る(比べるたびに作ると、大きなライブラリで重い)
+            val sorted = when (sort) {
+                1 -> f.map { it to it.title.lowercase() }.sortedBy { it.second }.map { it.first }
+                2 -> f.sortedByDescending { it.added }
+                3 -> f.sortedWith(com.uyatame.ucrt.library.albumYearOrder(yearAsc).thenBy { it.artist.lowercase() })
+                else -> f.map { Triple(it, it.artist.lowercase(), it.title.lowercase()) }
+                    .sortedWith(compareBy({ it.second }, { it.third })).map { it.first }
+            }
+            if (rev && sort != 3) sorted.asReversed() else sorted
         }
     }
     // 今見えている並び(ソート・音質の絞り込みのあと)。アルバムを開く・再生するとき、最後まで再生したら
@@ -824,12 +1109,12 @@ private fun AlbumCollectionPage(
             if (sortable) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(S(R.string.artist), S(R.string.album), S(R.string.date_added)).forEachIndexed { i, l ->
-                        FilterChip(sort == i, { sort = i }, label = { Text(l) })
+                        SortChip(sort == i, rev, l) { tapSort(i) }
                     }
                     // 発売年: もう一度押すと、古い順・新しい順を切り替える
                     FilterChip(
                         sort == 3,
-                        { if (sort == 3) vm.set(Keys.albumYearAsc, !yearAsc) else sort = 3 },
+                        { if (sort == 3) vm.set(Keys.albumYearAsc, !yearAsc) else tapSort(3) },
                         label = { Text(S(R.string.year) + " " + if (yearAsc) S(R.string.year_old_first) else S(R.string.year_new_first)) },
                     )
                 }
@@ -862,37 +1147,48 @@ private fun AlbumCollectionPage(
             )
         }
     }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, title, subtitle ?: S(R.string.albums_3, shown.size)) {
-            IconButton({ vm.set(Keys.libraryList, !listView) }) {
-                Icon(if (listView) AppIcons.Grid else AppIcons.ListView, if (listView) S(R.string.grid_view) else S(R.string.list_view))
+    GlassTopFrame({
+        Column {
+            PageTop(vm, title, subtitle ?: S(R.string.albums_3, shown.size)) {
+                IconButton({ vm.set(Keys.libraryList, !listView) }) {
+                    Icon(if (listView) AppIcons.Grid else AppIcons.ListView, if (listView) S(R.string.grid_view) else S(R.string.list_view))
+                }
             }
         }
+    }) {
         if (shown.isEmpty() && qf < 0) {
-            EmptyState(AppIcons.Album, S(R.string.no_albums), "")
-            return@Column
+            EmptyArea {
+                EmptyState(AppIcons.Album, S(R.string.no_albums), "")
+            }
+            return@GlassTopFrame
         }
         Box(Modifier.fillMaxSize()) {
             if (listView) {
                 val st = rememberLazyListState()
+                ResetScrollOn(Triple(sort, rev, yearAsc)) { st.scrollToItem(0) }
                 LazyColumn(
                     state = st,
-                    contentPadding = PaddingValues(start = 12.dp, end = 24.dp, bottom = 24.dp + barInset()),
+                    contentPadding = PaddingValues(start = 12.dp, end = 24.dp, top = topInset(), bottom = 24.dp + barInset()),
                 ) {
-                    item(key = "controls") { controls() }
+                    if (header != null) item(key = "\u0000header") { header() }
+                    item(key = "\u0000controls") { controls() }
                     items(shown, key = { it.key }) { a -> AlbumListRow(vm, a, subOf?.invoke(a), order) }
                 }
                 FastScroller(st) { labels.getOrElse(it) { "" } }
             } else {
                 val st = rememberLazyGridState()
+                ResetScrollOn(Triple(sort, rev, yearAsc)) { st.scrollToItem(0) }
+                // 縦の電話は設定の列数(2 か 3)、横向き・タブレットは幅で決める(ジャケットは最小 134)
+                val wide = isLandscape() || LocalTablet.current
                 LazyVerticalGrid(
                     state = st,
-                    columns = GridCells.Adaptive(150.dp),
-                    contentPadding = PaddingValues(start = 16.dp, end = 24.dp, bottom = 24.dp + barInset()),
+                    columns = if (wide) GridCells.Adaptive(134.dp) else GridCells.Fixed(s.albumCols),
+                    contentPadding = PaddingValues(start = 20.dp, end = 24.dp, top = topInset(), bottom = 24.dp + barInset()),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    item(key = "controls", span = { GridItemSpan(maxLineSpan) }) { controls() }
+                    if (header != null) item(key = "\u0000header", span = { GridItemSpan(maxLineSpan) }) { header() }
+                    item(key = "\u0000controls", span = { GridItemSpan(maxLineSpan) }) { controls() }
                     items(shown, key = { it.key }) { a -> AlbumTile(vm, a, sub = subOf?.invoke(a), order = order) }
                 }
                 FastScroller(st) { labels.getOrElse(it) { "" } }
@@ -901,33 +1197,89 @@ private fun AlbumCollectionPage(
     }
 }
 
+/**
+ * key が変わったら(並べ替え・向きを変えたら)、scroll で一覧の先頭へ戻す。
+ * 画面を開いたとき(戻ってきたときも)は動かさない(見ていた位置のまま)
+ */
+@Composable
+private fun ResetScrollOn(key: Any, scroll: suspend () -> Unit) {
+    var last by remember { mutableStateOf(key) }
+    val head = com.uyatame.ucrt.glass.LocalHeaderScroll.current
+    LaunchedEffect(key) { if (key != last) { last = key; scroll(); head?.reset() } }
+}
+
+/** 並べ替えのチップ。選んでいるときは向きの矢印を出し、もう一度押すと逆の順にする */
+@Composable
+private fun SortChip(selected: Boolean, rev: Boolean, label: String, onClick: () -> Unit) {
+    FilterChip(
+        selected, onClick, label = { Text(label) },
+        trailingIcon = if (!selected) null else {
+            {
+                Icon(
+                    if (rev) FluentIcons.ChevronUp else FluentIcons.ChevronDown,
+                    S(if (rev) R.string.sort_reversed else R.string.sort_normal), Modifier.size(16.dp),
+                )
+            }
+        },
+    )
+}
+
 private class ArtistEntry(val name: String, val albums: List<LibAlbum>, val tracks: Int)
 
 @Composable
 private fun ArtistsPage(vm: MainViewModel) {
     // お気に入りのアーティストだけを出す
     var favOnly by rememberSaveable { mutableStateOf(false) }
-    val all = remember(vm.albums) {
+    // 0 = 名前、1 = アルバムの数(多い順)。選んでいるチップをもう一度押すと逆の順
+    val ss by vm.settings.collectAsState()
+    val (sort, rev) = remember(ss.listSorts) { com.uyatame.ucrt.library.ListSorts.get(ss.listSorts, "artists") }
+    val byName = remember(vm.albums) {
         vm.albums.groupBy { it.artist }.map { (n, l) -> ArtistEntry(n, l, l.sumOf { it.tracks.size }) }
-            .sortedBy { it.name.lowercase() }
+            .map { it to it.name.lowercase() }.sortedBy { it.second }.map { it.first }
+    }
+    val all = remember(byName, sort, rev) {
+        val l = if (sort == 1) byName.sortedByDescending { it.albums.size } else byName
+        if (rev) l.asReversed() else l
     }
     val artists = remember(all, favOnly, vm.store.favArtistSet) { if (favOnly) all.filter { vm.store.isFavArtist(it.name) } else all }
-    val labels = remember(artists) { artists.map { initialOf(it.name) } }
+    // 高速スクロール用(先頭の並べ替えの欄 = 0 番を含む)
+    val labels = remember(artists, sort) {
+        val l = artists.map { if (sort == 1) it.albums.size.toString() else initialOf(it.name) }
+        listOf(l.firstOrNull().orEmpty()) + l
+    }
     // 見えているアーティストの並び(お気に入りだけの絞り込み後)
     val artistOrder = remember(artists, favOnly) { MainViewModel.AlbumOrder(if (favOnly) "artists:fav" else "artists", artists.map { it.name }) }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("artists"), S(R.string.artists_2, artists.size)) {
-            FilterChip(favOnly, { favOnly = !favOnly }, label = { Text(S(R.string.fav_artists_only)) }, modifier = Modifier.padding(end = 8.dp))
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("artists"), S(R.string.artists_2, artists.size)) {
+                FilterChip(favOnly, { favOnly = !favOnly }, label = { Text(S(R.string.fav_artists_only)) }, modifier = Modifier.padding(end = 8.dp))
+            }
         }
+    }) {
         Box(Modifier.fillMaxSize()) {
             val st = rememberLazyListState()
-            LazyColumn(state = st, contentPadding = PaddingValues(start = 12.dp, end = 24.dp, bottom = 24.dp + barInset())) {
+            ResetScrollOn(sort to rev) { st.scrollToItem(0) }
+            LazyColumn(state = st, contentPadding = PaddingValues(start = 12.dp, end = 24.dp, top = topInset(), bottom = 24.dp + barInset())) {
+                item(key = "\u0000controls") {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        listOf(S(R.string.name), S(R.string.artist_sort_albums)).forEachIndexed { i, l ->
+                            SortChip(sort == i, rev, l) { vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, "artists", i)) }
+                        }
+                    }
+                }
                 if (artists.isEmpty() && favOnly) {
-                    item(key = "none") {
-                        Text(
-                            S(R.string.no_favorite_artists_yet), Modifier.padding(16.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                    item(key = "\u0000none") {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(
+                                S(R.string.no_favorite_artists_yet),
+                                style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
+                            )
+                            // その場で絞り込みを外せるように
+                            TextButton({ favOnly = false }) { Text(S(R.string.clear_filter)) }
+                        }
                     }
                 }
                 items(artists, key = { it.name }) { e ->
@@ -956,33 +1308,36 @@ private fun ArtistPage(vm: MainViewModel, name: String) {
     // 見えている並び(そのアーティストのアルバムを新しい順に、そのあと参加したアルバム)
     val order = remember(main, guest, name) { MainViewModel.AlbumOrder("artist:$name", (main + guest).map { it.key }) }
     val full: androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope.() -> GridItemSpan = { GridItemSpan(maxLineSpan) }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, name) {
-            // アーティストをお気に入りに
-            val fav = vm.store.isFavArtist(name)
-            IconButton({ vm.store.toggleFavArtist(name) }) {
-                Icon(
-                    if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                    S(if (fav) R.string.remove_from_favorites else R.string.add_to_favorites),
-                    tint = if (fav) MaterialTheme.colorScheme.primary else LocalContentColor.current,
-                )
+    GlassTopFrame({
+        Column {
+            PageTop(vm, name) {
+                // アーティストをお気に入りに
+                val fav = vm.store.isFavArtist(name)
+                IconButton({ vm.store.toggleFavArtist(name) }) {
+                    Icon(
+                        if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
+                        S(if (fav) R.string.remove_from_favorites else R.string.add_to_favorites),
+                        tint = if (fav) FluentTheme.colors.brandForeground1 else LocalContentColor.current,
+                    )
+                }
             }
         }
+    }) {
         LazyVerticalGrid(
             columns = GridCells.Adaptive(150.dp),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp + barInset()),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topInset(), bottom = 24.dp + barInset()),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            item(key = "head", span = full) {
+            item(key = "\u0000head", span = full) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     InitialAvatar(name, 64)
                     Spacer(Modifier.width(16.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(name, style = FluentTheme.typography.title2, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(
                             S(R.string.albums_4, main.size + guest.size) + countText(tracks),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                         )
                         val src = MainViewModel.PlaySource(MainViewModel.PlaySource.ARTIST, name, vm.artistOrderFor(name)?.keys)
                         PlayShuffleButtons(
@@ -1014,8 +1369,9 @@ private class SortRow(val t: LibTrack, val a: String, val b: String)
 
 @Composable
 private fun SongsPage(vm: MainViewModel) {
-    var sort by rememberSaveable { mutableIntStateOf(0) }
-    val all = remember(vm.albums, sort) {
+    val ss by vm.settings.collectAsState()
+    val (sort, rev) = remember(ss.listSorts) { com.uyatame.ucrt.library.ListSorts.get(ss.listSorts, "songs") }
+    val all = remember(vm.albums, sort, rev) {
         val t = vm.albums.flatMap { it.tracks }
         // 小文字にした鍵は、曲ごとに 1 度だけ作る(比べるたびに lowercase を呼ぶと、曲の多いライブラリで何十万回にもなる)。
         // 同じ鍵の曲は元の順のまま(並べ替えは安定)
@@ -1026,7 +1382,7 @@ private fun SongsPage(vm: MainViewModel) {
                 .sortedWith(compareBy<SortRow>({ it.a }, { it.t.disc }, { it.t.track })).map { it.t }
             3 -> t.sortedByDescending { it.modified }
             else -> t.map { SortRow(it, it.title.lowercase(), "") }.sortedBy { it.a }.map { it.t }
-        }
+        }.let { if (rev) it.asReversed() else it }
     }
     val labels = remember(all, sort) {
         // 日付の書式は 1 つを使い回す(曲ごとに作ると、曲の多いライブラリでは重い)
@@ -1042,16 +1398,20 @@ private fun SongsPage(vm: MainViewModel) {
         listOf(all.firstOrNull()?.let(lab).orEmpty()) + all.map(lab)
     }
     SelectionPool(vm, all)
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("songs"), remember(all) { countText(all) }) { SelectButton(vm) }
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("songs"), remember(all) { countText(all) }) { SelectButton(vm) }
+        }
+    }) {
         Box(Modifier.fillMaxSize()) {
             val st = rememberLazyListState()
-            LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 24.dp, bottom = 24.dp + barInset())) {
-                item(key = "controls") {
+            ResetScrollOn(sort to rev) { st.scrollToItem(0) }
+            LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 24.dp, top = topInset(), bottom = 24.dp + barInset())) {
+                item(key = "\u0000controls") {
                     Column(Modifier.padding(start = 8.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             listOf(S(R.string.title_2), S(R.string.artist), S(R.string.album_2), S(R.string.date_added))
-                                .forEachIndexed { i, l -> FilterChip(sort == i, { sort = i }, label = { Text(l) }) }
+                                .forEachIndexed { i, l -> SortChip(sort == i, rev, l) { vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, "songs", i)) } }
                         }
                         PlayShuffleButtons({ vm.playTracks(all, 0) }, { vm.playTracks(all, 0, shuffle = true) })
                     }
@@ -1076,10 +1436,13 @@ private fun GroupedTracks(vm: MainViewModel, title: String, tracks: List<LibTrac
     }
     val flat = remember(groups) { groups.flatMap { it.second } }
     SelectionPool(vm, flat)
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, title, countText(tracks)) { SelectButton(vm) }
-        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
-            item(key = "controls") {
+    GlassTopFrame({
+        Column {
+            PageTop(vm, title, countText(tracks)) { SelectButton(vm) }
+        }
+    }) {
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
                 PlayShuffleButtons(
                     { vm.playTracks(flat, 0, source = source) }, { vm.playTracks(flat, 0, shuffle = true, source = source) },
                     Modifier.padding(start = 8.dp, bottom = 8.dp),
@@ -1097,10 +1460,10 @@ private fun GroupedTracks(vm: MainViewModel, title: String, tracks: List<LibTrac
                         ArtImage(vm.albumKeyOf(first.uri) ?: first.uri, first.uri, first.coverUri, Modifier.size(40.dp), 6.dp, 40.dp)
                         Spacer(Modifier.width(12.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(first.album, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(first.album, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
-                                artistOf(first), style = MaterialTheme.typography.bodySmall, maxLines = 1,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                artistOf(first), style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                color = FluentTheme.colors.foreground2,
                             )
                         }
                     }
@@ -1118,13 +1481,36 @@ private fun GroupedTracks(vm: MainViewModel, title: String, tracks: List<LibTrac
 
 @Composable
 private fun GenresPage(vm: MainViewModel) {
-    val genres = remember(vm.albums) {
-        vm.albums.flatMap { it.tracks }.groupBy { it.genre }.map { (g, l) -> Triple(g, l.size, l.map { it.album }.distinct().size) }
-            .sortedWith(compareBy({ it.first.isEmpty() }, { it.first.lowercase() }))
-    }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("genres"), S(R.string.genres_2, genres.count { it.first.isNotEmpty() }))
-        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + barInset())) {
+    // (ジャンル, 曲の数, アルバムの数)。アルバムは名前ではなくアルバムごとに数える(同じ名前の別のアルバムを 1 つにしない)
+    val byName = remember(vm.albums) { genreRows(vm.albums) }
+    // 0 = 名前、1 = アルバムの数(多い順)。選んでいるチップをもう一度押すと逆の順。不明のジャンルはいつも最後
+    val ss by vm.settings.collectAsState()
+    val (sort, rev) = remember(ss.listSorts) { com.uyatame.ucrt.library.ListSorts.get(ss.listSorts, "genres") }
+    val genres = remember(byName, sort, rev) { sortGenres(byName, sort, rev) }
+    // ジャンルを選んでプレイリストを作る
+    var makePl by remember { mutableStateOf(false) }
+    if (makePl) GenrePlaylistDialog(vm, genres) { makePl = false }
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("genres"), S(R.string.genres_2, genres.count { it.first.isNotEmpty() })) {
+                IconButton({ makePl = true }, enabled = genres.isNotEmpty()) { Icon(AppIcons.PlaylistAdd, S(R.string.genre_playlist)) }
+            }
+        }
+    }) {
+        val listSt = rememberLazyListState()
+        // 並べ替え・向きを変えたら、一覧の先頭へ戻す
+        ResetScrollOn(sort to rev) { listSt.scrollToItem(0) }
+        LazyColumn(state = listSt, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(S(R.string.name), S(R.string.artist_sort_albums)).forEachIndexed { i, l ->
+                        SortChip(sort == i, rev, l) { vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, "genres", i)) }
+                    }
+                }
+            }
             items(genres, key = { it.first }) { (g, n, al) ->
                 GroupRow(
                     g.ifEmpty { S(R.string.unknown_genre) }, S(R.string.albums_songs, al, n),
@@ -1145,18 +1531,34 @@ private fun GenrePage(vm: MainViewModel, g: String) {
 
 @Composable
 private fun YearsPage(vm: MainViewModel) {
-    val years = remember(vm.albums) {
+    // 並びはアルバムの発売年の設定(古い順・新しい順)に合わせる。右上のチップで切り替え
+    val yearAsc = vm.settings.collectAsState().value.albumYearAsc
+    val years = remember(vm.albums, yearAsc) {
         vm.albums.groupBy { it.year }.map { (y, l) -> Triple(y, l.size, l.sumOf { it.tracks.size }) }
-            .sortedWith(compareBy<Triple<String, Int, Int>> { it.first.isEmpty() }.thenByDescending { it.first })
+            .sortedWith(
+                compareBy<Triple<String, Int, Int>> { it.first.isEmpty() }
+                    .then(if (yearAsc) compareBy { it.first } else compareByDescending { it.first }),
+            )
     }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("years"))
-        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + barInset())) {
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("years")) {
+                SortChip(true, yearAsc, if (yearAsc) S(R.string.year_old_first) else S(R.string.year_new_first)) {
+                    vm.set(Keys.albumYearAsc, !yearAsc)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+    }) {
+        val listSt = rememberLazyListState()
+        // 並べ替え・向きを変えたら、一覧の先頭へ戻す
+        ResetScrollOn(yearAsc) { listSt.scrollToItem(0) }
+        LazyColumn(state = listSt, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topInset(), bottom = 24.dp + barInset())) {
             items(years, key = { it.first }) { (y, n, t) ->
                 GroupRow(
                     y.ifEmpty { S(R.string.unknown_year) }, S(R.string.albums_songs, n, t),
                     { vm.libPush("year:$y") },
-                ) { RoundIcon(Icons.Filled.DateRange) }
+                ) { RoundIcon(FluentIcons.Calendar) }
             }
         }
     }
@@ -1226,46 +1628,51 @@ private fun FolderBrowsePage(vm: MainViewModel, path: String) {
         n
     }
     val parts = path.split('/').filter { it.isNotEmpty() }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, parts.lastOrNull() ?: "/", node?.let { S(R.string.albums_songs, it.albumCount, it.trackCount) }) {
-            // このフォルダの曲をまとめて再生する(子フォルダも含む)
-            val src = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, path)
-            IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = src) } }) {
-                Icon(Icons.Filled.PlayArrow, S(R.string.play_folder))
+    GlassTopFrame({
+        Column {
+            PageTop(vm, parts.lastOrNull() ?: "/", node?.let { S(R.string.albums_songs, it.albumCount, it.trackCount) }) {
+                // このフォルダの曲をまとめて再生する(子フォルダも含む)
+                val src = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, path)
+                IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = src) } }) {
+                    Icon(FluentIcons.Play, S(R.string.play_folder))
+                }
+                IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, shuffle = true, source = src) } }) {
+                    Icon(AppIcons.Shuffle, S(R.string.shuffle_folder))
+                }
+                // この下のアルバムをまとめて一覧にする
+                IconButton({ vm.libPush("folder:$path") }) { Icon(AppIcons.ListView, S(R.string.show_all_albums_in_this)) }
             }
-            IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, shuffle = true, source = src) } }) {
-                Icon(AppIcons.Shuffle, S(R.string.shuffle_folder))
+            // 今いる場所(パンくず)。タップでその階層へ移る
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                parts.forEachIndexed { i, p ->
+                    if (i > 0) Icon(FluentIcons.ChevronRight, null, Modifier.size(16.dp), tint = onGlassSub(FluentTheme.colors.foreground2))
+                    val target = parts.take(i + 1).joinToString("/")
+                    Text(
+                        p, style = FluentTheme.typography.body2Strong,
+                        color = if (i == parts.lastIndex) onGlassText(FluentTheme.colors.foreground1) else onGlassSub(FluentTheme.colors.brandForeground1),
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = i < parts.lastIndex) { vm.libReplaceTop("dir:$target") }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
             }
-            // この下のアルバムをまとめて一覧にする
-            IconButton({ vm.libPush("folder:$path") }) { Icon(AppIcons.ListView, S(R.string.show_all_albums_in_this)) }
         }
-        // 今いる場所(パンくず)。タップでその階層へ移る
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            parts.forEachIndexed { i, p ->
-                if (i > 0) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                val target = parts.take(i + 1).joinToString("/")
-                Text(
-                    p, style = MaterialTheme.typography.labelLarge,
-                    color = if (i == parts.lastIndex) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
-                        .clickable(enabled = i < parts.lastIndex) { vm.libReplaceTop("dir:$target") }
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
-                )
-            }
-        }
+    }) {
         if (node == null) {
-            EmptyState(AppIcons.Folder, S(R.string.folder_not_found), "")
-            return@Column
+            EmptyArea {
+                EmptyState(AppIcons.Folder, S(R.string.folder_not_found), "")
+            }
+            return@GlassTopFrame
         }
         val children = remember(node) { node.children.values.toList() }
         // 見えているアルバムの並び(そのフォルダの直下のアルバム)
         val dirOrder = remember(node, path) { MainViewModel.AlbumOrder("dir:$path", node.albums.map { it.key }) }
         Box(Modifier.fillMaxSize()) {
             val st = rememberLazyListState()
-            LazyColumn(state = st, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + barInset())) {
+            LazyColumn(state = st, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topInset(), bottom = 24.dp + barInset())) {
                 items(children, key = { "f:" + it.path }) { c ->
                     GroupRow(
                         c.name, S(R.string.albums_songs, c.albumCount, c.trackCount),
@@ -1310,11 +1717,17 @@ private fun FoldersPage(vm: MainViewModel) {
     }
     // 見えているアルバムの並び(開いているフォルダの中を、上から順に)
     val folderOrder = remember(rows) { MainViewModel.AlbumOrder("folders", rows.mapNotNull { it.album?.key }.distinct()) }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("folders"))
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("folders")) {
+                // 見せ方の切り替え(エクスプローラーのように、フォルダとファイルを並べる)
+                IconButton({ vm.set(Keys.folderView, 1) }) { Icon(AppIcons.Folder, S(R.string.folder_view_files)) }
+            }
+        }
+    }) {
         Box(Modifier.fillMaxSize()) {
             val st = rememberLazyListState()
-            LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 12.dp, bottom = 24.dp + barInset())) {
+            LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 12.dp, top = topInset(), bottom = 24.dp + barInset())) {
                 // disc1 / disc2 のように分かれたアルバムは複数のフォルダに出るので、入っているフォルダもキーに含める
                 items(rows, key = { r -> r.folder?.let { "f:" + it.path } ?: ("a:" + r.parent + "\u0000" + r.album!!.key) }) { r ->
                     val f = r.folder
@@ -1323,27 +1736,27 @@ private fun FoldersPage(vm: MainViewModel) {
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
                                 .clickable { if (isOpen) open.remove(f.path) else open.add(f.path) }
-                                .padding(start = (r.depth * 20).dp, top = 4.dp, bottom = 4.dp),
+                                .padding(start = folderIndent(r.depth), top = 4.dp, bottom = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Icon(
-                                if (isOpen) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                if (isOpen) FluentIcons.ChevronDown else FluentIcons.ChevronRight,
                                 if (isOpen) S(R.string.collapse) else S(R.string.expand),
-                                Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.size(24.dp), tint = FluentTheme.colors.foreground2,
                             )
                             Spacer(Modifier.width(4.dp))
                             RoundIcon(AppIcons.Folder, 40)
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(f.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(f.name, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(
                                     S(R.string.albums_songs, f.albumCount, f.trackCount),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             // このフォルダの曲を再生する(子フォルダも含む)
                             IconButton({ folderTracks(vm, f.path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, f.path)) } }) {
-                                Icon(Icons.Filled.PlayArrow, S(R.string.play_folder))
+                                Icon(FluentIcons.Play, S(R.string.play_folder))
                             }
                             // このフォルダの中へ入る(エクスプローラーのように、階層を潜っていく)
                             IconButton({ vm.libPush("dir:" + f.path) }) {
@@ -1351,7 +1764,7 @@ private fun FoldersPage(vm: MainViewModel) {
                             }
                         }
                     } else {
-                        Box(Modifier.padding(start = (r.depth * 20 + 20).dp)) { AlbumListRow(vm, r.album!!, order = folderOrder) }
+                        Box(Modifier.padding(start = folderIndent(r.depth + 1))) { AlbumListRow(vm, r.album!!, order = folderOrder) }
                     }
                 }
             }
@@ -1360,30 +1773,36 @@ private fun FoldersPage(vm: MainViewModel) {
     }
 }
 
+/** 階層の字下げ。深くなるほど 1 段を小さくして、名前の幅が無くならないようにする */
+private fun folderIndent(depth: Int): androidx.compose.ui.unit.Dp = (minOf(depth, 4) * 20 + minOf((depth - 4).coerceAtLeast(0) * 6, 48)).dp
+
 @Composable
 private fun FavoritesPage(vm: MainViewModel) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val map = vm.trackMap
-    val sort = vm.settings.collectAsState().value.favSort
+    val favSettings by vm.settings.collectAsState()
+    val sort = favSettings.favSort
+    // 逆の順(並べ替えの横の矢印で切り替える。アプリを開き直しても覚えておく)
+    val rev = remember(favSettings.listSorts) { com.uyatame.ucrt.library.ListSorts.get(favSettings.listSorts, "fav").second }
     // 並べ替え(追加した順・曲名・アーティスト・アルバム)。大文字・小文字は区別しない
-    val songs = remember(vm.store.favTracks, map, sort) {
+    val songs = remember(vm.store.favTracks, map, sort, rev) {
         val l = vm.store.favTracks.mapNotNull { map[it] }
         when (sort) {
             1 -> l.sortedBy { it.title.lowercase() }
             2 -> l.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.disc }, { it.track }))
             3 -> l.sortedWith(compareBy({ it.album.lowercase() }, { it.disc }, { it.track }))
             else -> l
-        }
+        }.let { if (rev) it.asReversed() else it }
     }
     val favYearAsc = vm.settings.collectAsState().value.albumYearAsc
-    val albums = remember(vm.store.favAlbums, vm.albums, sort, favYearAsc) {
+    val albums = remember(vm.store.favAlbums, vm.albums, sort, favYearAsc, rev) {
         val l = vm.store.favAlbums.mapNotNull { k -> vm.albumByKey(k) }
         when (sort) {
             1 -> l.sortedBy { it.title.lowercase() }
             2 -> l.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
             3 -> l.sortedWith(com.uyatame.ucrt.library.albumYearOrder(favYearAsc).thenBy { it.title.lowercase() })
             else -> l
-        }
+        }.let { if (rev) it.asReversed() else it }
     }
     // 見えているアルバムの並び(お気に入りのアルバムを、選んだ並べ替えの順に)
     val favOrder = remember(albums) { MainViewModel.AlbumOrder("favorites", albums.map { it.key }) }
@@ -1399,32 +1818,50 @@ private fun FavoritesPage(vm: MainViewModel) {
         S(R.string.fav_sort_added), S(R.string.fav_sort_title), S(R.string.fav_sort_artist),
         if (tab == 0) S(R.string.fav_sort_album) else S(R.string.fav_sort_year),
     )
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("favorites"))
-        Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            FilterChip(tab == 0, { tab = 0 }, label = { Text(S(R.string.songs_2, songs.size)) })
-            FilterChip(tab == 1, { tab = 1 }, label = { Text(S(R.string.albums_2, albums.size)) })
-            FilterChip(tab == 2, { tab = 2 }, label = { Text(S(R.string.fav_artists_chip, favArtists.size)) })
-            Spacer(Modifier.weight(1f))
-            if (tab != 2) Box {
-                TextButton({ sortMenu = true }) { Text(sortNames[sort]) }
-                DropdownMenu(sortMenu, { sortMenu = false }) {
-                    sortNames.forEachIndexed { i, n ->
-                        DropdownMenuItem(text = { Text(n) }, onClick = { sortMenu = false; vm.set(com.uyatame.ucrt.data.Keys.favSort, i) })
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("favorites"))
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // (狭い画面・大きい文字では、チップだけを横に流せるようにして、並べ替えのボタンが押し出されないようにする)
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(tab == 0, { tab = 0 }, label = { Text(S(R.string.songs_2, songs.size)) })
+                    FilterChip(tab == 1, { tab = 1 }, label = { Text(S(R.string.albums_2, albums.size)) })
+                    FilterChip(tab == 2, { tab = 2 }, label = { Text(S(R.string.fav_artists_chip, favArtists.size)) })
+                }
+                if (tab != 2) Box {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton({ sortMenu = true }) { Text(sortNames[sort.coerceIn(sortNames.indices)]) }
+                        IconButton({ vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.put(vm.settings.value.listSorts, "fav", 0, !rev)) }, Modifier.size(40.dp)) {
+                            Icon(
+                                if (rev) FluentIcons.ChevronUp else FluentIcons.ChevronDown,
+                                S(if (rev) R.string.sort_reversed else R.string.sort_normal), Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                    DropdownMenu(sortMenu, { sortMenu = false }) {
+                        sortNames.forEachIndexed { i, n ->
+                            DropdownMenuItem(text = { Text(n) }, onClick = { sortMenu = false; vm.set(com.uyatame.ucrt.data.Keys.favSort, i) })
+                        }
                     }
                 }
             }
         }
+    }) {
         if (tab == 0) {
             if (songs.isEmpty()) {
-                EmptyState(
-                    Icons.Filled.FavoriteBorder, S(R.string.no_favorite_songs_yet),
-                    S(R.string.add_songs_with_heart_button),
-                )
-                return@Column
+                EmptyArea {
+                    EmptyState(
+                        FluentIcons.HeartOutline, S(R.string.no_favorite_songs_yet),
+                        S(R.string.add_songs_with_heart_button),
+                    )
+                }
+                return@GlassTopFrame
             }
-            LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
-                item(key = "controls") {
+            val favSt = rememberLazyListState()
+            // 並べ替え・向きを変えたら、一覧の先頭へ戻す
+            ResetScrollOn(sort to rev) { favSt.scrollToItem(0) }
+            LazyColumn(state = favSt, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+                item(key = "\u0000controls") {
                     PlayShuffleButtons(
                         { vm.playTracks(songs, 0) }, { vm.playTracks(songs, 0, shuffle = true) },
                         Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -1434,20 +1871,25 @@ private fun FavoritesPage(vm: MainViewModel) {
             }
         } else if (tab == 1) {
             if (albums.isEmpty()) {
-                EmptyState(
-                    Icons.Filled.FavoriteBorder, S(R.string.no_favorite_albums_yet),
-                    S(R.string.add_albums_with_heart_button),
-                )
-                return@Column
+                EmptyArea {
+                    EmptyState(
+                        FluentIcons.HeartOutline, S(R.string.no_favorite_albums_yet),
+                        S(R.string.add_albums_with_heart_button),
+                    )
+                }
+                return@GlassTopFrame
             }
+            val favGridSt = rememberLazyGridState()
+            ResetScrollOn(Triple(sort, rev, favYearAsc)) { favGridSt.scrollToItem(0) }
             LazyVerticalGrid(
+                state = favGridSt,
                 columns = GridCells.Adaptive(150.dp),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp + barInset()),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp + topInset(), bottom = 16.dp + barInset()),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 // お気に入りのアルバムの曲を、まとめて再生・シャッフル再生する
-                item(key = "controls", span = { GridItemSpan(maxLineSpan) }) {
+                item(key = "\u0000controls", span = { GridItemSpan(maxLineSpan) }) {
                     val all = albums.flatMap { it.tracks }
                     PlayShuffleButtons({ vm.playTracks(all, 0) }, { vm.playTracks(all, 0, shuffle = true) })
                 }
@@ -1455,12 +1897,14 @@ private fun FavoritesPage(vm: MainViewModel) {
             }
         } else {
             if (favArtists.isEmpty()) {
-                EmptyState(Icons.Filled.FavoriteBorder, S(R.string.no_favorite_artists_yet), S(R.string.add_artists_with_heart_button))
-                return@Column
+                EmptyArea {
+                    EmptyState(FluentIcons.HeartOutline, S(R.string.no_favorite_artists_yet), S(R.string.add_artists_with_heart_button))
+                }
+                return@GlassTopFrame
             }
-            LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 24.dp + barInset())) {
+            LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp + topInset(), bottom = 24.dp + barInset())) {
                 // お気に入りのアーティストの曲を、まとめて再生・シャッフル再生する
-                item(key = "controls") {
+                item(key = "\u0000controls") {
                     val all = favArtists.flatMap { vm.artistTracks(it.name) }
                     PlayShuffleButtons({ vm.playTracks(all, 0) }, { vm.playTracks(all, 0, shuffle = true) }, Modifier.padding(bottom = 8.dp))
                 }
@@ -1496,6 +1940,7 @@ private fun SoundCheckPage(vm: MainViewModel) {
     }
     if (confirm) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { confirm = false },
             title = { Text(S(R.string.clear_sound_check_title)) },
             text = { Text(S(R.string.clear_sound_check_body)) },
@@ -1503,32 +1948,37 @@ private fun SoundCheckPage(vm: MainViewModel) {
             dismissButton = { TextButton({ confirm = false }) { Text(S(R.string.cancel)) } },
         )
     }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("check"), S(R.string.sound_check_desc)) {
-            if (songs.isNotEmpty()) {
-                // 並べ替え(名前順・アーティスト順。並びは保存され、そのあと掴んで自由に動かせる)
-                Box {
-                    TextButton({ menu = true }) { Text(S(R.string.check_sort)) }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem(text = { Text(S(R.string.fav_sort_title)) }, onClick = {
-                            menu = false
-                            vm.store.sortCheck { u -> map[u]?.title?.lowercase() ?: "" }
-                        })
-                        DropdownMenuItem(text = { Text(S(R.string.fav_sort_artist)) }, onClick = {
-                            menu = false
-                            vm.store.sortCheck { u -> map[u]?.let { (it.artist + "\u0000" + it.title).lowercase() } ?: "" }
-                        })
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("check"), S(R.string.sound_check_desc)) {
+                if (songs.isNotEmpty()) {
+                    // 並べ替え(名前順・アーティスト順。並びは保存され、そのあと掴んで自由に動かせる)
+                    Box {
+                        TextButton({ menu = true }) { Text(S(R.string.check_sort)) }
+                        DropdownMenu(menu, { menu = false }) {
+                            DropdownMenuItem(text = { Text(S(R.string.fav_sort_title)) }, onClick = {
+                                menu = false
+                                vm.store.sortCheck { u -> map[u]?.title?.lowercase() ?: "" }
+                            })
+                            DropdownMenuItem(text = { Text(S(R.string.fav_sort_artist)) }, onClick = {
+                                menu = false
+                                vm.store.sortCheck { u -> map[u]?.let { (it.artist + "\u0000" + it.title).lowercase() } ?: "" }
+                            })
+                        }
                     }
+                    IconButton({ confirm = true }) { Icon(FluentIcons.Delete, S(R.string.clear_sound_check_title)) }
                 }
-                IconButton({ confirm = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_sound_check_title)) }
             }
         }
+    }) {
         if (songs.isEmpty()) {
-            EmptyState(AppIcons.Headphones, S(R.string.no_sound_check_songs_yet), S(R.string.add_sound_check_hint))
-            return@Column
+            EmptyArea {
+                EmptyState(AppIcons.Headphones, S(R.string.no_sound_check_songs_yet), S(R.string.add_sound_check_hint))
+            }
+            return@GlassTopFrame
         }
-        LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
-            item(key = "controls") {
+        LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
                 PlayShuffleButtons(
                     { vm.playTracks(songs, 0) }, { vm.playTracks(songs, 0, shuffle = true) },
                     Modifier.padding(start = 8.dp, top = 8.dp, bottom = 8.dp),
@@ -1549,6 +1999,7 @@ private fun HistoryPage(vm: MainViewModel) {
     var confirm by remember { mutableStateOf(false) }
     if (confirm) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { confirm = false },
             title = { Text(S(R.string.clear_play_history)) },
             text = { Text(S(R.string.this_resets_recently_played_and)) },
@@ -1556,15 +2007,20 @@ private fun HistoryPage(vm: MainViewModel) {
             dismissButton = { TextButton({ confirm = false }) { Text(S(R.string.cancel)) } },
         )
     }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("history"), S(R.string.songs_4, list.size)) {
-            if (list.isNotEmpty()) IconButton({ confirm = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_history)) }
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("history"), S(R.string.songs_4, list.size)) {
+                if (list.isNotEmpty()) IconButton({ confirm = true }) { Icon(FluentIcons.Delete, S(R.string.clear_history)) }
+            }
         }
+    }) {
         if (list.isEmpty()) {
-            EmptyState(AppIcons.History, S(R.string.nothing_played_yet), "")
-            return@Column
+            EmptyArea {
+                EmptyState(AppIcons.History, S(R.string.nothing_played_yet), "")
+            }
+            return@GlassTopFrame
         }
-        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
             itemsIndexed(list, key = { _, p -> p.first.uri }) { i, (t, time) ->
                 TrackRow(
                     vm, t, { vm.playTracks(tracks, i) },
@@ -1587,14 +2043,19 @@ private fun TopPage(vm: MainViewModel) {
             .mapNotNull { e -> map[e.key]?.let { it to e.value } }.take(100)
     }
     val tracks = remember(list) { list.map { it.first } }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("top"))
-        if (list.isEmpty()) {
-            EmptyState(AppIcons.Trending, S(R.string.nothing_played_yet), "")
-            return@Column
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("top"))
         }
-        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
-            item(key = "controls") {
+    }) {
+        if (list.isEmpty()) {
+            EmptyArea {
+                EmptyState(AppIcons.Trending, S(R.string.nothing_played_yet), "")
+            }
+            return@GlassTopFrame
+        }
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
                 PlayShuffleButtons(
                     { vm.playTracks(tracks, 0) }, { vm.playTracks(tracks, 0, shuffle = true) },
                     Modifier.padding(start = 8.dp, bottom = 8.dp),
@@ -1613,6 +2074,7 @@ private fun TopPage(vm: MainViewModel) {
 private fun PlaylistNameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
+        scroll = true,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = { OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(S(R.string.name)) }) },
@@ -1625,26 +2087,70 @@ private fun PlaylistNameDialog(title: String, initial: String, onDismiss: () -> 
 private fun PlaylistsPage(vm: MainViewModel) {
     var creating by remember { mutableStateOf(false) }
     if (creating) PlaylistNameDialog(S(R.string.new_playlist), "", { creating = false }) { vm.createPlaylist(it, emptyList()) }
+    var smart by remember { mutableStateOf(false) }
+    if (smart) SmartPlaylistDialog(vm, null, null) { smart = false }
+    var recommend by remember { mutableStateOf(false) }
+    if (recommend) {
+        // おすすめのプレイリスト(似た曲・ゆったり・アップテンポ・しばらく聞いていないお気に入り)を作る
+        AlertDialog(
+            scroll = true,
+            onDismissRequest = { recommend = false },
+            title = { Text(S(R.string.rec_make)) },
+            text = { Text(S(R.string.rec_make_desc, com.uyatame.ucrt.library.FeatureStore.count)) },
+            confirmButton = { TextButton({ recommend = false; vm.createRecommendedPlaylists() }) { Text(S(R.string.create)) } },
+            dismissButton = {
+                TextButton({ recommend = false; vm.analyzeReplayGain(false) }, enabled = !vm.rgAnalyzing) { Text(S(R.string.rec_analyze)) }
+                TextButton({ recommend = false }) { Text(S(R.string.cancel)) }
+            },
+        )
+    }
     val map = vm.trackMap
     // ほかのアプリのプレイリスト(M3U など)を読み込む
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.importPlaylists(it) }
-    Column(Modifier.fillMaxSize()) {
-        PageTop(vm, tileLabel("playlists")) {
-            IconButton({ importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-scpls", "application/xspf+xml", "application/vnd.ms-wpl", "text/*", "application/octet-stream")) }) {
-                Icon(AppIcons.Download, S(R.string.playlist_import))
+    GlassTopFrame({
+        Column {
+            PageTop(vm, tileLabel("playlists")) {
+                IconButton({ importer.launch(arrayOf("audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl", "audio/x-scpls", "application/xspf+xml", "application/vnd.ms-wpl", "text/*", "application/octet-stream")) }) {
+                    Icon(AppIcons.Download, S(R.string.playlist_import))
+                }
+                IconButton({ recommend = true }, enabled = vm.albums.isNotEmpty()) { Icon(FluentIcons.Star, S(R.string.rec_make)) }
+                IconButton({ smart = true }, enabled = vm.albums.isNotEmpty()) { Icon(FluentIcons.Tune, S(R.string.smart_playlist)) }
+                IconButton({ creating = true }) { Icon(FluentIcons.Add, S(R.string.new_playlist)) }
             }
-            IconButton({ creating = true }) { Icon(Icons.Filled.Add, S(R.string.new_playlist)) }
         }
+    }) {
         if (vm.store.playlists.isEmpty()) {
-            EmptyState(
-                AppIcons.Queue, S(R.string.no_playlists_yet),
-                S(R.string.create_one_from_song_or),
-                S(R.string.new_playlist),
-            ) { creating = true }
-            return@Column
+            EmptyArea {
+                EmptyState(
+                    AppIcons.Queue, S(R.string.no_playlists_yet),
+                    S(R.string.create_one_from_song_or),
+                    S(R.string.new_playlist),
+                ) { creating = true }
+            }
+            return@GlassTopFrame
         }
-        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + barInset())) {
-            items(vm.store.playlists, key = { it.id }) { p ->
+        // 並べ替え(0 = 追加した順、1 = 名前)。選んでいるチップをもう一度押すと逆の順
+        val ss by vm.settings.collectAsState()
+        val (sort, rev) = remember(ss.listSorts) { com.uyatame.ucrt.library.ListSorts.get(ss.listSorts, "playlists") }
+        val shown = remember(vm.store.playlists, sort, rev) {
+            val l = if (sort == 1) vm.store.playlists.map { it to it.name.lowercase() }.sortedBy { it.second }.map { it.first } else vm.store.playlists
+            if (rev) l.asReversed() else l
+        }
+        val listSt = rememberLazyListState()
+        // 並べ替え・向きを変えたら、一覧の先頭へ戻す
+        ResetScrollOn(sort to rev) { listSt.scrollToItem(0) }
+        LazyColumn(state = listSt, contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
+                Row(
+                    Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(S(R.string.fav_sort_added), S(R.string.name)).forEachIndexed { i, l ->
+                        SortChip(sort == i, rev, l) { vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, "playlists", i)) }
+                    }
+                }
+            }
+            items(shown, key = { it.id }) { p ->
                 // 曲の一覧から作るものは、プレイリストかライブラリが変わったときだけ作り直す(行を描き直すたびに作らない)
                 val (first, count) = remember(p.uris, map) {
                     val ts = p.uris.mapNotNull { map[it] }
@@ -1677,9 +2183,15 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
     }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    // スマートプレイリスト: 開いたときに今の記録で作り直す。手で並べ替える・外すことはできない(作り直すと戻るため)
+    val rule = remember(p.rule) { com.uyatame.ucrt.library.SmartRule.fromJson(p.rule) }
+    LaunchedEffect(id) { if (rule != null) vm.refreshSmartPlaylists(id) }
+    var editing by remember { mutableStateOf(false) }
+    if (editing && rule != null) SmartPlaylistDialog(vm, p.id, rule, p.name) { editing = false }
     if (renaming) PlaylistNameDialog(S(R.string.rename), p.name, { renaming = false }) { vm.store.renamePlaylist(p.id, it) }
     if (deleting) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { deleting = false },
             title = { Text(S(R.string.delete_2, p.name)) },
             text = { Text(S(R.string.song_files_wont_be_deleted)) },
@@ -1699,38 +2211,53 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
     }
     // 並べ替えのために選んだ曲(プレイリストの中の位置)。null なら選んでいない
     var picked by remember(id) { mutableStateOf<Set<Int>?>(null) }
-    Column(Modifier.fillMaxSize()) {
-        val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { u -> if (u != null) vm.exportPlaylist(p, u) }
-        PageTop(vm, p.name, countText(tracks)) {
-            IconButton({ picked = if (picked == null) emptySet() else null }) {
-                Icon(Icons.Filled.CheckCircle, S(R.string.playlist_arrange), tint = if (picked != null) MaterialTheme.colorScheme.primary else LocalContentColor.current)
+    GlassTopFrame({
+        Column {
+            val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/x-mpegurl")) { u -> if (u != null) vm.exportPlaylist(p, u) }
+            PageTop(vm, p.name, countText(tracks)) {
+                if (rule != null) {
+                    IconButton({ editing = true }) { Icon(FluentIcons.Tune, S(R.string.smart_edit)) }
+                } else IconButton({ picked = if (picked == null) emptySet() else null }) {
+                    Icon(FluentIcons.CheckmarkCircle, S(R.string.playlist_arrange), tint = if (picked != null) FluentTheme.colors.brandForeground1 else LocalContentColor.current)
+                }
+                IconButton({ exporter.launch(p.name + ".m3u8") }) { Icon(AppIcons.Upload, S(R.string.playlist_export)) }
+                IconButton({ renaming = true }) { Icon(FluentIcons.Edit, S(R.string.rename)) }
+                IconButton({ deleting = true }) { Icon(FluentIcons.Delete, S(R.string.delete)) }
             }
-            IconButton({ exporter.launch(p.name + ".m3u8") }) { Icon(AppIcons.Upload, S(R.string.playlist_export)) }
-            IconButton({ renaming = true }) { Icon(Icons.Filled.Edit, S(R.string.rename)) }
-            IconButton({ deleting = true }) { Icon(Icons.Filled.Delete, S(R.string.delete)) }
-        }
-        // 選んだ曲をまとめて動かす帯
-        picked?.let { sel ->
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                Text(S(R.string.playlist_picked, sel.size), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 8.dp))
-                val on = sel.isNotEmpty()
-                UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -2) }, enabled = on) { Text(S(R.string.move_top)) }
-                UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -1) }, enabled = on) { Text(S(R.string.move_up)) }
-                UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, 1) }, enabled = on) { Text(S(R.string.move_down)) }
-                UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, 2) }, enabled = on) { Text(S(R.string.move_bottom)) }
-                TextButton({ vm.store.removePlaylistItems(id, sel); picked = emptySet() }, enabled = on) { Text(S(R.string.remove_from_playlist_short)) }
-                TextButton({ picked = null }) { Text(S(R.string.done)) }
+            // 選んだ曲をまとめて動かす帯
+            picked?.let { sel ->
+                Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(S(R.string.playlist_picked, sel.size), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(horizontal = 8.dp))
+                    val on = sel.isNotEmpty()
+                    UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -2) }, enabled = on) { Text(S(R.string.move_top)) }
+                    UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, -1) }, enabled = on) { Text(S(R.string.move_up)) }
+                    UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, 1) }, enabled = on) { Text(S(R.string.move_down)) }
+                    UTonalButton({ picked = vm.store.movePlaylistItems(id, sel, 2) }, enabled = on) { Text(S(R.string.move_bottom)) }
+                    TextButton({
+                        val before = vm.store.playlistUris(id)
+                        vm.store.removePlaylistItems(id, sel); picked = emptySet()
+                        if (before != null) vm.actionSnack = ActionSnack.Undo(S(R.string.removed_from_playlist)) { vm.store.restorePlaylist(id, before) }
+                    }, enabled = on) { Text(S(R.string.remove_from_playlist_short)) }
+                    TextButton({ picked = null }) { Text(S(R.string.done)) }
+                }
             }
         }
-        LazyColumn(state = st, contentPadding = PaddingValues(start = 4.dp, end = 8.dp, bottom = 24.dp + barInset())) {
-            item(key = "controls") {
+    }) {
+        LazyColumn(state = st, contentPadding = PaddingValues(start = 4.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "\u0000controls") {
+                if (rule != null) {
+                    Text(
+                        S(R.string.smart_note), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                        modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+                    )
+                }
                 if (tracks.isEmpty()) {
                     Text(
-                        S(R.string.use_add_to_playlist_in),
-                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        if (rule != null) S(R.string.smart_empty) else S(R.string.use_add_to_playlist_in),
+                        style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                         modifier = Modifier.padding(16.dp),
                     )
                 } else {
@@ -1748,12 +2275,12 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
                         if (sel != null) picked = if (pos in sel) sel - pos else sel + pos
                         else vm.playTracks(tracks, i, source = MainViewModel.PlaySource(MainViewModel.PlaySource.PLAYLIST, id))
                     },
-                    modifier = Modifier.reorderItem(reorder, i),
-                    playlist = p.id to pos,
-                    handle = {
-                        if (sel != null) androidx.compose.material3.Checkbox(pos in sel, { picked = if (it) sel + pos else sel - pos })
+                    modifier = if (rule != null) Modifier else Modifier.reorderItem(reorder, i),
+                    playlist = if (rule != null) null else p.id to pos,
+                    handle = if (rule != null) null else ({
+                        if (sel != null) com.uyatame.ucrt.fluent.Checkbox(pos in sel, { picked = if (it) sel + pos else sel - pos })
                         else DragHandle(reorder, i)
-                    },
+                    }),
                 )
             }
         }
@@ -1766,6 +2293,22 @@ private fun PlaylistPage(vm: MainViewModel, id: String) {
 private fun SearchPage(vm: MainViewModel) {
     var q by rememberSaveable { mutableStateOf("") }
     val focus = remember { FocusRequester() }
+    // キーボードの「検索」キーで、キーボードを閉じて結果を見えるようにする
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    // 最近の検索語(検索欄が空のときだけ出す。長押しで消す)
+    val recentRaw = vm.settings.collectAsState().value.recentSearches
+    val recent = remember(recentRaw) { recentRaw.split('\n').filter { it.isNotBlank() } }
+    val rememberQuery: (String) -> Unit = { w ->
+        val t = w.trim()
+        if (t.isNotEmpty()) vm.set(Keys.recentSearches, (listOf(t) + recent.filter { it != t }).take(5).joinToString("\n"))
+    }
+    // 結果が出ていた言葉は、検索を閉じたときに覚えておく
+    val latestQ by rememberUpdatedState(q)
+    // (画面を描き直さない入れ物にする。描くたびに書くので、状態にすると無駄な描き直しになる)
+    val hadResults = remember { booleanArrayOf(false) }
+    // (閉じたときの最近の検索語の一覧で覚える。開いたときの一覧のままだと、途中で消した言葉が戻ってしまう)
+    val saveQuery by rememberUpdatedState(rememberQuery)
+    DisposableEffect(Unit) { onDispose { if (hadResults[0]) saveQuery(latestQ) } }
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     val key = norm(q.trim())
     val albums = vm.albums
@@ -1781,46 +2324,87 @@ private fun SearchPage(vm: MainViewModel) {
     }
     // 探すのは画面のスレッドの外で(曲の多いライブラリでも、文字を打つたびに画面が止まらないように)。
     // 次の文字を打つと、前の検索は取り消される。結果が出るまでは前の結果を出しておく
-    val result by produceState<Triple<List<String>, List<LibAlbum>, List<LibTrack>>?>(null, key, index) {
+    // 「さらに表示」を押した回数(アルバム 30・曲 200 ずつ増やす)。言葉を変えたら最初に戻す
+    var more by remember(key) { mutableIntStateOf(1) }
+    val result by produceState<Triple<List<String>, List<LibAlbum>, List<LibTrack>>?>(null, key, index, more) {
+        // 打っている間は待ち、入力が 0.15 秒止まってから絞り込む(大きなライブラリで、1 文字ごとに全曲を調べない)
+        if (key.isNotEmpty()) kotlinx.coroutines.delay(150)
         value = if (key.isEmpty()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val (ia, ial, isg) = index.value
-            val artists = ia.filter { it.second.contains(key) }.take(10).map { it.first }
-            val al = ial.filter { it.second.contains(key) }.take(30).map { it.first }
-            val songs = isg.filter { it.second.contains(key) }.take(200).map { it.first }
+            // 必要な数が見つかったら、そこで探すのをやめる(全曲を最後まで調べない)
+            val artists = ia.asSequence().filter { it.second.contains(key) }.take(10).map { it.first }.toList()
+            // 1 件多く探して、まだ続きがあるかを知る(続きがあれば「さらに表示」を出す)
+            val al = ial.asSequence().filter { it.second.contains(key) }.take(30 * more + 1).map { it.first }.toList()
+            val songs = isg.asSequence().filter { it.second.contains(key) }.take(200 * more + 1).map { it.first }.toList()
             Triple(artists, al, songs)
         }
     }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
-            OutlinedTextField(
-                q, { q = it }, Modifier.weight(1f).focusRequester(focus),
-                placeholder = { Text(S(R.string.songs_albums_artists)) },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(Icons.Filled.Clear, S(R.string.clear)) } },
-                singleLine = true,
-                shape = themedButtonShape(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { }),
-            )
+    Box(Modifier.fillMaxSize().imePadding()) {
+    GlassTopFrame({
+        Column {
+            val gl = com.uyatame.ucrt.glass.LocalGlass.current.on
+            Row(
+                Modifier.fillMaxWidth().padding(start = if (gl) 16.dp else 4.dp, end = if (gl) 16.dp else 12.dp, top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (gl) 8.dp else 0.dp),
+            ) {
+                GlassLead { IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) } }
+                OutlinedTextField(
+                    q, { q = it }, Modifier.weight(1f).focusRequester(focus),
+                    placeholder = { Text(S(R.string.songs_albums_artists)) },
+                    leadingIcon = { Icon(FluentIcons.Search, null) },
+                    trailingIcon = { if (q.isNotEmpty()) IconButton({ q = "" }) { Icon(FluentIcons.Dismiss, S(R.string.clear)) } },
+                    singleLine = true,
+                    shape = themedButtonShape(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { keyboard?.hide(); rememberQuery(q) }),
+                )
+            }
         }
+    }) {
         val r = result
-        if (r == null) {
-            Text(
-                S(R.string.search_ignores_kana_and_character),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp),
-            )
-            return@Column
+        if (r == null || q.isBlank()) {
+            EmptyArea {
+                Text(
+                    S(R.string.search_ignores_kana_and_character),
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    modifier = Modifier.padding(24.dp),
+                )
+                if (q.isBlank() && recent.isNotEmpty()) {
+                    ListHeading(S(R.string.search_recent), Modifier.padding(start = 16.dp))
+                    recent.forEach { w ->
+                        Row(
+                            Modifier.fillMaxWidth().combinedClickable(
+                                onClick = { q = w },
+                                // 長押しで、その言葉を消す
+                                onLongClick = { vm.set(Keys.recentSearches, recent.filter { it != w }.joinToString("\n")) },
+                                onLongClickLabel = S(R.string.search_recent_remove),
+                            ).padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(AppIcons.History, null, Modifier.size(20.dp), tint = FluentTheme.colors.foreground2)
+                            Spacer(Modifier.width(16.dp))
+                            Text(w, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            return@GlassTopFrame
         }
-        val (artists, al, songs) = r
+        val (artists, alAll, songsAll) = r
+        hadResults[0] = artists.isNotEmpty() || alAll.isNotEmpty() || songsAll.isNotEmpty()
+        // 打ち切ったか(1 件多く探してある)。打ち切ったときは、いちばん下に「さらに表示」を出す
+        val cut = alAll.size > 30 * more || songsAll.size > 200 * more
+        val al = alAll.take(30 * more)
+        val songs = songsAll.take(200 * more)
         if (artists.isEmpty() && al.isEmpty() && songs.isEmpty()) {
-            EmptyState(Icons.Filled.Search, S(R.string.no_results), "")
-            return@Column
+            EmptyArea {
+                EmptyState(FluentIcons.Search, S(R.string.no_results), "")
+            }
+            return@GlassTopFrame
         }
         // 見えているアルバムの並び(検索の結果の順)
         val searchOrder = remember(al) { MainViewModel.AlbumOrder("search", al.map { it.key }) }
-        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp + barInset())) {
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
             if (artists.isNotEmpty()) {
                 item(key = "ah") { ListHeading(S(R.string.artists), Modifier.padding(start = 8.dp)) }
                 items(artists, key = { "a:$it" }) { name ->
@@ -1837,7 +2421,13 @@ private fun SearchPage(vm: MainViewModel) {
                     TrackRow(vm, t, { vm.playTracks(songs, i) }, sub = t.artist + S(R.string.separator) + t.album)
                 }
             }
+            if (cut) {
+                item(key = "more") {
+                    TextButton({ more++ }, Modifier.padding(start = 8.dp, top = 4.dp)) { Text(S(R.string.search_show_more)) }
+                }
+            }
         }
+    }
     }
 }
 
@@ -1854,6 +2444,8 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
     }
     if (lookup) LookupSheet(vm, a) { lookup = false }
     val discs = remember(a) { a.tracks.groupBy { it.disc }.toList().sortedBy { it.first } }
+    // 曲のアルバムの中での位置(行ごとに全曲を比べて探さない)
+    val posOf = remember(a) { HashMap<String, Int>(a.tracks.size * 2).also { m -> a.tracks.forEachIndexed { i, t -> m[t.uri] = i } } }
     SelectionPool(vm, a.tracks)
     val multiDisc = discs.size > 1
     val fav = vm.store.isFavAlbum(a.key)
@@ -1861,42 +2453,77 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
     val favButton: @Composable () -> Unit = {
         IconButton({ vm.toggleFavAlbum(a.key) }) {
             Icon(
-                if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                if (fav) FluentIcons.Heart else FluentIcons.HeartOutline,
                 if (fav) S(R.string.remove_from_favorites) else S(R.string.add_to_favorites),
-                tint = if (fav) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (fav) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
             )
         }
     }
-    val bar: @Composable () -> Unit = {
+    val bar: @Composable () -> Unit = bar@{
+        if (com.uyatame.ucrt.glass.LocalGlass.current.on) {
+            com.uyatame.ucrt.glass.GlassBarRow(
+                a.title, lead = { IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) } },
+            ) {
+                if (vm.tagSaving) {
+                    Text(S(R.string.saving), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(horizontal = 16.dp))
+                } else {
+                    if (land) favButton()
+                    IconButton({ lookup = true; vm.libLookup(a) }) { Icon(FluentIcons.Search, S(R.string.get_track_info)) }
+                    IconButton({ editing = true }) { Icon(FluentIcons.Edit, S(R.string.edit_track_info)) }
+                    IconButton({ vm.showAlbumMenu(a, vm.orderFor(a.key)) }) { Icon(FluentIcons.MoreVertical, S(R.string.more_options)) }
+                }
+            }
+            return@bar
+        }
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ vm.libPop() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+            IconButton({ vm.libPop() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
             Spacer(Modifier.weight(1f))
             if (vm.tagSaving) {
-                Text(S(R.string.saving), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(end = 12.dp))
+                Text(S(R.string.saving), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(end = 12.dp))
             } else {
                 // 横向きでは左の列が狭いので、お気に入りのボタンは上の帯に出す
                 if (land) favButton()
-                IconButton({ lookup = true; vm.libLookup(a) }) { Icon(Icons.Filled.Search, S(R.string.get_track_info)) }
-                IconButton({ editing = true }) { Icon(Icons.Filled.Edit, S(R.string.edit_track_info)) }
-                IconButton({ vm.showAlbumMenu(a, vm.orderFor(a.key)) }) { Icon(Icons.Filled.MoreVert, S(R.string.more_options)) }
+                IconButton({ lookup = true; vm.libLookup(a) }) { Icon(FluentIcons.Search, S(R.string.get_track_info)) }
+                IconButton({ editing = true }) { Icon(FluentIcons.Edit, S(R.string.edit_track_info)) }
+                IconButton({ vm.showAlbumMenu(a, vm.orderFor(a.key)) }) { Icon(FluentIcons.MoreVertical, S(R.string.more_options)) }
             }
         }
     }
+    // 上の地: ジャケットの色を薄く敷く(縦向き)
+    val actx = androidx.compose.ui.platform.LocalContext.current
+    val washColor by androidx.compose.runtime.produceState<Color?>(null, a.key) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val img = ArtLoader.peek(a.key, ArtLoader.bucketOf(96)) ?: ArtLoader.load(actx, a.key, a.first.uri, a.first.coverUri, ArtLoader.bucketOf(96))
+                img?.let { dominantColor(it) }
+            }.getOrNull()
+        }
+    }
+    val dark = FluentTheme.colors.background1.luminance() < 0.5f
+    // ガラスのときは、上の地をジャケットのぼかし(静止画)にする
+    val glassOn = com.uyatame.ucrt.glass.LocalGlass.current.on
+    val headArt by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.key, glassOn) {
+        value = if (!glassOn) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { ArtLoader.peek(a.key, ArtLoader.bucketOf(96)) ?: ArtLoader.load(actx, a.key, a.first.uri, a.first.coverUri, ArtLoader.bucketOf(96)) }.getOrNull()
+        }
+    }
+    val headBlur = com.uyatame.ucrt.glass.rememberArtBlurHeader(headArt)
     val head: @Composable (Modifier) -> Unit = { artMod ->
         Column(Modifier.fillMaxWidth().padding(horizontal = if (land) 16.dp else 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            ArtImage(a.key, a.first.uri, a.first.coverUri, artMod, 16.dp)
+            ArtImage(a.key, a.first.uri, a.first.coverUri, artMod, 6.dp)
             Spacer(Modifier.height(20.dp))
-            Text(a.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+            Text(a.title, fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
             Text(
-                a.artist, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+                a.artist, fontSize = 15.sp, color = FluentTheme.colors.brandForeground1,
                 modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.libPush("artist:" + a.artist) }.padding(horizontal = 6.dp, vertical = 2.dp),
             )
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
-                QualityBadge(Quality.badge(a), Quality.classOf(a))
-                Spacer(Modifier.width(8.dp))
+                val badge = Quality.badge(a)
+                QualityBadge(badge, Quality.classOf(a))
+                if (badge.isNotEmpty()) Spacer(Modifier.width(8.dp))
                 Text(
                     (if (a.year.isNotEmpty()) a.year + S(R.string.separator) else "") + countText(a.tracks),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             Row(Modifier.padding(vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1913,13 +2540,13 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
             if (multiDisc) {
                 item(key = "disc:$disc") {
                     Text(
-                        "Disc $disc", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        "Disc $disc", fontSize = 13.sp, color = FluentTheme.colors.foreground2,
                         fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 24.dp, top = 12.dp, bottom = 4.dp),
                     )
                 }
             }
             items(list, key = { it.uri }) { t ->
-                val i = a.tracks.indexOf(t)
+                val i = posOf[t.uri] ?: 0
                 TrackRow(
                     vm, t, { vm.playAlbum(a, i) }, Modifier.padding(horizontal = 8.dp),
                     number = if (t.track > 0) "${t.track}" else "${i + 1}", showArt = false,
@@ -1932,29 +2559,44 @@ private fun AlbumDetail(vm: MainViewModel, a: LibAlbum) {
         // 横向き: 左にジャケットと操作、右に曲の一覧(それぞれでスクロール)。
         // 左の列は再生・シャッフルのボタンが並ぶ幅(300dp)より狭くしない
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val left = (maxWidth * 0.42f).coerceAtLeast(300.dp)
-            Column(Modifier.fillMaxSize()) {
-                bar()
+            val left = (maxWidth * 0.42f).coerceAtLeast(300.dp).coerceAtMost(maxWidth * 0.6f)
+            GlassTopFrame({ bar() }) {
                 Row(Modifier.fillMaxSize()) {
-                    Box(Modifier.width(left).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 24.dp + barInset())) {
+                    Box(Modifier.width(left).fillMaxHeight().verticalScroll(rememberScrollState()).padding(top = topInset(), bottom = 24.dp + barInset())) {
                         head(Modifier.fillMaxWidth(0.8f).widthIn(max = 360.dp).aspectRatio(1f))
                     }
-                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(end = 8.dp, bottom = 24.dp + barInset()), content = tracks)
+                    LazyColumn(Modifier.weight(1f).fillMaxHeight(), contentPadding = PaddingValues(end = 8.dp, top = topInset(), bottom = 24.dp + barInset()), content = tracks)
                 }
             }
         }
     } else {
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp + barInset())) {
-            item(key = "bar") { bar() }
-            item(key = "head") { head(Modifier.fillMaxWidth(0.66f).aspectRatio(1f)) }
-            tracks()
+        val listSt = rememberLazyListState()
+        // ガラスの上の帯は、スクロールしたら出す(いちばん上では、ジャケットの地の上にボタンだけを置く)
+        val scrolled by remember(listSt) { derivedStateOf { listSt.firstVisibleItemIndex > 0 || listSt.firstVisibleItemScrollOffset > 24 } }
+        GlassTopFrame({ bar() }, inline = true, plate = scrolled) {
+            LazyColumn(Modifier.fillMaxSize(), state = listSt, contentPadding = PaddingValues(bottom = 24.dp + barInset())) {
+                item(key = "top") {
+                    Column(
+                        Modifier.fillMaxWidth().then(
+                            if (headBlur != null) Modifier.artBlurHeader(headBlur, FluentTheme.colors.background1)
+                            else washColor?.let { c ->
+                                Modifier.background(Brush.verticalGradient(listOf(c.copy(alpha = if (dark) 0.40f else 0.26f), Color.Transparent)))
+                            } ?: Modifier,
+                        ),
+                    ) {
+                        if (glassOn) Spacer(Modifier.height(topInset())) else bar()
+                        head(Modifier.size(232.dp))
+                    }
+                }
+                tracks()
+            }
         }
     }
 }
 
 /** 取り込み済みのアルバムの曲情報を編集する画面(画面いっぱい)。詳しい情報と歌詞も書ける(FLAC・MP3・M4A) */
 @Composable
-internal fun EditTagsPage(vm: MainViewModel, a: LibAlbum, onDone: () -> Unit) {
+internal fun EditTagsPage(vm: MainViewModel, a: LibAlbum, focusUri: String? = null, onDone: () -> Unit) {
     val form = remember(a) {
         TagForm(
             a.title, a.artist, a.first.year, a.first.genre,
@@ -1966,8 +2608,8 @@ internal fun EditTagsPage(vm: MainViewModel, a: LibAlbum, onDone: () -> Unit) {
                 )
             },
             numbers = true,
-            trackTotal = maxOf(a.tracks.size, a.tracks.maxOf { it.track }).toString(),
-            discTotal = a.tracks.maxOf { it.disc }.coerceAtLeast(1).toString(),
+            trackTotal = maxOf(a.tracks.size, a.tracks.maxOfOrNull { it.track } ?: 0).toString(),
+            discTotal = (a.tracks.maxOfOrNull { it.disc } ?: 1).coerceAtLeast(1).toString(),
         )
     }
     // 曲ごとの詳しい情報(今の値)を読んでから入力できるようにする。読めなかった曲は書き換えない
@@ -1988,6 +2630,7 @@ internal fun EditTagsPage(vm: MainViewModel, a: LibAlbum, onDone: () -> Unit) {
     val unsupported = a.tracks.count { !TagEditor.supported(it.uri) }
     TagEditorPage(
         S(R.string.edit_track_info), form,
+        focus = if (focusUri == null) -1 else a.tracks.indexOfFirst { it.uri == focusUri },
         onCancel = onDone,
         onSave = {
             val read = extras
@@ -2027,16 +2670,16 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
         LazyColumn(
             Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
-            contentPadding = PaddingValues(bottom = 32.dp + barInset()),
+            contentPadding = PaddingValues(bottom = 32.dp),
         ) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(S(R.string.get_track_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                    Text(S(R.string.get_track_info), style = FluentTheme.typography.title2, modifier = Modifier.weight(1f))
                     TextButton(onDismiss) { Text(S(R.string.close)) }
                 }
                 Text(
                     S(R.string.finds_matching_cds_by_song, n),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
             item {
@@ -2056,17 +2699,16 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
                 )
             }
             item {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ButtonFlow {
                     UTonalButton(search, enabled = !vm.libSearching && (album.isNotBlank() || artist.isNotBlank())) {
-                        Icon(Icons.Filled.Search, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
+                        Icon(FluentIcons.Search, null, Modifier.size(18.dp))
                         Text(S(R.string.search_by_name))
                     }
                     TextButton({ vm.libLookup(a) }, enabled = !vm.libSearching) { Text(S(R.string.match_by_length)) }
                 }
                 if (vm.libSearching || vm.libApplying) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 8.dp))
                 if (vm.libMessage.isNotEmpty()) {
-                    Text(vm.libMessage, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 4.dp))
+                    Text(vm.libMessage, style = FluentTheme.typography.caption1, modifier = Modifier.padding(vertical = 4.dp))
                 }
             }
             items(vm.libCandidates) { c ->
@@ -2077,6 +2719,7 @@ private fun LookupSheet(vm: MainViewModel, a: LibAlbum, onDismiss: () -> Unit) {
     val c = pick
     if (c != null) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { pick = null },
             title = { Text(S(R.string.overwrite_with_these_details)) },
             text = {
@@ -2100,3 +2743,497 @@ private fun folderPath(a: LibAlbum): String = Uri.decode(a.first.folderId).subst
 
 private fun folderName(a: LibAlbum): String = folderPath(a).substringAfterLast('/')
 
+
+// ---------------- 全曲シャッフルに入れない曲 ----------------
+
+/**
+ * 全曲シャッフルに入れない曲とジャンル(ASMR・ポッドキャストなど、曲を聴きたいときに混ざると困るもの)。
+ * ジャンルは押して選ぶ(いくつでも)。曲は、曲の長押し・アルバムのメニュー・曲を選んでまとめて(シャッフルのボタン)から外す
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ShuffleSkipPage(vm: MainViewModel) {
+    val map = vm.trackMap
+    val songs = remember(vm.store.skipTracks, map) { vm.store.skipTracks.mapNotNull { map[it] } }
+    val genres = remember(vm.albums) { genreRows(vm.albums).map { it.first }.filter { it.isNotEmpty() } }
+    val skipG = vm.store.skipGenres.toSet()
+    SelectionPool(vm, songs)
+    GlassTopFrame({
+        Column {
+            PageTop(vm, S(R.string.shuffle_skip_title), S(R.string.shuffle_skip_summary, songs.size, skipG.size)) { SelectButton(vm) }
+        }
+    }) {
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "desc") {
+                Text(
+                    S(R.string.shuffle_skip_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                )
+            }
+            if (genres.isNotEmpty()) {
+                item(key = "gh") { ListHeading(S(R.string.shuffle_skip_genres), Modifier.padding(start = 8.dp)) }
+                item(key = "gs") {
+                    androidx.compose.foundation.layout.FlowRow(
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        for (g in genres) {
+                            val on = g in skipG
+                            FilterChip(on, { vm.store.setSkipGenre(g, !on) }, label = { Text(g) })
+                        }
+                    }
+                }
+            }
+            item(key = "sh") {
+                Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    ListHeading(S(R.string.shuffle_skip_songs, songs.size), Modifier.weight(1f))
+                    if (songs.isNotEmpty()) TextButton({ vm.setShuffleSkip(songs, false) }) { Text(S(R.string.shuffle_skip_clear)) }
+                }
+            }
+            if (songs.isEmpty()) {
+                item(key = "\u0000none") {
+                    Text(
+                        S(R.string.shuffle_skip_none), style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            itemsIndexed(songs, key = { _, t -> t.uri }) { i, t ->
+                TrackRow(vm, t, { vm.playTracks(songs, i) }, sub = t.artist + S(R.string.separator) + t.album)
+            }
+        }
+    }
+}
+
+/**
+ * 重なっている曲(同じ曲名・アーティストで長さもほぼ同じ、別のファイル)。組ごとに、音質のよい順に並べる。
+ * ファイルは消さない(どれを残すかは、長押しのメニューなどで選んでもらう)
+ */
+@Composable
+private fun DuplicatesPage(vm: MainViewModel) {
+    val albums = vm.albums
+    val groups by produceState<List<List<LibTrack>>?>(null, albums) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { com.uyatame.ucrt.library.Duplicates.find(albums.flatMap { it.tracks }) }
+    }
+    val g = groups
+    GlassTopFrame({
+        Column {
+            PageTop(vm, S(R.string.duplicates_title), g?.let { S(R.string.duplicates_summary, it.size, it.sumOf { x -> x.size }) })
+        }
+    }) {
+        LazyColumn(contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+            item(key = "desc") {
+                Text(
+                    S(R.string.duplicates_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp),
+                )
+            }
+            if (g == null) {
+                item(key = "wait") { Text(S(R.string.duplicates_searching), Modifier.padding(16.dp), color = FluentTheme.colors.foreground2) }
+            } else if (g.isEmpty()) {
+                item(key = "\u0000none") { Text(S(R.string.duplicates_none), Modifier.padding(16.dp), color = FluentTheme.colors.foreground2) }
+            }
+            g?.forEachIndexed { gi, list ->
+                item(key = "h$gi") {
+                    ListHeading(list.first().title + S(R.string.separator) + list.first().artist, Modifier.padding(start = 8.dp, top = 8.dp))
+                }
+                itemsIndexed(list, key = { _, t -> "d$gi:" + t.uri }) { i, t ->
+                    TrackRow(
+                        vm, t, { vm.playTracks(list, i) },
+                        // (音質は行の印に出るので、ここはアルバムと場所)
+                        sub = t.album + S(R.string.separator) + trackFolder(t),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 選ぶものの帯(チップを横に並べる。狭い画面では横に動かせる) */
+@Composable
+private fun SmartChoice(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Text(title, style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        options.forEachIndexed { i, l -> FilterChip(selected == i, { onSelect(i) }, label = { Text(l) }) }
+    }
+}
+
+/**
+ * スマートプレイリストを作る・条件を変える(id が null なら新しく作る)。
+ * 音質・再生回数・しばらく聞いていない・最近加わった・ジャンル・年・並べ方・曲数で選ぶ。合う曲の数をその場で見せる
+ */
+@Composable
+private fun SmartPlaylistDialog(vm: MainViewModel, id: String?, initial: com.uyatame.ucrt.library.SmartRule?, initialName: String = "", onDismiss: () -> Unit) {
+    val i0 = initial ?: com.uyatame.ucrt.library.SmartRule()
+    var quality by remember { mutableIntStateOf(i0.quality) }
+    var plays by remember { mutableIntStateOf(i0.plays) }
+    val dayChoices = listOf(0, 7, 30, 90, 365)
+    var notPlayed by remember { mutableIntStateOf(dayChoices.indexOf(i0.notPlayedDays).coerceAtLeast(0)) }
+    var added by remember { mutableIntStateOf(dayChoices.indexOf(i0.addedDays).coerceAtLeast(0)) }
+    var order by remember { mutableIntStateOf(i0.order) }
+    val limitChoices = listOf(0, 25, 50, 100, 250)
+    var limit by remember { mutableIntStateOf(limitChoices.indexOf(i0.limit).coerceAtLeast(0)) }
+    var yearFrom by remember { mutableStateOf(if (i0.yearFrom > 0) i0.yearFrom.toString() else "") }
+    var yearTo by remember { mutableStateOf(if (i0.yearTo > 0) i0.yearTo.toString() else "") }
+    val genres = remember { mutableStateListOf<String>().apply { addAll(i0.genres) } }
+    var showGenres by remember { mutableStateOf(i0.genres.isNotEmpty()) }
+    var name by remember { mutableStateOf(initialName) }
+    var tempo by remember { mutableIntStateOf(i0.tempo) }
+    var tone by remember { mutableIntStateOf(i0.tone) }
+    val rule = com.uyatame.ucrt.library.SmartRule(
+        quality, plays, dayChoices[notPlayed], dayChoices[added], genres.toSet(),
+        yearFrom.toIntOrNull() ?: 0, yearTo.toIntOrNull() ?: 0, order, limitChoices[limit],
+        tempo, tone, i0.seed,
+    )
+    val count = remember(rule, vm.albums, vm.store.counts) { vm.smartTracks(rule).size }
+    val allGenres = remember(vm.albums) { genreRows(vm.albums) }
+    val days = listOf(S(R.string.smart_any), S(R.string.smart_days, 7), S(R.string.smart_days, 30), S(R.string.smart_days, 90), S(R.string.smart_days, 365))
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (id == null) S(R.string.smart_playlist) else S(R.string.smart_edit)) },
+        text = {
+            Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    name, { name = it }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(S(R.string.name)) },
+                )
+                Text(
+                    S(R.string.smart_count, count), style = FluentTheme.typography.caption1,
+                    color = FluentTheme.colors.brandForeground1, modifier = Modifier.padding(top = 6.dp),
+                )
+                SmartChoice(S(R.string.smart_quality), listOf(S(R.string.smart_any), S(R.string.smart_hires), S(R.string.smart_cd), "DSD"), quality) { quality = it }
+                SmartChoice(S(R.string.smart_plays), listOf(S(R.string.smart_any), S(R.string.smart_never), S(R.string.smart_once), S(R.string.smart_often)), plays) { plays = it }
+                SmartChoice(S(R.string.smart_not_played), days, notPlayed) { notPlayed = it }
+                SmartChoice(S(R.string.smart_added), days, added) { added = it }
+                Text(S(R.string.smart_year), style = FluentTheme.typography.body2Strong, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp))
+                Row(verticalAlignment = Alignment.Bottom) {
+                    val digits = { s: String -> s.filter { it.isDigit() }.take(4) }
+                    // (入力欄は横いっぱいに広がろうとするので、半分ずつの枠に入れる)
+                    Box(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            yearFrom, { yearFrom = digits(it) }, Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text(S(R.string.smart_from)) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        )
+                    }
+                    Text("–", Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp))
+                    Box(Modifier.weight(1f)) {
+                        OutlinedTextField(
+                            yearTo, { yearTo = digits(it) }, Modifier.fillMaxWidth(), singleLine = true,
+                            label = { Text(S(R.string.smart_to)) },
+                            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                        )
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(8.dp)).clickable { showGenres = !showGenres }.padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(S(R.string.genres), style = FluentTheme.typography.body2Strong, modifier = Modifier.weight(1f))
+                    Text(
+                        if (genres.isEmpty()) S(R.string.smart_any) else genres.size.toString(),
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    )
+                    Icon(if (showGenres) FluentIcons.ChevronUp else FluentIcons.ChevronDown, null)
+                }
+                if (showGenres) for ((g, n, _) in allGenres) {
+                    val on = g in genres
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                            .clickable { if (on) genres.remove(g) else genres.add(g) }.padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        com.uyatame.ucrt.fluent.Checkbox(on, { if (on) genres.remove(g) else genres.add(g) })
+                        Spacer(Modifier.width(8.dp))
+                        Text(g.ifEmpty { S(R.string.unknown_genre) }, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(S(R.string.songs_4, n), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+                    }
+                }
+                // 曲の特徴(テンポ・音の明るさ)は、解析した曲だけが対象
+                SmartChoice(
+                    S(R.string.smart_tempo),
+                    listOf(S(R.string.smart_any), S(R.string.smart_tempo_slow), S(R.string.smart_tempo_mid), S(R.string.smart_tempo_fast)),
+                    tempo,
+                ) { tempo = it }
+                SmartChoice(S(R.string.smart_tone), listOf(S(R.string.smart_any), S(R.string.smart_tone_calm), S(R.string.smart_tone_bright)), tone) { tone = it }
+                if (tempo != 0 || tone != 0 || order == 4) {
+                    Text(
+                        S(R.string.smart_features_note, com.uyatame.ucrt.library.FeatureStore.count),
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    )
+                }
+                SmartChoice(
+                    S(R.string.smart_order),
+                    listOf(
+                        S(R.string.smart_order_library), S(R.string.smart_order_random), S(R.string.smart_order_plays), S(R.string.smart_order_added),
+                        S(R.string.smart_order_similar),
+                    ),
+                    order,
+                ) { order = it }
+                // 似ている順: もとにする曲(曲のメニューから作ったときはその曲。無ければ、よく聞く曲)
+                if (order == 4) {
+                    val seedTitle = remember(i0.seed, vm.albums) { vm.trackMap[i0.seed]?.title }
+                    Text(
+                        if (seedTitle != null) S(R.string.smart_seed, seedTitle) else S(R.string.smart_seed_plays),
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                    )
+                }
+                SmartChoice(S(R.string.smart_limit), listOf(S(R.string.smart_any)) + limitChoices.drop(1).map { S(R.string.songs_4, it) }, limit) { limit = it }
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val n = name.ifBlank { S(R.string.smart_playlist) }
+                if (id == null) vm.createSmartPlaylist(n, rule)
+                else {
+                    vm.editSmartPlaylist(id, rule)
+                    if (n != initialName) vm.store.renamePlaylist(id, n)
+                }
+                onDismiss()
+            }) { Text(if (id == null) S(R.string.create) else S(R.string.save)) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(S(R.string.cancel)) } },
+    )
+}
+
+/** ジャンルを選んで(いくつでも)、その曲でプレイリストを作る。名前は選んだジャンル(変えられる) */
+@Composable
+private fun GenrePlaylistDialog(vm: MainViewModel, genres: List<Triple<String, Int, Int>>, onDismiss: () -> Unit) {
+    val picked = remember { mutableStateListOf<String>() }
+    var name by remember { mutableStateOf("") }
+    var nameEdited by remember { mutableStateOf(false) }
+    val label: (String) -> String = { g -> g.ifEmpty { S(R.string.unknown_genre) } }
+    // 名前を自分で変えていなければ、選んだジャンルの名前にする
+    val autoName = picked.joinToString(" / ") { label(it) }
+    val shownName = if (nameEdited) name else autoName
+    val count = genres.filter { it.first in picked }.sumOf { it.second }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(S(R.string.genre_playlist)) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    shownName, { name = it; nameEdited = true }, Modifier.fillMaxWidth(), singleLine = true,
+                    label = { Text(S(R.string.name)) },
+                )
+                Text(
+                    S(R.string.genre_playlist_desc, picked.size, count), style = FluentTheme.typography.caption1,
+                    color = FluentTheme.colors.foreground2, modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+                )
+                LazyColumn(Modifier.heightIn(max = 340.dp)) {
+                    items(genres, key = { it.first }) { (g, n, _) ->
+                        val on = g in picked
+                        Row(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                                .clickable { if (on) picked.remove(g) else picked.add(g) }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            com.uyatame.ucrt.fluent.Checkbox(on, { if (on) picked.remove(g) else picked.add(g) })
+                            Spacer(Modifier.width(8.dp))
+                            Text(label(g), Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(S(R.string.songs_4, n), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton({ vm.createGenrePlaylist(shownName.ifBlank { autoName }, picked.toList()); onDismiss() }, enabled = picked.isNotEmpty() && count > 0) {
+                Text(S(R.string.create))
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text(S(R.string.cancel)) } },
+    )
+}
+
+// ---------------- フォルダ(エクスプローラーの見せ方) ----------------
+
+/**
+ * エクスプローラーの見せ方のための、フォルダとファイルの索引。
+ * folders: フォルダ → 直下のフォルダの名前、files: フォルダ → 直下の曲、counts: フォルダ → この下(子フォルダも含む)の曲の数
+ */
+private class FileIndex(
+    val folders: Map<String, List<String>>,
+    val files: Map<String, List<LibTrack>>,
+    val counts: Map<String, Int>,
+)
+
+private fun buildFileIndex(albums: List<LibAlbum>): FileIndex {
+    val folders = HashMap<String, java.util.TreeSet<String>>()
+    val files = HashMap<String, ArrayList<LibTrack>>()
+    val counts = HashMap<String, Int>()
+    for (a in albums) for (t in a.tracks) {
+        val f = trackFolder(t)
+        files.getOrPut(f) { ArrayList() }.add(t)
+        // 根("")から、この曲のフォルダまでの各階層に数え、親子をつなぐ
+        counts[""] = (counts[""] ?: 0) + 1
+        var parent = ""
+        for (p in f.split('/').filter { it.isNotEmpty() }) {
+            val here = if (parent.isEmpty()) p else "$parent/$p"
+            folders.getOrPut(parent) { java.util.TreeSet(com.uyatame.ucrt.network.NaturalOrder) }.add(p)
+            counts[here] = (counts[here] ?: 0) + 1
+            parent = here
+        }
+    }
+    return FileIndex(folders.mapValues { it.value.toList() }, files, counts)
+}
+
+/** 作った索引(同じライブラリなら使い回す。フォルダを 1 つ潜るたびに全曲から作り直さないように。画面の処理からだけ使う) */
+private var fileIndexCache: Pair<List<LibAlbum>, FileIndex>? = null
+
+private fun fileIndexOf(albums: List<LibAlbum>): FileIndex {
+    fileIndexCache?.let { (a, t) -> if (a === albums) return t }
+    return buildFileIndex(albums).also { fileIndexCache = albums to it }
+}
+
+/** 曲のファイル名(CUE シートで分けた曲は、曲名) */
+private fun fileNameOf(t: LibTrack): String =
+    if (com.uyatame.ucrt.library.Cue.isCue(t.uri) || t.startMs > 0) t.title
+    else Uri.decode(t.uri).substringAfterLast('/').substringAfterLast(':').ifEmpty { t.title }
+
+/**
+ * フォルダ(エクスプローラーの見せ方。ZArchiver のような、一般的なファイルの一覧)。
+ * 上に今いる場所(タップでその階層へ)、その下にフォルダ、そのあとに曲のファイルをファイル名で並べる。
+ * フォルダを押すと 1 つ下へ、戻るで 1 つ上へ。ファイルを押すと、このフォルダのファイルを、押したものから順に再生する。
+ * 長押しで曲のメニュー
+ */
+@Composable
+private fun FileExplorerPage(vm: MainViewModel, path: String) {
+    val idx = remember(vm.albums) { fileIndexOf(vm.albums) }
+    val ss by vm.settings.collectAsState()
+    // 並べ替え(0 = 名前、1 = 追加・更新した日、2 = 長さ、3 = 音質)。選んでいるチップをもう一度押すと逆の順
+    val (sort, rev) = remember(ss.listSorts) { com.uyatame.ucrt.library.ListSorts.get(ss.listSorts, "files") }
+    val subs = remember(idx, path, sort, rev) { (idx.folders[path] ?: emptyList()).let { if (rev && sort == 0) it.asReversed() else it } }
+    val files = remember(idx, path, sort, rev) {
+        val l = idx.files[path] ?: emptyList()
+        val sorted = if (sort == 1) l.sortedByDescending { it.modified }
+        else if (sort == 2) l.sortedByDescending { it.durationMs }
+        else if (sort == 3) l.sortedWith(compareByDescending<LibTrack> { it.bits == 1 }.thenByDescending { it.rate }.thenByDescending { it.bits })
+        else l.map { it to fileNameOf(it) }.sortedWith { a, b -> com.uyatame.ucrt.network.NaturalOrder.compare(a.second.lowercase(), b.second.lowercase()) }.map { it.first }
+        if (rev) sorted.asReversed() else sorted
+    }
+    SelectionPool(vm, files)
+    val parts = path.split('/').filter { it.isNotEmpty() }
+    GlassTopFrame({
+        Column {
+            PageTop(vm, parts.lastOrNull() ?: tileLabel("folders"), S(R.string.files_summary, subs.size, files.size)) {
+                // 見せ方の切り替え(今までの見せ方へ)
+                if (path.isEmpty()) {
+                    IconButton({ vm.set(Keys.folderView, 0) }) { Icon(AppIcons.Album, S(R.string.folder_view_albums)) }
+                }
+                SelectButton(vm)
+            }
+            // 今いる場所(パンくず)。タップでその階層へ移る
+            Row(
+                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "/", style = FluentTheme.typography.body2Strong,
+                    color = if (parts.isEmpty()) onGlassText(FluentTheme.colors.foreground1) else onGlassSub(FluentTheme.colors.brandForeground1),
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                        .clickable(enabled = parts.isNotEmpty()) { vm.libReplaceTop("files:") }
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+                parts.forEachIndexed { i, p ->
+                    Icon(FluentIcons.ChevronRight, null, Modifier.size(16.dp), tint = onGlassSub(FluentTheme.colors.foreground2))
+                    val target = parts.take(i + 1).joinToString("/")
+                    Text(
+                        p, style = FluentTheme.typography.body2Strong,
+                        color = if (i == parts.lastIndex) onGlassText(FluentTheme.colors.foreground1) else onGlassSub(FluentTheme.colors.brandForeground1),
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = i < parts.lastIndex) { vm.libReplaceTop("files:$target") }
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                    )
+                }
+            }
+        }
+    }) {
+        Box(Modifier.fillMaxSize()) {
+            val st = rememberLazyListState()
+            ResetScrollOn(sort to rev) { st.scrollToItem(0) }
+            LazyColumn(state = st, contentPadding = PaddingValues(start = 8.dp, end = 8.dp, top = topInset(), bottom = 24.dp + barInset())) {
+                item(key = "\u0000controls") {
+                    Row(
+                        Modifier.horizontalScroll(rememberScrollState()).padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        listOf(S(R.string.name), S(R.string.date_added), S(R.string.files_sort_length), S(R.string.files_sort_quality)).forEachIndexed { i, l ->
+                            SortChip(sort == i, rev, l) { vm.set(Keys.listSorts, com.uyatame.ucrt.library.ListSorts.tap(vm.settings.value.listSorts, "files", i)) }
+                        }
+                        // このフォルダ(子フォルダも含む)をまとめて再生・シャッフル
+                        val src = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, path)
+                        if (idx.counts[path] ?: 0 > 0) {
+                            IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, source = src) } }) {
+                                Icon(FluentIcons.Play, S(R.string.play_folder))
+                            }
+                            IconButton({ folderTracks(vm, path).takeIf { it.isNotEmpty() }?.let { vm.playTracks(it, 0, shuffle = true, source = src) } }) {
+                                Icon(AppIcons.Shuffle, S(R.string.shuffle_folder))
+                            }
+                        }
+                    }
+                }
+                if (subs.isEmpty() && files.isEmpty()) {
+                    item(key = "empty") { EmptyState(AppIcons.Folder, S(R.string.folder_empty), "") }
+                }
+                items(subs, key = { "d:$it" }) { name ->
+                    val child = if (path.isEmpty()) name else "$path/$name"
+                    FileRowLayout(
+                        { RoundIcon(AppIcons.Folder, 40) }, name, S(R.string.songs_4, idx.counts[child] ?: 0), false,
+                        onClick = { vm.libPush("files:$child") }, onLongClick = null,
+                    )
+                }
+                itemsIndexed(files, key = { _, t -> "f:" + t.uri }) { i, t ->
+                    val playing = vm.player.current?.uri?.toString() == t.uri
+                    val selected: Boolean? = if (vm.selecting) vm.isSelected(t.uri) else null
+                    FileRowLayout(
+                        {
+                            if (selected != null) com.uyatame.ucrt.fluent.Checkbox(selected, { vm.toggleSelected(t.uri) })
+                            else RoundIcon(if (playing) AppIcons.Bars else AppIcons.MusicNote, 40)
+                        },
+                        fileNameOf(t),
+                        fmtMs(t.durationMs) + S(R.string.separator) + Quality.badge(t) +
+                            (if (sort == 3 && Quality.detail(t) != Quality.badge(t)) S(R.string.separator) + Quality.detail(t) else ""),
+                        playing,
+                        // (どのフォルダの再生かを渡す。設定の「最後まで再生したら次のリストへ」で、次のフォルダへ進めるように)
+                        onClick = { if (selected != null) vm.toggleSelected(t.uri) else vm.playTracks(files, i, source = MainViewModel.PlaySource(MainViewModel.PlaySource.FOLDER, path)) },
+                        onLongClick = { if (selected != null) vm.toggleSelected(t.uri) else vm.showTrackMenu(t, null) },
+                    )
+                }
+            }
+            ScrollTopButton(remember(st) { derivedStateOf { st.firstVisibleItemIndex > 8 } }.value) { st.scrollToItem(0) }
+        }
+    }
+}
+
+/** エクスプローラーの 1 行(左にアイコン、名前と補足。押す・長押し) */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun FileRowLayout(
+    lead: @Composable () -> Unit,
+    name: String,
+    sub: String,
+    active: Boolean,
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)?,
+) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    Row(
+        Modifier.fillMaxWidth().themedRow(active)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick?.let { f -> { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); f() } })
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) { lead() }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(
+                name, style = FluentTheme.typography.body1, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (active) FontWeight.SemiBold else null,
+                color = if (active) FluentTheme.colors.brandForegroundTint else FluentTheme.colors.foreground1,
+            )
+            Text(sub, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

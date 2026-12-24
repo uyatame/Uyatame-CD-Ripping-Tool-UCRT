@@ -106,9 +106,9 @@ class Lib(private val ctx: Context, private val prefs: Prefs) {
         try {
             val roots = folders()
             val bad = ArrayList<String>()
-            val list = scan(roots.map { File(it) }, if (fresh) emptyList() else all, bad)
+            val list = scan(roots.map { File(it) }, if (fresh) emptyList() else all, bad, all)
             unreadable = bad
-            LibCore.saveCache(cacheFile, list)
+            synchronized(saveLock) { LibCore.saveCache(cacheFile, list) }
             publish(list)
             // 音質チェックの曲から、ライブラリに無くなった曲を外す(メインのスレッドで)。
             // 読めないフォルダ(外した SD カードなど)があるときは、一時的に見えないだけかもしれないので外さない
@@ -128,7 +128,8 @@ class Lib(private val ctx: Context, private val prefs: Prefs) {
 
     private class Found(val file: File, val folder: String, val mod: Long)
 
-    private fun scan(roots: List<File>, old: List<LibTrack>, bad: MutableList<String>): List<LibTrack> {
+    /** previous: 前回の一覧(読めなかったフォルダの曲を残すため。すべて読み直すときも渡す) */
+    private fun scan(roots: List<File>, old: List<LibTrack>, bad: MutableList<String>, previous: List<LibTrack> = old): List<LibTrack> {
         val n = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
         val pool = Executors.newFixedThreadPool(n) { r ->
             Thread {
@@ -198,7 +199,16 @@ class Lib(private val ctx: Context, private val prefs: Prefs) {
                 val key = Uri.fromFile(f.file).toString()
                 read[key] ?: oldMap[key]?.copy(folderId = f.folder, coverUri = covers[f.folder], hidden = false)
             }
-            return if (cues.isEmpty()) tracks else applyCues(tracks, cues)
+            val result = if (cues.isEmpty()) tracks else applyCues(tracks, cues)
+            // 読めなかったフォルダ(外した・まだ準備のできていない SD カードなど)の曲は、前回の一覧のまま残す
+            // (以前は一覧から消えて、そのまま保存されたので、カードが戻っても全曲を読み直すまで出てこなかった)
+            if (bad.isEmpty() || previous.isEmpty()) return result
+            val badRoots = bad.map { File(it).absolutePath.trimEnd('/') + "/" }
+            val have = result.mapTo(HashSet()) { it.uri }
+            val kept = previous.filter { t ->
+                t.uri !in have && (Uri.parse(t.uri).path ?: "").let { p -> badRoots.any { p.startsWith(it) } }
+            }
+            return if (kept.isEmpty()) result else result + kept
         } finally {
             pool.shutdownNow()
         }
@@ -250,11 +260,14 @@ class Lib(private val ctx: Context, private val prefs: Prefs) {
         return tracks.map { if (it.uri in hide) it.copy(hidden = true) else it } + added
     }
 
+    /** 一覧のファイルを、同時に 2 か所から書かない */
+    private val saveLock = Any()
+
     /** 曲を一覧から外す(ファイルを消したあと) */
     fun removeTracks(uris: Collection<String>) {
         val drop = uris.toHashSet()
         val list = all.filter { it.uri !in drop && (it.sheet == null || Cue.fileUri(it.uri) !in drop) }
-        Thread({ LibCore.saveCache(cacheFile, list) }, "ucrt-lib-save").start()
+        Thread({ synchronized(saveLock) { LibCore.saveCache(cacheFile, list) } }, "ucrt-lib-save").start()
         publish(list)
     }
 

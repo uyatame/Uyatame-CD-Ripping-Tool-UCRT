@@ -1,9 +1,8 @@
 package com.uyatame.ucrt
 
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import com.uyatame.ucrt.fluent.DefaultBrandRamp
+import com.uyatame.ucrt.fluent.FluentColors
 import kotlin.math.atan2
 import kotlin.math.cbrt
 import kotlin.math.cos
@@ -12,16 +11,20 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * 選んだ 1 色(テーマの色)から、画面全体の色の組み合わせを作る(ダイナミックカラーを使わないとき)。
- * Material 3 の作り方にならい、色相と鮮やかさはそのままに、明るさ(L*)だけを変えた色を役割ごとに使う
+ * 選んだ 1 色(テーマの色)から、画面全体の色を作る。
+ * Fluent 2 の作り方にならい、テーマの色からブランドの色の 16 段(暗い Color10 〜 明るい Color160)を作り、
+ * 段ごとの明るさは Fluent の標準の青と同じにする(どの色を選んでも、文字が読める明るさの差を保つ)
  */
 object ThemeColors {
-    /** 選べる色の見本(0 は標準の紫) */
+    /** 選べる色の見本(0 は標準の青 = Fluent の Communication Blue) */
     val presets = listOf(
         0, 0xFF3F51B5.toInt(), 0xFF1E88E5.toInt(), 0xFF00897B.toInt(), 0xFF43A047.toInt(),
         0xFFC0CA33.toInt(), 0xFFFFB300.toInt(), 0xFFF4511E.toInt(), 0xFFE53935.toInt(), 0xFFD81B60.toInt(), 0xFF8E24AA.toInt(),
         0xFF6D4C41.toInt(), 0xFF546E7A.toInt(),
     )
+
+    /** 標準のテーマの色(Fluent の Brand Color80) */
+    const val DEFAULT_SEED = 0xFF0F6CBD.toInt()
 
     /** 色相(0〜360)と鮮やかさ(0〜1)から見本の色を作る(明るさは中くらい) */
     fun fromHue(hue: Float, sat: Float): Int = toArgb(55.0, 90.0 * sat, Math.toRadians(hue.toDouble()))
@@ -33,40 +36,86 @@ object ThemeColors {
         return deg.toFloat() to (c / 90.0).coerceIn(0.0, 1.0).toFloat()
     }
 
-    fun scheme(seed: Int, dark: Boolean): ColorScheme {
+    /** Fluent の標準の青の、段ごとの明るさ(L*)と鮮やかさ */
+    private val baseLch by lazy { DefaultBrandRamp.map { lch(argbOf(it)) } }
+
+    /**
+     * テーマの色からブランドの色の 16 段を作る(0 なら Fluent の標準の青そのもの)。
+     * 色相はテーマの色、明るさは標準の青と同じ段、鮮やかさはテーマの色の鮮やかさに合わせて増減する
+     */
+    fun brandRamp(seed: Int): List<Color> {
+        if (seed == 0) return DefaultBrandRamp
         val (_, c0, h) = lch(seed)
-        // 役割ごとの鮮やかさ(主の色は元の色に近く、ほかは控えめに)
-        val pc = c0.coerceAtLeast(30.0)
-        val sc = (c0 / 3).coerceAtMost(16.0)
-        val tc = (c0 / 2).coerceAtMost(24.0).coerceAtLeast(12.0)
-        val th = h + Math.toRadians(60.0)
-        val nc = (c0 / 12).coerceAtMost(4.0)
-        val nvc = (c0 / 6).coerceAtMost(8.0)
-        fun p(t: Int) = Color(toArgb(t.toDouble(), pc, h))
-        fun s(t: Int) = Color(toArgb(t.toDouble(), sc, h))
-        fun t(t: Int) = Color(toArgb(t.toDouble(), tc, th))
-        fun n(t: Int) = Color(toArgb(t.toDouble(), nc, h))
-        fun nv(t: Int) = Color(toArgb(t.toDouble(), nvc, h))
-        return if (!dark) lightColorScheme(
-            primary = p(40), onPrimary = p(100), primaryContainer = p(90), onPrimaryContainer = p(10), inversePrimary = p(80),
-            secondary = s(40), onSecondary = s(100), secondaryContainer = s(90), onSecondaryContainer = s(10),
-            tertiary = t(40), onTertiary = t(100), tertiaryContainer = t(90), onTertiaryContainer = t(10),
-            background = n(98), onBackground = n(10), surface = n(98), onSurface = n(10),
-            surfaceVariant = nv(90), onSurfaceVariant = nv(30), surfaceTint = p(40),
-            inverseSurface = n(20), inverseOnSurface = n(95), outline = nv(50), outlineVariant = nv(80),
-            surfaceBright = n(98), surfaceDim = n(87), surfaceContainerLowest = n(100), surfaceContainerLow = n(96),
-            surfaceContainer = n(94), surfaceContainerHigh = n(92), surfaceContainerHighest = n(90),
-        ) else darkColorScheme(
-            primary = p(80), onPrimary = p(20), primaryContainer = p(30), onPrimaryContainer = p(90), inversePrimary = p(40),
-            secondary = s(80), onSecondary = s(20), secondaryContainer = s(30), onSecondaryContainer = s(90),
-            tertiary = t(80), onTertiary = t(20), tertiaryContainer = t(30), onTertiaryContainer = t(90),
-            background = n(6), onBackground = n(90), surface = n(6), onSurface = n(90),
-            surfaceVariant = nv(30), onSurfaceVariant = nv(80), surfaceTint = p(80),
-            inverseSurface = n(90), inverseOnSurface = n(20), outline = nv(60), outlineVariant = nv(30),
-            surfaceBright = n(24), surfaceDim = n(6), surfaceContainerLowest = n(4), surfaceContainerLow = n(10),
-            surfaceContainer = n(12), surfaceContainerHigh = n(17), surfaceContainerHighest = n(22),
+        val key = baseLch[7].second
+        val scale = (c0 / key).coerceIn(0.0, 2.0)
+        return baseLch.map { (l, c, _) -> Color(toArgb(l, c * scale, h)) }
+    }
+
+    /**
+     * 2 つめの差し色の 16 段(グラフの線・印・リキッドグラスの壁紙など)。
+     * ブランドの色の色相を 60° ずらした色(Fluent の Shared colors のように、ブランドの色と並べて使う)
+     */
+    fun paletteRamp(seed: Int): List<Color> {
+        val base = if (seed == 0) DEFAULT_SEED else seed
+        val (_, c0, h) = lch(base)
+        val key = baseLch[7].second
+        val scale = (c0 / key).coerceIn(0.35, 1.6)
+        val h2 = h + Math.toRadians(60.0)
+        return baseLch.map { (l, c, _) -> Color(toArgb(l, c * scale, h2)) }
+    }
+
+    /** 画面全体の色 */
+    fun colors(seed: Int, dark: Boolean): FluentColors = FluentColors.of(brandRamp(seed), paletteRamp(seed), dark)
+
+    /**
+     * Calm の色。地は真っ白にしない暖かい灰色、面は少し明るく、アクセントは落ち着いた青 1 色、
+     * 金はハイレゾとビットパーフェクトだけ、赤はエラーだけ。
+     * brand: テーマの色・ダイナミックカラーを選んでいるときのブランドの 16 段(null なら Calm の青)
+     */
+    fun calm(dark: Boolean, brand: List<Color>? = null, palette: List<Color>? = null): FluentColors {
+        val base = FluentColors.of(brand ?: DefaultBrandRamp, palette ?: paletteRamp(0), dark)
+        fun c(v: Long) = Color(v)
+        val n = if (!dark) base.copy(
+            background1 = c(0xFFF3F2EF), background1Pressed = c(0xFFE4E2DE), background1Selected = c(0xFFE9E7E3),
+            background2 = c(0xFFFAF9F7), background3 = c(0xFFFAF9F7), background4 = c(0xFFFAF9F7),
+            background5 = c(0xFFE9E7E3), background5Pressed = c(0xFFDEDBD6), background6 = c(0xFFDEDBD6),
+            canvasBackground = c(0xFFF3F2EF), backgroundDisabled = c(0xFFE9E7E3),
+            foreground1 = c(0xFF1E1F22), foreground2 = c(0xFF5D5F64), foreground3 = c(0xFF6E7075), foregroundDisable1 = c(0xFFA9A8A4),
+            stroke1 = c(0xFFDEDBD6), stroke2 = c(0xFFE9E7E3), strokeAccessible = c(0xFF6E7075), strokeDisabled = c(0xFFE9E7E3),
+            dangerBackground1 = c(0xFFF6E7E5), dangerBackground2 = c(0xFFB3453A), dangerForeground1 = c(0xFFB3453A),
+            // 緑・黄は使わない(状態は文字で出す)。Calm では補足の文字色にそろえる
+            successForeground1 = c(0xFF5D5F64), warningForeground1 = c(0xFF5D5F64),
+            gold = c(0xFF7E5F16),
+        ) else base.copy(
+            background1 = c(0xFF17181A), background1Pressed = c(0xFF26272A), background1Selected = c(0xFF2A2B2F),
+            background2 = c(0xFF1F2023), background3 = c(0xFF1F2023), background4 = c(0xFF1F2023),
+            background5 = c(0xFF2A2B2F), background5Pressed = c(0xFF313338), background6 = c(0xFF313338),
+            canvasBackground = c(0xFF17181A), backgroundDisabled = c(0xFF2A2B2F),
+            foreground1 = c(0xFFECEBE8), foreground2 = c(0xFFA7A9AE), foreground3 = c(0xFF909298), foregroundDisable1 = c(0xFF5A5C61),
+            stroke1 = c(0xFF313338), stroke2 = c(0xFF2A2B2F), strokeAccessible = c(0xFF909298), strokeDisabled = c(0xFF2A2B2F),
+            dangerBackground1 = c(0xFF3A2221), dangerBackground2 = c(0xFFE07B70), dangerForeground1 = c(0xFFE07B70),
+            successForeground1 = c(0xFFA7A9AE), warningForeground1 = c(0xFFA7A9AE),
+            gold = c(0xFFD8B460),
+        )
+        if (brand != null) return n
+        // Calm の青(押せる所・選択中だけに使う)
+        return if (!dark) n.copy(
+            brandBackground1 = c(0xFF3D6A99), brandBackground1Pressed = c(0xFF2F5680), brandBackground1Selected = c(0xFF35608C),
+            brandBackgroundTint = c(0xFFE1E8F0), brandBackgroundDisabled = c(0xFFC9D5E2),
+            brandForeground1 = c(0xFF3D6A99), brandForeground1Pressed = c(0xFF2F5680), brandForegroundTint = c(0xFF2F5680),
+            brandForegroundDisabled2 = c(0xFFC9D5E2), brandStroke1 = c(0xFF3D6A99),
+        ) else n.copy(
+            brandBackground1 = c(0xFF8DB1D9), brandBackground1Pressed = c(0xFFA7C3E3), brandBackground1Selected = c(0xFF9BBADE),
+            brandBackgroundTint = c(0xFF243142), brandBackgroundDisabled = c(0xFF2C3A4C),
+            brandForeground1 = c(0xFF8DB1D9), brandForeground1Pressed = c(0xFFA7C3E3), brandForegroundTint = c(0xFFA7C3E3),
+            brandForegroundDisabled2 = c(0xFF2C3A4C), brandStroke1 = c(0xFF8DB1D9),
+            // 濃い青の上の文字は暗い色に(アクセントが明るいため)
+            foregroundOnColor = c(0xFF17181A),
         )
     }
+
+    private fun argbOf(c: Color): Int =
+        (0xFF shl 24) or (Math.round(c.red * 255) shl 16) or (Math.round(c.green * 255) shl 8) or Math.round(c.blue * 255)
 
     // ---- 色の変換(sRGB ⇔ CIE L*a*b* の極座標 LCh) ----
 

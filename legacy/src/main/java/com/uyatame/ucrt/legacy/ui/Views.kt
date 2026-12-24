@@ -76,10 +76,11 @@ fun circle(color: Int): GradientDrawable = GradientDrawable().apply { shape = Gr
 /**
  * 押せる部品の背景(押すと少し暗く・明るくなる。Android 5.0 からは波紋)。base は普段の背景(null なら透明)
  */
-fun pressBg(base: Drawable?, radiusDp: Float, overlay: Int = Pal.alpha(Pal.onSurface, 0.12f), oval: Boolean = false): Drawable {
-    val mask = if (oval) circle(0xFF000000.toInt()) else rounded(0xFF000000.toInt(), radiusDp)
+fun pressBg(base: Drawable?, radiusDp: Float, overlay: Int = Pal.alpha(Pal.onSurface, 0.12f), oval: Boolean = false, radii: FloatArray? = null): Drawable {
+    fun shaped(c: Int) = GradientDrawable().apply { setColor(c); cornerRadii = radii }
+    val mask = if (radii != null) shaped(0xFF000000.toInt()) else if (oval) circle(0xFF000000.toInt()) else rounded(0xFF000000.toInt(), radiusDp)
     if (Build.VERSION.SDK_INT >= 21) return Api21.ripple(overlay, base, mask)
-    val pressed = if (oval) circle(overlay) else rounded(overlay, radiusDp)
+    val pressed = if (radii != null) shaped(overlay) else if (oval) circle(overlay) else rounded(overlay, radiusDp)
     val on = if (base != null) LayerDrawable(arrayOf(base, pressed)) else pressed
     return StateListDrawable().apply {
         addState(intArrayOf(android.R.attr.state_pressed), on)
@@ -88,9 +89,9 @@ fun pressBg(base: Drawable?, radiusDp: Float, overlay: Int = Pal.alpha(Pal.onSur
     }
 }
 
-/** タップできるようにする(背景も押したときの見た目にする) */
-fun View.tap(radiusDp: Float = 12f, base: Drawable? = null, oval: Boolean = false, onClick: () -> Unit): View {
-    bgd(pressBg(base, radiusDp, oval = oval))
+/** タップできるようにする(背景も押したときの見た目にする)。onDark: 暗い地の上(押したときの色を明るくする) */
+fun View.tap(radiusDp: Float = 12f, base: Drawable? = null, oval: Boolean = false, onDark: Boolean = false, onClick: () -> Unit): View {
+    bgd(pressBg(base, radiusDp, if (onDark) 0x33FFFFFF else Pal.alpha(Pal.onSurface, 0.12f), oval))
     isClickable = true
     setOnClickListener { onClick() }
     return this
@@ -180,11 +181,11 @@ fun icon(ctx: Context, d: String, color: Int = Pal.onSurfaceVariant, sizeDp: Int
 fun ImageView.setIcon(d: String, color: Int, sizeDp: Int = 24) = setImageDrawable(IconDrawable(d, color, dp(sizeDp)))
 
 /** アイコンだけのボタン(48dp。押すと丸く光る) */
-fun iconButton(ctx: Context, d: String, desc: String?, color: Int = Pal.onSurfaceVariant, sizeDp: Int = 24, onClick: () -> Unit): ImageView =
+fun iconButton(ctx: Context, d: String, desc: String?, color: Int = Pal.onSurfaceVariant, sizeDp: Int = 24, onDark: Boolean = false, onClick: () -> Unit): ImageView =
     icon(ctx, d, color, sizeDp).apply {
         contentDescription = desc
         minimumWidth = dp(48); minimumHeight = dp(48)
-        tap(oval = true) { onClick() }
+        tap(oval = true, onDark = onDark) { onClick() }
     }
 
 enum class Btn { Filled, Tonal, Outlined, Text, Elevated }
@@ -231,7 +232,7 @@ fun chip(ctx: Context, label: String, selected: Boolean, onClick: () -> Unit): L
         box.add(icon(ctx, Icons.Check, Pal.onSecondaryContainer, 18), w = 18, h = 18, r = 8)
         box.setPadding(dp(8), 0, dp(16), 0)
     } else box.setPadding(dp(16), 0, dp(16), 0)
-    box.add(text(ctx, label, Type.LabelLarge, if (selected) Pal.onSecondaryContainer else Pal.onSurfaceVariant), w = WRAP)
+    box.add(text(ctx, label, Type.LabelLarge, if (selected) Pal.onSecondaryContainer else Glass.sub), w = WRAP)
     box.tap(8f, if (selected) rounded(Pal.secondaryContainer, 8f) else rounded(0, 8f, Pal.outlineVariant, 1f)) { onClick() }
     return box
 }
@@ -248,7 +249,7 @@ fun chipRow(ctx: Context, chips: List<View>): View {
 
 /** カード(本家の Card。少し色の付いた角丸の面) */
 fun card(ctx: Context, color: Int = Pal.containerHighest, radiusDp: Float = 12f): LinearLayout =
-    vbox(ctx).apply { bgd(rounded(color, radiusDp)) }
+    vbox(ctx).apply { bgd(rounded(color, radiusDp)) }.clipRound()
 
 fun divider(ctx: Context, color: Int = Pal.outlineVariant): View = View(ctx).apply { setBackgroundColor(color) }
 
@@ -260,7 +261,7 @@ fun ViewGroup.addDivider(l: Int = 0, r: Int = 0) {
     addView(v, lp)
 }
 
-/** 品質の札(本家の QualityBadge。ハイレゾは金色で塗る) */
+/** 品質の札(本家の QualityBadge。ハイレゾは金の枠と金の文字) */
 fun badge(ctx: Context, s: String, hiRes: Boolean, onDark: Boolean = false): TextView {
     val base = if (onDark) Pal.alpha(0xFFFFFFFF.toInt(), 0.75f) else Pal.onSurfaceVariant
     return TextView(ctx).apply {
@@ -268,8 +269,10 @@ fun badge(ctx: Context, s: String, hiRes: Boolean, onDark: Boolean = false): Tex
         setTextSize(TypedValue.COMPLEX_UNIT_PX, Ui.sp(10f))
         typeface = android.graphics.Typeface.DEFAULT_BOLD
         setSingleLine(true)
-        setTextColor(if (hiRes) Pal.HIRES_INK else base)
-        bgd(if (hiRes) rounded(Pal.HIRES_GOLD, 4f) else rounded(0, 4f, Pal.alpha(base, 0.6f), 0.8f))
+        // ハイレゾは金の枠と金の文字(Calm: 金はハイレゾとビットパーフェクトだけ)
+        val g = if (onDark) Pal.ON_MEDIA_GOLD else Pal.gold
+        setTextColor(if (hiRes) g else base)
+        bgd(if (hiRes) rounded(0, 3f, g, 1.2f) else rounded(0, 3f, Pal.alpha(base, 0.6f), 0.8f))
         setPadding(dp(4), dp(1), dp(4), dp(1))
         includeFontPadding = false
         visibility = if (s.isEmpty()) View.GONE else View.VISIBLE

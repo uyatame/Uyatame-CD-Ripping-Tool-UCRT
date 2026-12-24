@@ -355,7 +355,11 @@ object MbUpload {
                 coverPath = c.path
             }
             val i = Intent(Intent.ACTION_VIEW).setDataAndType(Uri.fromFile(f), "text/html")
-            act.startActivity(i)
+            // Android 7.0 からは、ファイルの場所をそのまま渡すと例外になる(この版は FileProvider を持たない)。
+            // ブラウザーに渡す間だけ、その確かめを外す
+            val old = android.os.StrictMode.getVmPolicy()
+            if (android.os.Build.VERSION.SDK_INT >= 24) android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder().build())
+            try { act.startActivity(i) } finally { android.os.StrictMode.setVmPolicy(old) }
             if (coverPath != null) {
                 val dlg = UDialog(act).title(S(R.string.mb_upload)).message(S(R.string.legacy_mb_cover_saved, coverPath))
                 dlg.close(S(R.string.close))

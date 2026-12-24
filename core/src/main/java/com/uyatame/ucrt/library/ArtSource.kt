@@ -45,7 +45,18 @@ object ArtSource {
             }
         }
         if (bytes == null && coverUri != null) {
-            bytes = ctx.contentResolver.openInputStream(Uri.parse(coverUri))?.use { it.readBytes() }
+            bytes = ctx.contentResolver.openInputStream(Uri.parse(coverUri))?.use { i ->
+                // (壊れた・大きすぎるファイルでメモリを使い切らないように、32 MB まで)
+                val o = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = i.read(buf)
+                    if (n < 0) break
+                    if (o.size() + n > 32 * 1024 * 1024) return@use null
+                    o.write(buf, 0, n)
+                }
+                o.toByteArray()
+            }
         }
         return bytes
     }

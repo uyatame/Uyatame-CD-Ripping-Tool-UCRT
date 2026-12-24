@@ -14,6 +14,9 @@ class NetEntry(
     val modified: Long,
 )
 
+/** サーバーが断った・ファイルが無いなど、接続そのものは壊れていない失敗(つなぎ直さなくてよい) */
+class NetRefused(message: String?, cause: Throwable? = null) : IOException(message, cause)
+
 /** 開いたファイル。位置を指定して読める */
 interface NetFile : Closeable {
     val size: Long

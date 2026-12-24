@@ -104,7 +104,7 @@ object LrcDoc {
 
     /** 普通の文章(時刻なし)を行に分ける(歌詞を貼り付けたとき) */
     fun fromPlain(text: String): List<LrcLine> =
-        text.replace("\r\n", "\n").split('\n').map { it.trim() }.filter { it.isNotEmpty() }.map { LrcLine(newId(), null, it) }
+        text.replace('\r', '\n').split('\n').map { it.trim() }.filter { it.isNotEmpty() }.map { LrcLine(newId(), null, it) }
 
     // ---- 編集の操作(元の一覧は変えず、新しい一覧を返す) ----
 

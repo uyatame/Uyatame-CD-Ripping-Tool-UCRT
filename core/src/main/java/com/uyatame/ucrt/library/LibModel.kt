@@ -113,6 +113,8 @@ object LibCore {
         return list to needsFullRescan
     }
 
+    /** 保存は 1 つずつ(2 つのスレッドが同時に同じ一時ファイルへ書くと、中身が混ざって一覧が壊れるため) */
+    @Synchronized
     fun saveCache(cacheFile: File, list: List<LibTrack>) {
         val a = JSONArray()
         for (t in list) {
@@ -239,7 +241,25 @@ class TagScan(
             raw.use { r0 ->
                 val ins = java.io.BufferedInputStream(r0, 1 shl 16)
                 val head = ByteArray(4)
-                if (readFully(ins, head) != 4 || String(head, Charsets.ISO_8859_1) != "fLaC") return null
+                fun skipAll(n: Long): Boolean {
+                    var left = n
+                    while (left > 0) {
+                        val sk = ins.skip(left)
+                        if (sk > 0) left -= sk
+                        else if (ins.read() < 0) return false
+                        else left--
+                    }
+                    return true
+                }
+                if (readFully(ins, head) != 4) return null
+                // 先頭に ID3v2 が付いた FLAC もある
+                if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
+                    val h = ByteArray(6)
+                    if (readFully(ins, h) != 6) return null
+                    val sz = ((h[2].toLong() and 0x7F) shl 21) or ((h[3].toLong() and 0x7F) shl 14) or ((h[4].toLong() and 0x7F) shl 7) or (h[5].toLong() and 0x7F)
+                    if (!skipAll(sz + (if ((h[1].toInt() and 0x10) != 0) 10 else 0)) || readFully(ins, head) != 4) return null
+                }
+                if ( String(head, Charsets.ISO_8859_1) != "fLaC") return null
                 var rate = 0
                 var bits = 0
                 var samples = 0L
@@ -278,12 +298,7 @@ class TagScan(
                             }
                         }
                     } else {
-                        var left = len.toLong()
-                        while (left > 0) {
-                            val sk = ins.skip(left)
-                            if (sk <= 0) break
-                            left -= sk
-                        }
+                        if (!skipAll(len.toLong())) break
                     }
                     if (last) break
                 }
@@ -378,10 +393,12 @@ class TagScan(
             // MPEG-H 3D Audio(360 Reality Audio など)なら、そう記録する
             if (com.uyatame.ucrt.player.Mp4Probe.isMpegH(entry)) return readTagsRetriever(uri, name, folder, cover, mod).copy(codec = "MPEG-H")
             val t = readTagsRetriever(uri, name, folder, cover, mod)
+            // 中身を判別できなかったときは、そのまま返す(ALAC と誤認しない)
+            if (entry == null) return t
             // AAC: Android はビット数(16 など)を返すことがあり、ALAC と取り違えないよう形式を記録し、ビット数は使わない
-            if (entry != null && entry != "alac") return t.copy(codec = "AAC", bits = 0)
+            if (entry != "alac") return t.copy(codec = "AAC", bits = 0)
             // ALAC: Android 10 より前は周波数・ビット数を教えてくれないので、中身から読む
-            if (entry != "alac" || t.bits > 0) return t.copy(codec = "ALAC")
+            if (t.bits > 0) return t.copy(codec = "ALAC")
             val info = com.uyatame.ucrt.player.BuiltinCodecs.openInput(ctx, uri)?.use { com.uyatame.ucrt.player.BuiltinCodecs.info("alac", it) }
                 ?: return t
             return t.copy(rate = info.rate, bits = info.bits, durationMs = if (t.durationMs > 0) t.durationMs else info.durationMs, codec = "ALAC")

@@ -12,7 +12,8 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /** プレイリスト(曲はファイルの URI で持つ) */
-data class Playlist(val id: String, val name: String, val uris: List<String>)
+/** rule: スマートプレイリストの条件(SmartRule の JSON)。null なら普通のプレイリスト */
+data class Playlist(val id: String, val name: String, val uris: List<String>, val rule: String? = null)
 
 /** 履歴 1 件(最後に再生した時刻) */
 data class PlayRecord(val uri: String, val time: Long)
@@ -72,10 +73,21 @@ class PlayerStore(ctx: Context) {
     /** 曲ごとの再生回数 */
     var counts by mutableStateOf<Map<String, Int>>(emptyMap())
         private set
+    /** 全曲シャッフルに入れない曲(ASMR・ポッドキャストなど。新しく外したものが先頭) */
+    var skipTracks by mutableStateOf<List<String>>(emptyList())
+        private set
+    var skipTrackSet by mutableStateOf<Set<String>>(emptySet())
+        private set
+    /** 全曲シャッフルに入れないジャンル(このジャンルの曲は全部入れない) */
+    var skipGenres by mutableStateOf<List<String>>(emptyList())
+        private set
 
     suspend fun load() {
         val o = withContext(Dispatchers.IO) { readJson(file) } ?: return
-        fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }
+        // 同じものが 2 度入っていても 1 つにする(古い版・書き換えたファイルなど。一覧は曲ごとに 1 行なので、重なると画面が落ちる)
+        fun strings(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }.distinct()
+        // プレイリストは同じ曲を何度入れてもよいので、そのまま読む
+        fun all(a: JSONArray?): List<String> = if (a == null) emptyList() else (0 until a.length()).map { a.optString(it) }.filter { it.isNotEmpty() }
         favTracks = strings(o.optJSONArray("favTracks"))
         favTrackSet = favTracks.toHashSet()
         checkTracks = strings(o.optJSONArray("checkTracks"))
@@ -84,17 +96,20 @@ class PlayerStore(ctx: Context) {
         favAlbumSet = favAlbums.toHashSet()
         favArtists = strings(o.optJSONArray("favArtists"))
         favArtistSet = favArtists.toHashSet()
+        skipTracks = strings(o.optJSONArray("shuffleSkip"))
+        skipTrackSet = skipTracks.toHashSet()
+        skipGenres = o.optJSONArray("shuffleSkipGenres")?.let { a -> (0 until a.length()).map { a.optString(it) }.distinct() } ?: emptyList()
         playlists = o.optJSONArray("playlists")?.let { a ->
             (0 until a.length()).mapNotNull { i ->
                 val p = a.optJSONObject(i) ?: return@mapNotNull null
-                Playlist(p.optString("id"), p.optString("name"), strings(p.optJSONArray("uris")))
+                Playlist(p.optString("id"), p.optString("name"), all(p.optJSONArray("uris")), p.optString("rule").ifEmpty { null })
             }
         } ?: emptyList()
         history = o.optJSONArray("history")?.let { a ->
             (0 until a.length()).mapNotNull { i ->
                 val h = a.optJSONObject(i) ?: return@mapNotNull null
                 PlayRecord(h.optString("u"), h.optLong("t"))
-            }
+            }.distinctBy { it.uri }
         } ?: emptyList()
         counts = o.optJSONObject("counts")?.let { c ->
             val m = HashMap<String, Int>()
@@ -108,6 +123,7 @@ class PlayerStore(ctx: Context) {
         val favTracks: List<String>, val favAlbums: List<String>, val checkTracks: List<String>,
         val favArtists: List<String>,
         val playlists: List<Playlist>, val history: List<PlayRecord>, val counts: Map<String, Int>,
+        val skipTracks: List<String>, val skipGenres: List<String>,
     )
 
     @Volatile private var pending: Snapshot? = null
@@ -118,7 +134,7 @@ class PlayerStore(ctx: Context) {
      * 続けて何度も呼ばれたとき(並べ替えのドラッグなど)は、最後の中身を 1 回だけ書く
      */
     private fun save() {
-        pending = Snapshot(favTracks, favAlbums, checkTracks, favArtists, playlists, history, counts)
+        pending = Snapshot(favTracks, favAlbums, checkTracks, favArtists, playlists, history, counts, skipTracks, skipGenres)
         if (!saveQueued.compareAndSet(false, true)) return
         writer.execute {
             saveQueued.set(false)
@@ -129,10 +145,14 @@ class PlayerStore(ctx: Context) {
             o.put("checkTracks", JSONArray(s.checkTracks))
             o.put("favArtists", JSONArray(s.favArtists))
             o.put("playlists", JSONArray().apply {
-                s.playlists.forEach { p -> put(JSONObject().put("id", p.id).put("name", p.name).put("uris", JSONArray(p.uris))) }
+                s.playlists.forEach { p ->
+                    put(JSONObject().put("id", p.id).put("name", p.name).put("uris", JSONArray(p.uris)).apply { p.rule?.let { put("rule", it) } })
+                }
             })
             o.put("history", JSONArray().apply { s.history.forEach { h -> put(JSONObject().put("u", h.uri).put("t", h.time)) } })
             o.put("counts", JSONObject().apply { s.counts.forEach { (k, v) -> put(k, v) } })
+            o.put("shuffleSkip", JSONArray(s.skipTracks))
+            o.put("shuffleSkipGenres", JSONArray(s.skipGenres))
             writeAtomic(file, o.toString())
         }
     }
@@ -194,12 +214,35 @@ class PlayerStore(ctx: Context) {
     fun isFavAlbum(key: String?) = key != null && key in favAlbumSet
 
     fun setFav(uris: List<String>, on: Boolean) {
-        favTracks = if (on) uris.filter { it !in favTrackSet }.reversed() + favTracks else favTracks.filter { it !in uris }
+        favTracks = if (on) uris.distinct().filter { it !in favTrackSet }.reversed() + favTracks else uris.toHashSet().let { d -> favTracks.filter { it !in d } }
         favTrackSet = favTracks.toHashSet()
         save()
     }
 
     fun toggleFav(uri: String) = setFav(listOf(uri), !isFav(uri))
+
+    // ---------- 全曲シャッフルに入れない曲・ジャンル ----------
+
+    fun isSkip(uri: String?) = uri != null && uri in skipTrackSet
+
+    /** 全曲シャッフルに入れない(on)・入れる(off) */
+    fun setSkip(uris: List<String>, on: Boolean) {
+        skipTracks = if (on) uris.distinct().filter { it !in skipTrackSet }.reversed() + skipTracks else uris.toHashSet().let { d -> skipTracks.filter { it !in d } }
+        skipTrackSet = skipTracks.toHashSet()
+        save()
+    }
+
+    fun restoreSkip(list: List<String>) { skipTracks = list; skipTrackSet = list.toHashSet(); save() }
+
+    fun setSkipGenre(genre: String, on: Boolean) {
+        skipGenres = if (on) (skipGenres.filter { it != genre } + genre) else skipGenres.filter { it != genre }
+        save()
+    }
+
+    // 「元に戻す」: 外す前の並びに戻す
+    fun restoreFavTracks(list: List<String>) { favTracks = list; favTrackSet = list.toHashSet(); save() }
+    fun restoreFavAlbums(list: List<String>) { favAlbums = list; favAlbumSet = list.toHashSet(); save() }
+    fun restoreCheck(list: List<String>) { checkTracks = list; checkTrackSet = list.toHashSet(); save() }
 
     fun toggleFavAlbum(key: String) {
         favAlbums = if (isFavAlbum(key)) favAlbums - key else listOf(key) + favAlbums
@@ -226,7 +269,7 @@ class PlayerStore(ctx: Context) {
     fun isCheck(uri: String?) = uri != null && uri in checkTrackSet
 
     fun setCheck(uris: List<String>, on: Boolean) {
-        checkTracks = if (on) uris.filter { it !in checkTrackSet }.reversed() + checkTracks else checkTracks.filter { it !in uris }
+        checkTracks = if (on) uris.distinct().filter { it !in checkTrackSet }.reversed() + checkTracks else uris.toHashSet().let { d -> checkTracks.filter { it !in d } }
         checkTrackSet = checkTracks.toHashSet()
         save()
     }
@@ -255,7 +298,8 @@ class PlayerStore(ctx: Context) {
         if (library.isEmpty() || checkTracks.isEmpty()) return
         val have = library.toHashSet()
         val byKey = HashMap<String, String>(library.size * 2)
-        for (u in library) byKey.putIfAbsent(docKey(u), u)
+        // (HashMap.putIfAbsent は Android 7.0 からなので使わない)
+        for (u in library) { val k = docKey(u); if (!byKey.containsKey(k)) byKey[k] = u }
         val out = LinkedHashSet<String>()
         for (u in checkTracks) {
             val now = if (u in have) u else byKey[docKey(u)]
@@ -270,11 +314,19 @@ class PlayerStore(ctx: Context) {
 
     // ---------- プレイリスト ----------
 
-    fun createPlaylist(name: String, uris: List<String>): String {
+    fun createPlaylist(name: String, uris: List<String>, rule: String? = null): String {
         val id = System.currentTimeMillis().toString(36) + (0..999).random()
-        playlists = playlists + Playlist(id, name.trim().ifEmpty { "Playlist" }, uris)
+        playlists = playlists + Playlist(id, name.trim().ifEmpty { "Playlist" }, uris, rule)
         save()
         return id
+    }
+
+    /** スマートプレイリストの条件と中身を変える(中身が同じなら保存しない) */
+    fun setSmart(id: String, rule: String, uris: List<String>) {
+        val p = playlists.firstOrNull { it.id == id } ?: return
+        if (p.rule == rule && p.uris == uris) return
+        playlists = playlists.map { if (it.id == id) it.copy(rule = rule, uris = uris) else it }
+        save()
     }
 
     fun renamePlaylist(id: String, name: String) {
@@ -291,6 +343,15 @@ class PlayerStore(ctx: Context) {
         playlists = playlists.map { if (it.id == id) it.copy(uris = it.uris + uris) else it }
         save()
     }
+
+    /** プレイリストの曲を、外す前の並びに戻す(「元に戻す」) */
+    fun restorePlaylist(id: String, uris: List<String>) {
+        playlists = playlists.map { if (it.id == id) it.copy(uris = uris) else it }
+        save()
+    }
+
+    /** そのプレイリストの今の曲(「元に戻す」のために覚えておく) */
+    fun playlistUris(id: String): List<String>? = playlists.firstOrNull { it.id == id }?.uris
 
     fun removeFromPlaylist(id: String, index: Int) {
         playlists = playlists.map { p ->

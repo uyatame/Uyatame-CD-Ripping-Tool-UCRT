@@ -40,6 +40,7 @@ internal class AudioSpecificConfig(
             val i = b.bits(4)
             if (i == 15) {
                 val r = b.bits(24)
+                if (r == 0) throw AacException("AAC: bad sampling rate")
                 return indexOf(r) to r
             }
             if (i >= RATES.size) throw AacException("AAC: bad sampling index $i")

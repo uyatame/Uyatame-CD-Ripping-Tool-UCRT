@@ -1,6 +1,6 @@
 package com.uyatame.ucrt
 
-import androidx.compose.material.icons.filled.Close
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,16 +20,15 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -82,7 +81,6 @@ private fun hasJapanese(s: String) = s.any { it in '぀'..'ヿ' || it in '一'..
  * MusicBrainz に登録する前に、詳しい情報を入力・確認する画面。
  * ここで決めた内容を MusicBrainz の登録画面に入れて開くので、MusicBrainz の画面ではログインと送信だけで済む
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MbSubmitSheet(vm: MainViewModel) {
     val d = vm.mbDraft ?: return
@@ -137,21 +135,22 @@ fun MbSubmitSheet(vm: MainViewModel) {
     var more by remember(d) { mutableStateOf(false) }
     val stepNames = listOf(S(R.string.mb_step_album), S(R.string.mb_step_tracks), S(R.string.mb_step_confirm))
     androidx.compose.ui.window.Dialog(
-        onDismissRequest = { vm.mbDraft = null },
+        // 戻る操作は、途中の手順なら 1 つ前へ(入力した内容を 1 回で失わないように)
+        onDismissRequest = { if (step > 0) step-- else vm.mbDraft = null },
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+        com.uyatame.ucrt.fluent.Surface(Modifier.fillMaxSize(), color = FluentTheme.colors.background1) {
             Column(Modifier.fillMaxSize().systemBarsPadding().imePadding()) {
                 // ---- 上の帯: 閉じる・題名・手順 ----
                 Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    androidx.compose.material3.IconButton({ vm.mbDraft = null }) {
-                        androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Close, S(R.string.close))
+                    com.uyatame.ucrt.fluent.IconButton({ vm.mbDraft = null }) {
+                        com.uyatame.ucrt.fluent.Icon(com.uyatame.ucrt.fluent.FluentIcons.Dismiss, S(R.string.close))
                     }
                     Column(Modifier.weight(1f)) {
-                        Text(S(R.string.mb_upload), style = MaterialTheme.typography.titleLarge)
+                        Text(S(R.string.mb_upload), style = FluentTheme.typography.title2)
                         Text(
                             S(R.string.mb_step_n, step + 1, 3) + " · " + stepNames[step],
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                         )
                     }
                 }
@@ -162,7 +161,7 @@ fun MbSubmitSheet(vm: MainViewModel) {
                 ) {
                     when (step) {
                         0 -> {
-                            Text(S(R.string.mb_sheet_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(S(R.string.mb_sheet_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (coverImage != null) {
                                     Image(coverImage, null, Modifier.size(72.dp).clip(RoundedCornerShape(8.dp)), contentScale = ContentScale.Crop)
@@ -179,16 +178,17 @@ fun MbSubmitSheet(vm: MainViewModel) {
                                     date, { date = it }, Modifier.weight(1f), label = { Text(S(R.string.mb_date)) }, singleLine = true,
                                     placeholder = { Text("2024-03-05") },
                                 )
-                                OutlinedTextField(country, { country = it.take(2) }, Modifier.width(110.dp), label = { Text(S(R.string.mb_country)) }, singleLine = true)
+                                OutlinedTextField(country, { country = it.take(2) }, Modifier.weight(0.6f), label = { Text(S(R.string.mb_country)) }, singleLine = true)
                             }
                             // あまり使わない項目は、開いたときだけ
                             TextButton({ more = !more }) { Text(if (more) S(R.string.mb_less) else S(R.string.mb_more)) }
                             if (more) {
                                 ChipRow(S(R.string.mb_status), STATUSES.map { it.label() }, STATUSES.indexOfFirst { it.value == status }) { status = STATUSES[it].value }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedTextField(label, { label = it }, Modifier.weight(1f), label = { Text(S(R.string.mb_label)) }, singleLine = true)
-                                    OutlinedTextField(catalog, { catalog = it }, Modifier.weight(1f), label = { Text(S(R.string.mb_catalog)) }, singleLine = true)
-                                }
+                                PairFields({ m ->
+                                    OutlinedTextField(label, { label = it }, m, label = { Text(S(R.string.mb_label)) }, singleLine = true)
+                                }, { m ->
+                                    OutlinedTextField(catalog, { catalog = it }, m, label = { Text(S(R.string.mb_catalog)) }, singleLine = true)
+                                })
                                 OutlinedTextField(
                                     barcode, { barcode = it.filter { c -> c.isDigit() }.take(14) }, Modifier.fillMaxWidth(),
                                     label = { Text(S(R.string.mb_barcode)) }, singleLine = true,
@@ -205,16 +205,16 @@ fun MbSubmitSheet(vm: MainViewModel) {
                             }
                         }
                         1 -> {
-                            Text(S(R.string.mb_tracks_desc), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(S(R.string.mb_tracks_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
                             var k = 0
                             d.discs.forEach { disc ->
-                                if (d.discs.size > 1) Text("Disc ${disc.position}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                                if (d.discs.size > 1) Text("Disc ${disc.position}", style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1)
                                 disc.tracks.forEachIndexed { n, t ->
                                     val idx = k++
                                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                         OutlinedTextField(
                                             titles[idx], { titles[idx] = it }, Modifier.fillMaxWidth(), singleLine = true, isError = titles[idx].isBlank(),
-                                            label = { Text("${n + 1}. " + S(R.string.title) + if (t.lengthMs > 0) "（${fmtMs(t.lengthMs)}）" else "") },
+                                            label = { Text("${n + 1}. " + S(R.string.title) + if (t.lengthMs > 0) S(R.string.legacy_paren, fmtMs(t.lengthMs)) else "") },
                                         )
                                         OutlinedTextField(
                                             artists[idx], { artists[idx] = it }, Modifier.fillMaxWidth(), singleLine = true,
@@ -223,7 +223,7 @@ fun MbSubmitSheet(vm: MainViewModel) {
                                         if (t.lyrics != null) {
                                             Text(
                                                 S(R.string.mb_has_lyrics) + if (t.lyrics.synced) S(R.string.mb_synced) else "",
-                                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary,
+                                                style = FluentTheme.typography.caption2, color = FluentTheme.colors.brandForeground1,
                                             )
                                         }
                                     }
@@ -232,18 +232,18 @@ fun MbSubmitSheet(vm: MainViewModel) {
                         }
                         else -> {
                             // ---- 確認 ----
-                            Text(title, style = MaterialTheme.typography.titleMedium)
+                            Text(title, style = FluentTheme.typography.body1Strong)
                             Text(
                                 artist + " · " + S(R.string.mb_n_tracks, titles.size) + (if (date.isNotBlank()) " · $date" else ""),
-                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
                             )
                             HorizontalDivider()
                             if (d.cover != null) SwitchRow(S(R.string.mb_with_cover), S(R.string.mb_with_cover_desc), withCover) { withCover = it }
                             if (lyricsCount > 0) SwitchRow(S(R.string.mb_with_lyrics, lyricsCount), S(R.string.mb_with_lyrics_desc), withLyrics) { withLyrics = it }
                             HorizontalDivider()
-                            Text(S(R.string.mb_next_steps_title), style = MaterialTheme.typography.titleSmall)
-                            Text(S(R.string.mb_next_steps), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (missing) Text(S(R.string.mb_upload_fill_in), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+                            Text(S(R.string.mb_next_steps_title), style = FluentTheme.typography.body2Strong)
+                            Text(S(R.string.mb_next_steps), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+                            if (missing) Text(S(R.string.mb_upload_fill_in), style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
                         }
                     }
                 }
@@ -267,7 +267,7 @@ fun MbSubmitSheet(vm: MainViewModel) {
 @Composable
 private fun ChipRow(title: String, options: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             options.forEachIndexed { i, o -> FilterChip(selected == i, { onSelect(i) }, label = { Text(o) }) }
         }

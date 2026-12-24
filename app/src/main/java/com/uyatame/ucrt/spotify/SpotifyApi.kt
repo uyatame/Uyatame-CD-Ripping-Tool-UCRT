@@ -331,9 +331,9 @@ object SpotifyApi {
 
     /** Web API を呼び、返ってきた本文(空のこともある)を返す */
     private fun send(ctx: Context, method: String, path: String, json: String?): String {
-        var refreshed = false
+        var rejected: String? = null
         for (attempt in 0 until 3) {
-            val token = SpotifyAuth.accessToken(ctx, forceRefresh = refreshed)
+            val token = SpotifyAuth.accessToken(ctx, rejected)
             val c = URL(BASE + path).openConnection() as HttpURLConnection
             c.requestMethod = method
             c.setRequestProperty("Authorization", "Bearer $token")
@@ -357,7 +357,7 @@ object SpotifyApi {
                     .orEmpty().ifEmpty { err.take(200) }
                 when {
                     // トークンの期限切れ: 1 回だけ更新してやり直す
-                    code == 401 && !refreshed -> { refreshed = true; continue }
+                    code == 401 && rejected == null -> { rejected = token; continue }
                     code == 401 -> { SpotifyAuth.logout(ctx); throw SpotifyLoginRequired() }
                     code == 403 -> throw SpotifyForbidden("HTTP 403 $msg".trim())
                     // 混雑: 指示された時間(長すぎるときは 5 秒)待ってやり直す
@@ -382,7 +382,17 @@ object SpotifyApi {
         c.readTimeout = 20000
         try {
             if (c.responseCode !in 200..299) throw IOException("HTTP ${c.responseCode}")
-            return c.inputStream.use { it.readBytes() }
+            return c.inputStream.use { i ->
+                val o = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(1 shl 16)
+                while (true) {
+                    val n = i.read(buf)
+                    if (n < 0) break
+                    if (o.size() + n > 32 * 1024 * 1024) throw IOException("too large")
+                    o.write(buf, 0, n)
+                }
+                o.toByteArray()
+            }
         } finally {
             c.disconnect()
         }

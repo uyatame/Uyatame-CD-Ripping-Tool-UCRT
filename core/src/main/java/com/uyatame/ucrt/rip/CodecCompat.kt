@@ -5,6 +5,7 @@ import android.os.Build
 import java.nio.ByteBuffer
 
 /** MediaCodec の入出力の場所(getInputBuffer・getOutputBuffer は Android 5.0 から。それより前は一覧から取る) */
+@android.annotation.TargetApi(16) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object CodecCompat {
     @Suppress("DEPRECATION")
     fun input(c: MediaCodec, i: Int): ByteBuffer =
@@ -16,6 +17,7 @@ object CodecCompat {
 }
 
 /** Android 5.0 からの MediaCodec の API */
+@android.annotation.TargetApi(21) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Codec21 {
     fun input(c: MediaCodec, i: Int): ByteBuffer = c.getInputBuffer(i)!!
     fun output(c: MediaCodec, i: Int): ByteBuffer = c.getOutputBuffer(i)!!

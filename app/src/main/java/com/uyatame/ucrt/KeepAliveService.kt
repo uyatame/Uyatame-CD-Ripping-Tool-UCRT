@@ -36,6 +36,11 @@ class KeepAliveService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 前に出した通知のボタンが、アプリが終わったあとに押された: することが無いので、「処理中」の通知を出したまま残らないようにする
+        if (intent?.action in PLAY_ACTIONS && MediaBridge.player == null && !MediaBridge.running) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_TOGGLE -> MediaBridge.player?.toggle()
             ACTION_NEXT -> MediaBridge.player?.next()
@@ -87,6 +92,7 @@ class KeepAliveService : Service() {
         const val ACTION_NEXT = "com.uyatame.ucrt.NEXT"
         const val ACTION_PREV = "com.uyatame.ucrt.PREV"
         const val ACTION_QUIT = "com.uyatame.ucrt.QUIT"
+        private val PLAY_ACTIONS = setOf(ACTION_TOGGLE, ACTION_NEXT, ACTION_PREV)
 
         private fun action(ctx: Context, act: String, req: Int): PendingIntent = PendingIntent.getService(
             ctx, req, Intent(ctx, KeepAliveService::class.java).setAction(act),

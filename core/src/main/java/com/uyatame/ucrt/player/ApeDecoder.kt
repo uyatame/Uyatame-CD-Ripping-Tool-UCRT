@@ -189,7 +189,7 @@ internal class ApeDecoder(private val src: RandomInput) : PcmDecoder {
         if (totalFrames <= 0 || blocksPerFrame <= 0 || finalFrameBlocks !in 1..blocksPerFrame || sampleRate <= 0) throw IOException("APE: bad header")
         if (seekCount < totalFrames) throw IOException("APE: seek table too short")
         // 壊れたヘッダーで大きな配列を作らないように(Insane でも 73728 × 16。位置の表はファイルの中にある)
-        if (blocksPerFrame > MAX_BLOCKS_PER_FRAME || totalFrames.toLong() * 4 > src.size) throw IOException("APE: bad header")
+        if (blocksPerFrame > MAX_BLOCKS_PER_FRAME || totalFrames > MAX_FRAMES || totalFrames.toLong() * 4 > src.size) throw IOException("APE: bad header")
         totalSamples = (totalFrames - 1).toLong() * blocksPerFrame + finalFrameBlocks
 
         // 位置の表(32bit。"MAC " より前の部分(ID3v2 など)の長さを足す。
@@ -360,8 +360,8 @@ internal class ApeDecoder(private val src: RandomInput) : PcmDecoder {
         val ks = riceKSum[c] + ((value + 1) / 2) - ((riceKSum[c] + 16) ushr 5)
         riceKSum[c] = ks
         var k = riceK[c]
-        if (Integer.compareUnsigned(ks, K_SUM_MIN_BOUNDARY[k]) < 0) k--
-        else if (k < 31 && Integer.compareUnsigned(ks, K_SUM_MIN_BOUNDARY[k + 1]) >= 0) k++
+        if (ultCompat(ks, K_SUM_MIN_BOUNDARY[k])) k--
+        else if (k < 31 && !ultCompat(ks, K_SUM_MIN_BOUNDARY[k + 1])) k++
         riceK[c] = k
         // 符号付きに戻す
         return if ((value and 1) != 0) (value shr 1) + 1 else -(value shr 1)
@@ -701,6 +701,7 @@ internal class ApeDecoder(private val src: RandomInput) : PcmDecoder {
         private const val CHUNK = 4608
         /** 1 フレームのサンプル数・バイト数の上限(壊れたファイルで大きな配列を作らない) */
         private const val MAX_BLOCKS_PER_FRAME = 73728 * 32
+        private const val MAX_FRAMES = 1 shl 24
         private const val MAX_FRAME_BYTES = 64L shl 20
 
         private const val WINDOW = 512

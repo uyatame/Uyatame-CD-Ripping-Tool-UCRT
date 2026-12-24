@@ -33,9 +33,13 @@ import kotlin.math.roundToInt
 // 設定の画面の部品(本家の Section・SwitchRow・IntSlider・Segmented・ChoiceList・CategoryRow)
 // =====================================================================
 
+/** 設定のまとまりの面(Liquid Glass では角丸 24dp の面。ガラスにはしない) */
+private fun groupCard(ctx: Context): LinearLayout =
+    if (com.uyatame.ucrt.legacy.ui.Glass.on) card(ctx, com.uyatame.ucrt.legacy.ui.Glass.group, 24f) else card(ctx)
+
 /** 見出し付きのカード(中の部品は 12dp ずつ空ける) */
 class Section(ctx: Context, title: String) {
-    val view: LinearLayout = card(ctx)
+    val view: LinearLayout = groupCard(ctx)
     private var first = true
 
     init {
@@ -57,7 +61,7 @@ fun switchRow(ctx: Context, title: String, desc: String?, checked: Boolean, enab
     val sw = SwitchView(ctx, checked, null)
     sw.isEnabled = enabled
     row.add(sw, w = WRAP, h = WRAP)
-    if (enabled) row.tap(8f) { sw.checked = !sw.checked; onChange(sw.checked) } else row.alpha = 0.45f
+    if (enabled) row.tap(8f) { sw.checked = !sw.checked; onChange(sw.checked) } else { row.alpha = 0.45f; sw.alpha = 1f } // (二重に薄くしない)
     return row
 }
 
@@ -83,28 +87,26 @@ fun intSlider(ctx: Context, title: String, value: Int, range: IntRange, label: (
 fun segmented(ctx: Context, title: String?, options: List<String>, selected: Int, enabled: Boolean = true, onSelect: (Int) -> Unit): View {
     val col = vbox(ctx)
     if (title != null) col.add(text(ctx, title, Type.BodyLarge, Pal.onSurface, lines = 0), b = 6)
-    val row = hbox(ctx)
-    options.forEachIndexed { i, o ->
+    val cells = options.mapIndexed { i, o ->
         val sel = i == selected
         val b = hbox(ctx, Gravity.CENTER)
         b.minimumHeight = dp(40)
-        b.setPadding(dp(8), 0, dp(8), 0)
+        b.setPadding(dp(8), dp(4), dp(8), dp(4))
         if (sel) b.add(icon(ctx, Icons.Check, Pal.onSecondaryContainer, 18), w = 18, h = 18, r = 6)
-        b.add(text(ctx, o, Type.LabelLarge, if (sel) Pal.onSecondaryContainer else Pal.onSurface), w = WRAP)
-        // 両端だけ丸い(本家の SegmentedButton と同じ形)
-        val r = dp(20).toFloat()
+        val t = text(ctx, o, Type.LabelLarge, if (sel) Pal.onSecondaryContainer else Pal.onSurface, lines = 2)
+        t.gravity = Gravity.CENTER
+        b.add(t, w = WRAP)
+        if (enabled) { b.isClickable = true; b.setOnClickListener { onSelect(i) } } else b.alpha = 0.45f
+        b
+    }
+    // 外側の角だけ丸い(本家の SegmentedButton と同じ形)。4 つ以上で入りきらなければ 2 段
+    val row = com.uyatame.ucrt.legacy.ui.Segments(ctx, cells) { v, i, radii ->
         val shape = android.graphics.drawable.GradientDrawable().apply {
-            setColor(if (sel) Pal.secondaryContainer else 0)
+            setColor(if (i == selected) Pal.secondaryContainer else 0)
             setStroke(dp(1), Pal.outline)
-            cornerRadii = when {
-                options.size == 1 -> floatArrayOf(r, r, r, r, r, r, r, r)
-                i == 0 -> floatArrayOf(r, r, 0f, 0f, 0f, 0f, r, r)
-                i == options.lastIndex -> floatArrayOf(0f, 0f, r, r, r, r, 0f, 0f)
-                else -> floatArrayOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
-            }
+            cornerRadii = radii
         }
-        if (enabled) b.tap(0f, shape) { onSelect(i) } else { b.bgd(shape); b.alpha = 0.45f }
-        row.add(b, w = 0, weight = 1f, l = if (i > 0) -1 else 0)
+        v.bgd(if (enabled) com.uyatame.ucrt.legacy.ui.pressBg(shape, 0f, radii = radii) else shape)
     }
     col.add(row)
     return col
@@ -154,7 +156,7 @@ fun categoryRow(ctx: Context, d: String, title: String, summary: String, onClick
     col.add(text(ctx, summary, Type.BodyMedium, Pal.onSurfaceVariant, lines = 2))
     row.add(col, w = 0, weight = 1f)
     row.add(icon(ctx, Icons.ArrowRight, Pal.onSurfaceVariant), w = 24, h = 24)
-    row.tap(0f) { onClick() }
+    row.tap(com.uyatame.ucrt.legacy.ui.rowRadius(if (com.uyatame.ucrt.legacy.ui.Glass.on) 24f else 12f)) { onClick() }
     return row
 }
 
@@ -169,7 +171,7 @@ fun note(ctx: Context, s: String, color: Int = Pal.onSurfaceVariant): TextView =
 
 /** カードに行を区切り線で並べる */
 fun cardOf(ctx: Context, rows: List<View>): View {
-    val c = card(ctx)
+    val c = groupCard(ctx)
     rows.forEachIndexed { i, r ->
         if (i > 0) c.addDivider()
         c.add(r)

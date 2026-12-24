@@ -38,11 +38,13 @@ object UsbCompat {
 }
 
 /** Android 4.3 からの USB の API */
+@android.annotation.TargetApi(18) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Usb18 {
     fun bulk(c: UsbDeviceConnection, ep: UsbEndpoint, buf: ByteArray, off: Int, len: Int, timeout: Int): Int = c.bulkTransfer(ep, buf, off, len, timeout)
 }
 
 /** Android 5.0 からの USB の API */
+@android.annotation.TargetApi(21) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Usb21 {
     fun product(d: UsbDevice): String? = d.productName
     fun manufacturer(d: UsbDevice): String? = d.manufacturerName

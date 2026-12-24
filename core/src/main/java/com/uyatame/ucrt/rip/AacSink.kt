@@ -9,6 +9,7 @@ import android.media.MediaMuxer
  * Android OS内蔵のAACエンコーダ(MediaCodec)でm4aを書き出す。
  * コーデック本体はOS側の機能を利用し、アプリには同梱しない。
  */
+@android.annotation.TargetApi(18) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 class AacSink(path: String, bitrate: Int) : AudioSink {
     private val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
     // 作れなかったときは、先に作ったエンコーダーを解放する(放っておくと OS のコーデックが使えるまま残る)
@@ -71,6 +72,7 @@ class AacSink(path: String, bitrate: Int) : AudioSink {
             when {
                 i == MediaCodec.INFO_TRY_AGAIN_LATER -> return
                 i == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    if (started) continue // (2 回知らせてくる端末がある。足し直すと例外になる)
                     track = muxer.addTrack(codec.outputFormat)
                     muxer.start()
                     started = true

@@ -19,7 +19,7 @@ echo "sdk.dir=$HOME/android-sdk" > local.properties   # Android SDK（platform 3
 gradle assembleRelease --no-daemon
 ```
 
-2回目以降は `tools/termux-build.sh` で、ソースの更新、ビルド、ダウンロードフォルダへのAPKのコピーをまとめて実行できます。次のエイリアスを登録しておくと、`ucrt` と入力するだけでビルドできます。
+2回目以降は `tools/termux-build.sh` で、ソースの更新、ビルド、ダウンロードフォルダーへのAPKのコピーをまとめて実行できます。次のエイリアスを登録しておくと、`ucrt` と入力するだけでビルドできます。
 
 ```bash
 echo "alias ucrt='bash ~/UyatameCdRipper/tools/termux-build.sh'" >> ~/.bashrc && source ~/.bashrc
@@ -38,6 +38,8 @@ pushとプルリクエストのたびに、GitHub Actionsでテストとビル�
 ## 署名
 
 プロジェクトのルートに `keystore.properties` を置くと、その鍵でリリースビルドに署名します。ファイルがない場合はデバッグ鍵で署名します。`keystore.properties` と鍵ファイルはコミットしないでください。
+
+デバッグ版は、リポジトリに入っている共通のデバッグ鍵（`keystores/debug.keystore`、パスワードは `android`）で署名します。どこでビルドしても同じ署名になるので、ほかの環境でビルドしたデバッグ版の上にそのまま上書きでインストールできます。この鍵は公開用ではありません。
 
 ```properties
 storeFile=/path/to/ucrt-release.jks

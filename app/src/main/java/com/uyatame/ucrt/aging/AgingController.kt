@@ -152,11 +152,15 @@ object Aging {
         p.externalBusyNotice = { S(R.string.aging_player_busy) }
         active = true
         saved = null
+        val startResting = clock?.resting == true
         if (src.generated) {
             uris = emptyList()
             // 鳴っている曲を止めて、出力を手放してもらう(再生リストと位置は残る)
             p.yieldOutput()
-            gen = GenThread(app, src, p).also { it.start() }
+            gen = GenThread(app, src, p).also {
+                it.audioPaused = startResting
+                it.start()
+            }
         } else {
             val list = items!!
             uris = list.mapNotNull { it.uri?.toString() }
@@ -169,6 +173,7 @@ object Aging {
             agingIds = list.map { it.id }.toHashSet()
             p.playFiles(list, 0)
             p.setModes(1, false)
+            if (startResting) p.pause()
         }
         // イヤホンを抜いたなど(端末のスピーカーに切り替わる): 作った音は一時停止する(ライブラリの曲は、再生のほうで止まる)
         if (src.generated && noisy == null) {
@@ -419,7 +424,7 @@ object Aging {
                 .build()
             // 出力先が受け付ける、いちばん高い周波数(192 kHz まで)で鳴らす(ハイレゾ帯域まで出せるように)。
             // イコライザーは掛けない(音量は掛ける)
-            var out: PcmOut? = null
+            var out: AudioOutput? = null
             for (r in rates()) {
                 if (stopFlag) return
                 out = runCatching { AudioOutput(ctx, attrs, r, 2, 32, noEq = true) }.getOrNull()
@@ -453,7 +458,10 @@ object Aging {
                     bb.asFloatBuffer().put(f, 0, frames * 2)
                     bb.position(0)
                     bb.limit(frames * 8)
-                    o.write(bb, AFormat.ENCODING_PCM_FLOAT) { stopFlag || audioPaused }
+                    // USB DAC を抜いたとき、書き込みは止められるまで待ち続けるので、ここで気づいて終える(音が出ないまま時間だけが進まないように)
+                    val gone = { o.usbDirect && !com.uyatame.ucrt.player.usb.UsbDac.streaming }
+                    o.write(bb, AFormat.ENCODING_PCM_FLOAT) { stopFlag || audioPaused || gone() }
+                    if (!stopFlag && !audioPaused && gone()) { failed = true; break }
                     sounding = !audioPaused && !stopFlag
                 }
             } catch (e: Exception) {

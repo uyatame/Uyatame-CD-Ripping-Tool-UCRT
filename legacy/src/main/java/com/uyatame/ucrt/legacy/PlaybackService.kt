@@ -23,6 +23,8 @@ import com.uyatame.ucrt.legacy.compat.Api26
 class PlaybackService : Service() {
     private val noisy = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
+            // USB DAC に直接出しているとき・DAC を確保した直後は、Android から見た出力先が変わっただけなので止めない(本家と同じ)
+            if (UsbAudio.inUse || android.os.SystemClock.elapsedRealtime() < com.uyatame.ucrt.legacy.usb.UsbDac.ignoreNoisyUntil) return
             LegacyApp.app.player.pause()
         }
     }
@@ -31,6 +33,7 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        live = this
         com.uyatame.ucrt.legacy.compat.Receivers.register(this, noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
     }
 
@@ -43,12 +46,15 @@ class PlaybackService : Service() {
         }
         val t = p.current
         if (t == null) {
+            if (Build.VERSION.SDK_INT >= 26) startForeground(ID, notification(S(R.string.app_name), "", false))
             stopForegroundCompat(true)
             stopSelf()
             return START_NOT_STICKY
         }
         val n = notification(t.title, t.artist, p.isPlaying)
         if (p.isPlaying) startForeground(ID, n) else {
+            // Android 8 からは startForegroundService で起動されることがあるため、先に startForeground してから外す
+            if (Build.VERSION.SDK_INT >= 26) startForeground(ID, n)
             // 一時停止中は通知を残したまま、前面のサービスはやめる(消せるように)
             stopForegroundCompat(false)
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ID, n)
@@ -61,7 +67,10 @@ class PlaybackService : Service() {
         if (Build.VERSION.SDK_INT >= 26) Api26.channel(nm, CHANNEL, S(R.string.legacy_notification_channel))
         val flags = if (Build.VERSION.SDK_INT >= 23) PendingIntent.FLAG_IMMUTABLE else 0
         val open = PendingIntent.getActivity(this, 0, Intent(this, LegacyActivity::class.java).putExtra("openPlayer", true), flags or PendingIntent.FLAG_UPDATE_CURRENT)
-        fun svc(a: String, code: Int) = PendingIntent.getService(this, code, Intent(this, PlaybackService::class.java).setAction(a), flags)
+        fun svc(a: String, code: Int): PendingIntent {
+            val i = Intent(this, PlaybackService::class.java).setAction(a)
+            return if (Build.VERSION.SDK_INT >= 26) Api26.foregroundService(this, code, i, flags) else PendingIntent.getService(this, code, i, flags)
+        }
         @Suppress("DEPRECATION")
         val b = if (Build.VERSION.SDK_INT >= 26) Api26.builder(this, CHANNEL) else Notification.Builder(this)
         b.setContentTitle(title)
@@ -94,6 +103,7 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         unregisterReceiver(noisy)
         super.onDestroy()
     }
@@ -106,6 +116,8 @@ class PlaybackService : Service() {
         const val ACTION_PREV = "com.uyatame.ucrt.legacy.PREV"
 
         private var lastSig = ""
+        /** 動いているサービス */
+        private var live: PlaybackService? = null
 
         /** 状態に合わせて通知を出し直す(曲が無くなったらサービスを止める) */
         fun update(ctx: Context, p: LegacyPlayer) {
@@ -117,6 +129,12 @@ class PlaybackService : Service() {
             val i = Intent(ctx, PlaybackService::class.java)
             runCatching {
                 if (p.isPlaying && Build.VERSION.SDK_INT >= 26) Api26.startForeground(ctx, i) else ctx.startService(i)
+            }.onFailure {
+                // 裏で一時停止している間は、Android 8 からサービスを始められない。動いているものがあれば、通知だけを出し直す
+                val s = live
+                if (s != null && cur != null && !p.isPlaying) runCatching {
+                    (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(ID, s.notification(cur.title, cur.artist, false))
+                } else lastSig = "" // 次の機会にもう一度
             }
         }
     }

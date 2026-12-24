@@ -130,8 +130,10 @@ class LegacyPlayer(ctx: Context) {
         usbFmt?.let { if (usb) return "USB DAC · ${khz(it.rate)} / ${it.bits} bit" }
         val t = track ?: return ""
         if (outRate <= 0) return ""
-        val spec = khz(outRate) + " / " + (if (trackFloat) "32 bit float" else "16 bit") + (if (t.channelCount == 1) " · mono" else "")
-        val dev = if (android.os.Build.VERSION.SDK_INT >= 23) com.uyatame.ucrt.legacy.compat.Api23.routedName(t) else null
+        // (再生のスレッドが、ちょうど手放したところかもしれない)
+        val mono = runCatching { t.channelCount == 1 }.getOrDefault(false)
+        val spec = khz(outRate) + " / " + (if (trackFloat) "32 bit float" else "16 bit") + (if (mono) " · mono" else "")
+        val dev = if (android.os.Build.VERSION.SDK_INT >= 23) runCatching { com.uyatame.ucrt.legacy.compat.Api23.routedName(t) }.getOrNull() else null
         return listOfNotNull(dev, spec).joinToString(" · ")
     }
 
@@ -204,9 +206,14 @@ class LegacyPlayer(ctx: Context) {
     }
 
     /** 戻したあと、最初に再生するときの位置 */
-    private var restoredAt = -1L
+    @Volatile private var restoredAt = -1L
+
+    /** 曲を頭から鳴らし始めた回数(1 曲リピートで繰り返したときも増える。再生履歴・再生回数を、繰り返した分も数えるため。本家と同じ) */
+    @Volatile var playSerial = 0L
+        private set
 
     private fun startAt(fromMs: Long, play: Boolean) {
+        if (fromMs == 0L && play) playSerial++
         if (com.uyatame.ucrt.legacy.cast.CastManager.active) { castStart(fromMs, play); return }
         synchronized(lock) {
             reopen = true
@@ -396,7 +403,9 @@ class LegacyPlayer(ctx: Context) {
 
     fun seek(ms: Long) {
         if (current == null) return
-        startAt(ms.coerceIn(0, maxOf(durationMs, 0)), isPlaying)
+        // 長さが分からない曲(0)でも動かせるように、長さが分かるときだけ収める(以前は長さ 0 の曲がいつも頭に戻っていた。本家と同じ)
+        val d = durationMs
+        startAt(if (d > 0) ms.coerceIn(0, d) else ms.coerceAtLeast(0), isPlaying)
     }
 
     fun jumpTo(i: Int) {
@@ -452,7 +461,7 @@ class LegacyPlayer(ctx: Context) {
 
     fun playNext(items: List<LibTrack>) {
         val add = items.map { QItem(it) }
-        if (current == null) { play(items, 0); return }
+        if (current == null) { play(items, 0, shuffle); return }
         val q = queue.toMutableList().apply { addAll(index + 1, add) }
         if (shuffle) {
             val cur = current
@@ -467,7 +476,7 @@ class LegacyPlayer(ctx: Context) {
 
     fun addToQueue(items: List<LibTrack>) {
         val add = items.map { QItem(it) }
-        if (current == null) { play(items, 0); return }
+        if (current == null) { play(items, 0, shuffle); return }
         val q = queue + add
         original = if (shuffle) original + add else q
         setQueue(q, index)
@@ -493,6 +502,16 @@ class LegacyPlayer(ctx: Context) {
         changed()
     }
 
+    /** 外した曲を元の位置に戻す(「元に戻す」。今の曲は変えない。本家と同じ) */
+    fun insertAt(i: Int, item: QItem, origAt: Int) {
+        if (queue.any { it.id == item.id }) return
+        val cur = current ?: return
+        val q = queue.toMutableList().apply { add(i.coerceIn(0, size), item) }
+        original = original.toMutableList().apply { add(origAt.coerceIn(0, size), item) }
+        setQueue(q, q.indexOfFirst { it.id == cur.id }.coerceAtLeast(0))
+        changed()
+    }
+
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
         val cur = current
@@ -513,20 +532,59 @@ class LegacyPlayer(ctx: Context) {
 
     // ---- スリープタイマー ----
 
+    /** スリープタイマーで止めるとき、最後の 8 秒で少しずつ音を小さくする(本家と同じ) */
+    @Volatile var sleepFade = true
+    /** フェードの長さ */
+    private val FADE_MS = 8000L
+    /** フェードで音が 0 になる時刻(0 ならフェードしない) */
+    @Volatile private var fadeEndAt = 0L
+    private var appliedFade = 1f
+
+    /** 今のフェードの倍率(残り時間の 2 乗で下げる) */
+    private fun fadeGain(): Double {
+        val e = fadeEndAt
+        if (e == 0L) return 1.0
+        val left = e - SystemClock.elapsedRealtime()
+        if (left >= FADE_MS) return 1.0
+        if (left <= 0) return 0.0
+        val x = left.toDouble() / FADE_MS
+        return x * x
+    }
+
+    /** 通常の出力では、フェードを出力の音量で掛ける(変わったときだけ) */
+    private fun applyTrackFade(t: android.media.AudioTrack) {
+        val f = fadeGain().toFloat()
+        if (f != appliedFade) {
+            appliedFade = f
+            @Suppress("DEPRECATION")
+            runCatching { t.setStereoVolume(f, f) }
+        }
+    }
+
     private val sleepCheck = object : Runnable {
         override fun run() {
             val at = sleepAtMs
-            if (at <= 0) return
-            if (SystemClock.elapsedRealtime() >= at) {
+            val now = SystemClock.elapsedRealtime()
+            // フェードの終わり(止める 1 秒前に 0。書きためた分が鳴り終わるまで)
+            fadeEndAt = when {
+                !sleepFade || !isPlaying || remote -> 0L
+                at > 0 -> at - 1000L
+                stopAfterTrack && durationMs > 0 -> now + (durationMs - positionMs).coerceAtLeast(0L) - 1000L
+                else -> 0L
+            }.let { if (it == 0L) 0L else it.coerceAtLeast(1L) }
+            if (at <= 0 && !stopAfterTrack) { fadeEndAt = 0L; return }
+            if (at > 0 && now >= at) {
                 sleepAtMs = 0
                 pause()
+                fadeEndAt = 0L
                 return
             }
-            main.postDelayed(this, 1000)
+            main.postDelayed(this, 250)
         }
     }
 
     fun setSleep(minutes: Int) {
+        fadeEndAt = 0L
         stopAfterTrack = false
         sleepAtMs = if (minutes > 0) SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
         main.removeCallbacks(sleepCheck)
@@ -536,7 +594,9 @@ class LegacyPlayer(ctx: Context) {
 
     fun stopAtTrackEnd(on: Boolean) {
         stopAfterTrack = on
-        if (on) { sleepAtMs = 0; main.removeCallbacks(sleepCheck) }
+        fadeEndAt = 0L
+        main.removeCallbacks(sleepCheck)
+        if (on) { sleepAtMs = 0; main.post(sleepCheck) }
         changed()
     }
 
@@ -607,8 +667,8 @@ class LegacyPlayer(ctx: Context) {
     // 再生のスレッド
     // =====================================================================
 
-    private fun ensureWorker() {
-        if (worker?.isAlive == true) return
+    private fun ensureWorker() = synchronized(lock) {
+        if (worker?.isAlive == true) return@synchronized
         quit = false
         worker = Thread({ run() }, "ucrt-legacy-player").apply {
             priority = Thread.MAX_PRIORITY
@@ -728,7 +788,8 @@ class LegacyPlayer(ctx: Context) {
                     if (stopAfterTrack) {
                         stopAfterTrack = false
                         drainThenPause()
-                        synchronized(lock) { if (index + 1 < queue.size) { index++; reopen = false; seekTo = 0; startMs = 0; pausedPos = 0 } }
+                        fadeEndAt = 0L
+                        synchronized(lock) { if (index + 1 < queue.size) { index++; reopen = false; seekTo = 0; startMs = 0; pausedPos = 0; durationMs = queue[index].track.durationMs } }
                         restoredAt = 0
                         changed()
                         continue
@@ -752,7 +813,8 @@ class LegacyPlayer(ctx: Context) {
                     if (stopAfterTrack) {
                         stopAfterTrack = false
                         drainThenPause()
-                        synchronized(lock) { if (index + 1 < queue.size) { index++; reopen = false; seekTo = 0; startMs = 0; pausedPos = 0 } }
+                        fadeEndAt = 0L
+                        synchronized(lock) { if (index + 1 < queue.size) { index++; reopen = false; seekTo = 0; startMs = 0; pausedPos = 0; durationMs = queue[index].track.durationMs } }
                         restoredAt = 0
                         changed()
                         continue
@@ -841,6 +903,7 @@ class LegacyPlayer(ctx: Context) {
             reopen = true
             seekTo = 0
             continuous = cont
+            playSerial++
         }
         changed()
         return true
@@ -922,17 +985,21 @@ class LegacyPlayer(ctx: Context) {
             var t = track
             if (t == null || !continuous || t.sampleRate != c.outRate || t.channelCount != c.outChannels) {
                 t?.release()
+                track = null
                 val cfg = if (c.outChannels == 1) AudioFormat.CHANNEL_OUT_MONO else AudioFormat.CHANNEL_OUT_STEREO
                 // Android 5.0 からは float で渡す(24bit の曲を 16bit に丸めない)。作れなければ 16bit
                 val ft = if (Build.VERSION.SDK_INT >= 21) com.uyatame.ucrt.legacy.compat.Api21Track.create(c.outRate, cfg) else null
                 if (ft != null) t = ft else {
                     val min = AudioTrack.getMinBufferSize(c.outRate, cfg, AudioFormat.ENCODING_PCM_16BIT)
+                    if (min <= 0) throw java.io.IOException("AudioTrack: ${c.outRate} Hz")
                     val size = maxOf(min * 2, c.outRate / 4 * c.outChannels * 2)
                     @Suppress("DEPRECATION")
                     t = AudioTrack(AudioManager.STREAM_MUSIC, c.outRate, cfg, AudioFormat.ENCODING_PCM_16BIT, size, AudioTrack.MODE_STREAM)
+                    if (t.state != AudioTrack.STATE_INITIALIZED) { t.release(); throw java.io.IOException("AudioTrack: cannot open ${c.outRate} Hz") }
                 }
                 trackFloat = ft != null
                 track = t
+                appliedFade = 1f
                 written = 0
                 headBase = 0
             } else {
@@ -953,6 +1020,7 @@ class LegacyPlayer(ctx: Context) {
     /** float の AudioTrack に書く(音は -1〜1 に収める) */
     private fun writeFloat(c: Converter, frames: Int) {
         val t = synchronized(lock) { track } ?: return
+        applyTrackFade(t)
         val len = frames * c.outChannels
         if (fout.size < len) fout = FloatArray(len)
         val src = c.resampled
@@ -974,6 +1042,7 @@ class LegacyPlayer(ctx: Context) {
 
     private fun write(buf: ShortArray, len: Int) {
         val t = synchronized(lock) { track } ?: return
+        applyTrackFade(t)
         var off = 0
         while (off < len) {
             val r = t.write(buf, off, len - off)
@@ -984,6 +1053,20 @@ class LegacyPlayer(ctx: Context) {
                 if (reopen || quit || !isPlaying || remote) return
             }
         }
+    }
+
+    /** USB DAC へのディザーの乱数(xorshift。再生のスレッドだけで使う) */
+    private var ditherSeed = System.nanoTime() or 1L
+
+    /** -1〜1 LSB の三角分布(一様な値 2 つの和) */
+    private fun tpdf(): Double {
+        fun uni(): Double {
+            var x = ditherSeed
+            x = x xor (x shl 13); x = x xor (x ushr 7); x = x xor (x shl 17)
+            ditherSeed = x
+            return (x ushr 11).toDouble() / (1L shl 53).toDouble() - 0.5
+        }
+        return uni() + uni()
     }
 
     /** USB DAC の形式(整数・リトルエンディアン)にして送る。音量はハードウェアで変えられなければここで掛ける */
@@ -998,16 +1081,22 @@ class LegacyPlayer(ctx: Context) {
         if (usbBytes.size < need) usbBytes = ByteArray(need)
         val b = usbBytes
         // (保存してある音量をまだ受け取っていない・再生を始めた直後の無音は、DAC へ送る側(UsbDac)で掛ける)
-        val gain = com.uyatame.ucrt.legacy.usb.UsbDac.softGain
+        val gain = com.uyatame.ucrt.legacy.usb.UsbDac.softGain * fadeGain()
         val full = (1L shl (f.bits - 1)).toDouble()
         val max = (1L shl (f.bits - 1)) - 1
         val shift = f.subslot * 8 - f.bits
+        val dither16 = f.bits <= 16
         var o = 0
         for (i in 0 until frames) {
             for (ch in 0 until f.channels) {
                 val sc = if (ch < inCh) ch else inCh - 1
                 val v = if (ch < 2 || inCh > 2) src[i * inCh + sc].toDouble() * gain else 0.0
-                var q = Math.round(v * full)
+                var y = v * full
+                // 16 bit 以下の DAC へ、計算で細かくなった音(音量・音の加工・周波数の変換)を送るときは、ディザー(三角分布の小さな雑音)を
+                // 足してから丸める(丸めのひずみを、音と関係のない小さな雑音に変える。本家と同じ)。
+                // ちょうど 16 bit の値のまま(計算していない音)は、何も足さない(ビットパーフェクトのまま)
+                if (dither16 && y != Math.rint(y)) y += tpdf()
+                var q = Math.round(y)
                 if (q > max) q = max else if (q < -max - 1) q = -max - 1
                 val w = q shl shift
                 for (k in 0 until f.subslot) { b[o++] = (w shr (8 * k)).toByte() }

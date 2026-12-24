@@ -298,6 +298,9 @@ object MusicBrainz {
     class SeedTrack(val title: String, val artist: String, val lengthMs: Long)
 
     /** 登録する 1 枚(toc は CD の目次。分かれば付けると、ディスクIDも一緒に登録される) */
+    /** 何枚目かの上限(タグに書かれたおかしな値で、空の円盤をいくつも作らない) */
+    private const val MAX_DISCS = 200
+
     class SeedDisc(val position: Int, val tracks: List<SeedTrack>, val toc: String? = null)
 
     /**
@@ -353,10 +356,10 @@ object MusicBrainz {
         }
         // 並べる場所(0 から)。何枚目かが分かるディスクはその場所、分からないディスクは順に後ろへ
         val slots = sortedMapOf<Int, SeedDisc>()
-        for (disc in discs.filter { it.position > 0 }.sortedBy { it.position }) {
+        for (disc in discs.filter { it.position in 1..MAX_DISCS }.sortedBy { it.position }) {
             if (!slots.containsKey(disc.position - 1)) slots[disc.position - 1] = disc
         }
-        for (disc in discs.filter { it.position <= 0 }) slots[(slots.keys.maxOrNull() ?: -1) + 1] = disc
+        for (disc in discs.filter { it.position !in 1..MAX_DISCS }) slots[(slots.keys.maxOrNull() ?: -1) + 1] = disc
         val count = (slots.keys.maxOrNull() ?: -1) + 1
         for (n in 0 until count) {
             val md = "mediums.$n"

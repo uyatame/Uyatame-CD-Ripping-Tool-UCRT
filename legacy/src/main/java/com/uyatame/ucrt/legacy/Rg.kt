@@ -4,6 +4,8 @@ import android.net.Uri
 import com.uyatame.ucrt.R
 import com.uyatame.ucrt.S
 import com.uyatame.ucrt.library.Cue
+import com.uyatame.ucrt.library.FeatureMeter
+import com.uyatame.ucrt.library.FeatureStore
 import com.uyatame.ucrt.library.LibTrack
 import com.uyatame.ucrt.player.Decoders
 import com.uyatame.ucrt.player.LoudnessMeter
@@ -29,7 +31,8 @@ object Rg {
 
     fun start(act: LegacyActivity, all: Boolean) {
         if (running) return
-        val targets = app.lib.albums.filter { a -> all || a.tracks.any { !RgStore.has(it.uri) } }
+        // (おすすめに使う曲の特徴も、同じ読み込みで求める。特徴の無い曲があるアルバムも対象。本家と同じ)
+        val targets = app.lib.albums.filter { a -> all || a.tracks.any { !RgStore.has(it.uri) || !FeatureStore.has(it.uri) } }
         val total = targets.sumOf { it.tracks.size }
         if (total == 0) { act.snack(S(R.string.rg_all_analyzed)); return }
         running = true
@@ -50,9 +53,20 @@ object Rg {
                 for (a in targets) {
                     if (stop) break
                     // foobar2000 などで解析してタグに書いた値がある曲は、その値をそのまま使うので解析しない(アルバムの全曲にあるとき)
-                    if (a.tracks.all { com.uyatame.ucrt.player.ReplayGain.hasTags(app, it.uri) }) {
-                        tagged.addAndGet(a.tracks.size)
-                        progress = done.addAndGet(a.tracks.size).toFloat() / total
+                    // (曲の特徴が無い曲だけは、特徴を求めるために読む)
+                    val allTagged = a.tracks.all { com.uyatame.ucrt.player.ReplayGain.hasTags(app, it.uri) }
+                    val needRg = !allTagged && (all || a.tracks.any { !RgStore.has(it.uri) })
+                    if (!needRg) {
+                        val feat = a.tracks.filter { all || !FeatureStore.has(it.uri) }
+                        if (allTagged) tagged.addAndGet(a.tracks.size)
+                        progress = done.addAndGet(a.tracks.size - feat.size).toFloat() / total
+                        for (t in feat) futures.add(pool.submit {
+                            if (stop) return@submit
+                            status = t.title + S(R.string.separator) + a.title
+                            if (analyze(t) == null) failed.incrementAndGet()
+                            progress = done.incrementAndGet().toFloat() / total
+                            Bus.emit(Bus.SETTINGS)
+                        })
                         continue
                     }
                     val left = AtomicInteger(a.tracks.size)
@@ -71,11 +85,12 @@ object Rg {
             } finally {
                 stop = true
                 pool.shutdownNow()
+                FeatureStore.flush()
                 running = false
                 status = ""
                 val msg = S(R.string.rg_analysis_finished, analyzed.get(), failed.get()) +
                     (if (tagged.get() > 0) S(R.string.rg_analysis_used_tags, tagged.get()) else "")
-                act.runOnUiThread { act.snack(msg) }
+                android.os.Handler(android.os.Looper.getMainLooper()).post { LegacyActivity.current?.snack(msg) }
                 Bus.emit(Bus.SETTINGS)
             }
         }, "rg-analysis-main").start()
@@ -96,6 +111,8 @@ object Rg {
             val rate = d.sampleRate
             val ch = d.channels
             val meter = LoudnessMeter(rate, ch)
+            // おすすめに使う曲の特徴(テンポ・明るさ・大きさ)も同じ音から求める
+            val fm = FeatureMeter(rate, ch)
             val scale = 1f / (1L shl (d.bitsPerSample - 1)).toFloat()
             val start = t.startMs * rate / 1000
             val end = if (t.endMs > 0) t.endMs * rate / 1000 else Long.MAX_VALUE
@@ -113,8 +130,10 @@ object Rg {
                 val s = d.samples
                 for (i in 0 until n) for (c in 0 until ch) buf[i * ch + c] = s[c][first + i] * scale
                 meter.feed(buf, n)
+                fm.feed(buf, n)
             }
             if (stop) return null
+            fm.result()?.let { FeatureStore.put(t.uri, it) }
             val l = LoudnessMeter.integrated(meter.blocks)
             return Result(t.uri, l?.let { LoudnessMeter.gainDb(it) }, meter.peak, meter.blocks)
         } catch (e: Exception) {

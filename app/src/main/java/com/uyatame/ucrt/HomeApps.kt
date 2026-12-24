@@ -41,7 +41,7 @@ object HomeApps {
     /** ホーム画面の選択の画面を開く(Android 10 からは「既定のホームアプリ」の画面。それ以前は、ホームの選択の画面) */
     fun openHomeSettings(ctx: Context) {
         // まず、システムの「ホームアプリにしますか」を出す(出せなければ設定の画面)
-        (ctx as? android.app.Activity)?.let { if (requestHomeRole(it)) return }
+        ctx.findActivity()?.let { if (requestHomeRole(it)) return }
         val intents = listOf(
             Intent(android.provider.Settings.ACTION_HOME_SETTINGS),
             Intent(android.provider.Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS),

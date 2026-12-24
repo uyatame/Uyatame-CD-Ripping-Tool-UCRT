@@ -103,6 +103,11 @@ object DsdFile {
         return v
     }
 
+    /** これより低い周波数は DSD ではない(壊れたファイル。DSD64 は 2.8 MHz) */
+    private const val MIN_RATE = 1_000_000
+    /** 区画の大きさの上限(足し算が桁あふれしないように) */
+    private const val MAX_CHUNK = 1L shl 48
+
     fun parse(f: RandomFile): DsdInfo {
         val head = f.read(0, 16)
         if (head.size < 16) throw IOException("too short")
@@ -120,6 +125,7 @@ object DsdFile {
         val meta = le(b, 20, 8)
         if (String(b, 28, 4, Charsets.ISO_8859_1) != "fmt ") throw IOException("bad DSF fmt")
         val fmtSize = le(b, 32, 8)
+        if (fmtSize !in 52..(1L shl 20)) throw IOException("bad DSF fmt")
         val formatId = le(b, 44, 4)
         val channels = le(b, 52, 4).toInt()
         val rate = le(b, 56, 4).toInt()
@@ -128,7 +134,7 @@ object DsdFile {
         // ブロックサイズは本来 4096。おかしな値で巨大な配列を作らないよう、範囲外なら 4096 とみなす
         val block = le(b, 72, 4).toInt().takeIf { it in 1..(1 shl 20) } ?: 4096
         if (formatId != 0L) throw IOException("unsupported DSF format")
-        if (channels !in 1..64 || rate <= 0) throw IOException("bad DSF fmt")
+        if (channels !in 1..64 || rate < MIN_RATE) throw IOException("bad DSF fmt")
         val dataPos = 28 + fmtSize
         val d = f.read(dataPos, 12)
         if (d.size < 12 || String(d, 0, 4, Charsets.ISO_8859_1) != "data") throw IOException("bad DSF data")
@@ -143,7 +149,7 @@ object DsdFile {
         return DsdInfo(
             dff = false, channels = channels, rate = rate, dataOffset = dataPos + 12, dataLength = dataLen,
             // 途中で切れたファイルでも、実際にあるデータの範囲だけを使う
-            bytesPerChannel = minOf((samples + 7) / 8, maxOf(0L, minOf(dataLen, avail)) / channels.coerceAtLeast(1)),
+            bytesPerChannel = minOf((samples + 7) / 8, maxOf(0L, minOf(dataLen, avail)) / channels.coerceAtLeast(1)).coerceAtLeast(0L),
             blockSize = block, lsbFirst = bps == 1,
             id3Offset = if (meta > 0 && id3Len > 10) meta else -1, id3Length = id3Len,
             diinTitle = null, diinArtist = null, compressed = false,
@@ -163,7 +169,7 @@ object DsdFile {
             val cid = String(h, 0, 4, Charsets.ISO_8859_1)
             val size = be(h, 4, 8)
             val body = pos + 12
-            if (size < 0) break
+            if (size < 0 || size > MAX_CHUNK) break
             when (cid) {
                 "PROP" -> {
                     // "SND " の後に小チャンクが並ぶ
@@ -176,10 +182,10 @@ object DsdFile {
                         val ss = be(sh, 4, 8)
                         val sb = p + 12
                         // 壊れた大きさ(負)だと位置が戻って抜けられなくなるので打ち切る
-                        if (ss < 0) break
+                        if (ss < 0 || ss > MAX_CHUNK) break
                         when (sid) {
-                            "FS  " -> rate = be(f.read(sb, 4), 0, 4).toInt()
-                            "CHNL" -> channels = be(f.read(sb, 2), 0, 2).toInt()
+                            "FS  " -> f.read(sb, 4).let { if (it.size == 4) rate = be(it, 0, 4).toInt() }
+                            "CHNL" -> f.read(sb, 2).let { if (it.size == 2) channels = be(it, 0, 2).toInt() }
                             "CMPR" -> compressed = String(f.read(sb, 4), Charsets.ISO_8859_1) != "DSD "
                         }
                         p = sb + ss + (ss and 1L)
@@ -197,7 +203,7 @@ object DsdFile {
                         val sid = String(sh, 0, 4, Charsets.ISO_8859_1)
                         val ss = be(sh, 4, 8)
                         val sb = p + 12
-                        if (ss < 0) break
+                        if (ss < 0 || ss > MAX_CHUNK) break
                         if (sid == "DITI" || sid == "DIAR") {
                             val t = f.read(sb, ss.toInt().coerceIn(0, 4096))
                             if (t.size >= 4) {
@@ -212,7 +218,9 @@ object DsdFile {
             }
             pos = body + size + (size and 1L)
         }
-        if (dataOff < 0 || rate <= 0 || channels !in 1..64) throw IOException("bad DFF")
+        if (dataOff < 0 || rate < MIN_RATE || channels !in 1..64) throw IOException("bad DFF")
+        // 途中で切れたファイルでも、実際にあるデータの範囲だけを使う
+        if (total >= 0) dataLen = minOf(dataLen, maxOf(0L, total - dataOff))
         return DsdInfo(
             dff = true, channels = channels, rate = rate, dataOffset = dataOff, dataLength = dataLen,
             bytesPerChannel = dataLen / channels, blockSize = 1, lsbFirst = false,

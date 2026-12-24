@@ -1,5 +1,7 @@
 package com.uyatame.ucrt
 
+import androidx.compose.ui.focus.onFocusChanged
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.content.Context
 import android.net.Uri
 import android.provider.DocumentsContract
@@ -26,7 +28,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,26 +36,19 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -227,7 +222,7 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
     }
     // 再生位置(0.1 秒ごと。画面の全体ではなく、位置を使う所だけが描き直される)
     var pos by remember { mutableLongStateOf(0L) }
-    val playingThis = p.current?.uri == item.uri
+    val playingThis = p.current.let { it != null && it.uri == item.uri && it.startMs == item.startMs }
     LaunchedEffect(playingThis) { while (true) { pos = if (playingThis) p.positionMs - item.startMs else 0L; delay(100) } }
     val dur = item.durationMs.coerceAtLeast(1)
     // 歌っている行(行が変わったときだけ、画面を組み直す。位置が動くたびに一覧ごと組み直さないように)
@@ -248,27 +243,27 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
     fun runBusy(label: String, block: suspend () -> Unit) {
         scope.launch {
             busy = label; busyProgress = null
-            try { block() } catch (e: Exception) { message = e.message ?: e.javaClass.simpleName } finally { busy = null; busyProgress = null }
+            try { block() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { message = e.message ?: e.javaClass.simpleName } finally { busy = null; busyProgress = null }
         }
     }
 
     // 文字やアイコンの色を背景に合わせる(指定しないと黒になり、ダークモードで見えない。本体の画面と同じ直し方)
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) {
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().imePadding()) {
+    androidx.compose.runtime.CompositionLocalProvider(com.uyatame.ucrt.fluent.LocalContentColor provides FluentTheme.colors.foreground1) {
+    Column(Modifier.fillMaxSize().background(FluentTheme.colors.background1).systemBarsPadding().imePadding()) {
         // ---- 上の帯 ----
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton({ close() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+            IconButton({ close() }) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
             Column(Modifier.weight(1f)) {
-                Text(S(R.string.lyrics_edit), style = MaterialTheme.typography.titleLarge, maxLines = 1)
-                Text(item.title, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(S(R.string.lyrics_edit), style = FluentTheme.typography.title2, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(item.title, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             IconButton({
                 runBusy(S(R.string.lyrics_searching)) {
                     searching = withContext(Dispatchers.IO) { com.uyatame.ucrt.meta.Lrclib.search(item.title, item.artist, item.durationMs / 1000.0) }
                 }
-            }) { Icon(Icons.Filled.Search, S(R.string.lyrics_search)) }
+            }) { Icon(FluentIcons.Search, S(R.string.lyrics_search)) }
             Box {
-                IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu)) }
+                IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.menu)) }
                 DropdownMenu(menu, { menu = false }) {
                     DropdownMenuItem(text = { Text(S(R.string.lyrics_paste)) }, onClick = { menu = false; pasting = true })
                     DropdownMenuItem(text = { Text(S(R.string.lyrics_sort)) }, onClick = { menu = false; change(LrcDoc.sortTimed(lines)) })
@@ -299,42 +294,43 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
         }
         busy?.let {
             if (busyProgress != null) UProgress({ busyProgress ?: 0f }, Modifier.fillMaxWidth()) else LinearProgressIndicator(Modifier.fillMaxWidth())
-            Text(it, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp))
+            Text(it, style = FluentTheme.typography.caption2, modifier = Modifier.padding(horizontal = 16.dp))
         }
         if (!playingThis) {
             Text(
-                S(R.string.lyrics_not_playing), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                S(R.string.lyrics_not_playing), style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
         // ---- 波形(タップ・なぞって移動。時刻の付いた行の印も出す) ----
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(
-                S(R.string.lyrics_wave_span, timeText(dur / zoom).substringBeforeLast('.')), style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                S(R.string.lyrics_wave_span, timeText(dur / zoom).substringBeforeLast('.')), style = FluentTheme.typography.caption2,
+                color = FluentTheme.colors.foreground2, modifier = Modifier.weight(1f),
             )
             TextButton({ zoom = (zoom / 2).coerceAtLeast(1) }, Modifier.size(width = 44.dp, height = 32.dp), enabled = zoom > 1, contentPadding = PaddingValues(0.dp)) {
-                Text("−", style = MaterialTheme.typography.titleMedium)
+                Text("−", style = FluentTheme.typography.body1Strong)
             }
-            Text("×$zoom", style = MaterialTheme.typography.labelLarge, modifier = Modifier.widthIn(min = 36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            Text("×$zoom", style = FluentTheme.typography.body2Strong, modifier = Modifier.widthIn(min = 36.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             TextButton({ zoom = (zoom * 2).coerceAtMost(MAX_ZOOM) }, Modifier.size(width = 44.dp, height = 32.dp), enabled = zoom < MAX_ZOOM, contentPadding = PaddingValues(0.dp)) {
-                Text("+", style = MaterialTheme.typography.titleMedium)
+                Text("+", style = FluentTheme.typography.body1Strong)
             }
         }
         Waveform(peaks, wavePct, { pos }, dur, zoom, lines, current, Modifier.fillMaxWidth().height(104.dp).padding(horizontal = 12.dp)) { seek(it) }
         // ---- 再生と、タグ ----
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+        ButtonFlow(Modifier.fillMaxWidth().padding(horizontal = 8.dp), 0.dp) {
             PosText { pos }
             TextButton({ seek(pos - 5000) }, enabled = playingThis) { Text("−5s") }
             IconButton({ if (playingThis) p.toggle() }, enabled = playingThis) {
-                Icon(if (p.isPlaying && playingThis) AppIcons.Pause else Icons.Filled.PlayArrow, S(R.string.play))
+                Icon(if (p.isPlaying && playingThis) AppIcons.Pause else FluentIcons.Play, S(R.string.play))
             }
             TextButton({ seek(pos + 5000) }, enabled = playingThis) { Text("+5s") }
             Spacer(Modifier.weight(1f))
             UTonalButton({ stampSelected() }, enabled = playingThis && lines.isNotEmpty()) { Text(S(R.string.lyrics_tag)) }
         }
         Text(
-            S(R.string.lyrics_tag_hint), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            S(R.string.lyrics_tag_hint), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
         )
         HorizontalDivider(Modifier.padding(top = 4.dp))
@@ -346,40 +342,48 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
             itemsIndexed(lines, key = { _, l -> l.id }) { i, l ->
                 val sel = i == selected
                 val now = i == current
-                Row(
+                // 行の道具(時刻を少し動かす・下に足す・消す)。狭い画面では、選んでいる行の下に出して、歌詞の幅を空ける
+                val tools: @Composable () -> Unit = {
+                    if (l.timeMs != null) {
+                        TextButton({ change(LrcDoc.nudge(lines, i, -100)) }, Modifier.size(width = 44.dp, height = 36.dp), contentPadding = PaddingValues(0.dp)) { Text("−.1") }
+                        TextButton({ change(LrcDoc.nudge(lines, i, 100)) }, Modifier.size(width = 44.dp, height = 36.dp), contentPadding = PaddingValues(0.dp)) { Text("+.1") }
+                    }
+                    IconButton({ change(LrcDoc.insertAfter(lines, i)); selected = i + 1 }, Modifier.size(36.dp)) { Icon(FluentIcons.Add, S(R.string.lyrics_add_line), Modifier.size(18.dp)) }
+                    IconButton({ change(LrcDoc.delete(lines, i)); if (selected > i || selected >= lines.size) selected = (selected - 1).coerceAtLeast(0) }, Modifier.size(36.dp)) { Icon(FluentIcons.Delete, S(R.string.delete), Modifier.size(18.dp)) }
+                }
+                val narrow = roomWidth() < 480f
+                Column(
                     Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(RoundedCornerShape(10.dp))
-                        .background(if (now) MaterialTheme.colorScheme.secondaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-                        .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(0.dp, androidx.compose.ui.graphics.Color.Transparent), RoundedCornerShape(10.dp))
+                        .background(if (now) FluentTheme.colors.brandBackgroundTint else androidx.compose.ui.graphics.Color.Transparent)
+                        .border(if (sel) BorderStroke(2.dp, FluentTheme.colors.brandForeground1) else BorderStroke(0.dp, androidx.compose.ui.graphics.Color.Transparent), RoundedCornerShape(10.dp))
                         .clickable { selected = i }.padding(horizontal = 4.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     // 時刻(タップでその位置へ。長押しで消す)
                     Text(
                         l.timeMs?.let { timeText(it) } ?: "--:--.--",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
-                        color = if (l.timeMs != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(72.dp).clip(RoundedCornerShape(6.dp)).combinedClickable(
+                        style = FluentTheme.typography.caption1Strong.copy(fontFamily = FontFamily.Monospace),
+                        color = if (l.timeMs != null) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
+                        modifier = Modifier.widthIn(min = 72.dp).clip(RoundedCornerShape(6.dp)).combinedClickable(
                             onClick = { selected = i; l.timeMs?.let { seek(it - meta.offsetMs) } },
                             onLongClick = { change(LrcDoc.setTime(lines, i, null)) },
                         ).padding(vertical = 8.dp, horizontal = 2.dp),
                     )
                     BasicTextField(
                         l.text, { change(LrcDoc.setText(lines, i, it)) },
-                        Modifier.weight(1f).padding(vertical = 6.dp),
-                        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        // (文字を直し始めた行を、選んでいる行にする)
+                        Modifier.weight(1f).padding(vertical = 6.dp).onFocusChanged { if (it.isFocused) selected = i },
+                        textStyle = FluentTheme.typography.body1.copy(color = FluentTheme.colors.foreground1),
+                        cursorBrush = SolidColor(FluentTheme.colors.brandForeground1),
                     )
-                    if (l.timeMs != null) {
-                        TextButton({ change(LrcDoc.nudge(lines, i, -100)) }, Modifier.size(width = 44.dp, height = 36.dp), contentPadding = PaddingValues(0.dp)) { Text("−.1") }
-                        TextButton({ change(LrcDoc.nudge(lines, i, 100)) }, Modifier.size(width = 44.dp, height = 36.dp), contentPadding = PaddingValues(0.dp)) { Text("+.1") }
-                    }
-                    IconButton({ change(LrcDoc.insertAfter(lines, i)); selected = i + 1 }, Modifier.size(36.dp)) { Icon(Icons.Filled.Add, S(R.string.lyrics_add_line), Modifier.size(18.dp)) }
-                    IconButton({ change(LrcDoc.delete(lines, i)); if (selected > i) selected-- }, Modifier.size(36.dp)) { Icon(Icons.Filled.Delete, S(R.string.delete), Modifier.size(18.dp)) }
+                    if (!narrow) tools()
+                }
+                if (narrow && sel) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { tools() }
                 }
             }
             item(key = "add") {
                 TextButton({ change(LrcDoc.insertAfter(lines, lines.lastIndex)); selected = lines.lastIndex }) {
-                    Icon(Icons.Filled.Add, null); Spacer(Modifier.width(4.dp)); Text(S(R.string.lyrics_add_line))
+                    Icon(FluentIcons.Add, null); Text(S(R.string.lyrics_add_line))
                 }
             }
         }
@@ -389,6 +393,7 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
     // ---- ダイアログ ----
     if (confirmLeave) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { confirmLeave = false },
             text = { Text(S(R.string.lyrics_discard)) },
             confirmButton = { TextButton({ confirmLeave = false; onClose() }) { Text(S(R.string.lyrics_discard_ok)) } },
@@ -396,15 +401,16 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
         )
     }
     message?.let { m ->
-        AlertDialog(onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton({ message = null }) { Text(S(R.string.ok)) } })
+        AlertDialog(scroll = true, onDismissRequest = { message = null }, text = { Text(m) }, confirmButton = { TextButton({ message = null }) { Text(S(R.string.ok)) } })
     }
     if (pasting) {
         var text by remember { mutableStateOf("") }
         AlertDialog(
+            scroll = true,
             onDismissRequest = { pasting = false },
             title = { Text(S(R.string.lyrics_paste)) },
             text = {
-                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 160.dp), label = { Text(S(R.string.lyrics_paste_hint)) })
+                OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 280.dp), label = { Text(S(R.string.lyrics_paste_hint)) })
             },
             confirmButton = {
                 TextButton({
@@ -434,12 +440,12 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
                                 meta = LrcDocument(emptyList(), d.offsetMs, d.metadata); change(d.lines); selected = 0
                             }.padding(8.dp),
                         ) {
-                            Text("${h.track} / ${h.artist}", style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${h.track} / ${h.artist}", style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 listOf(h.album, timeText((h.durationSec * 1000).toLong()).substringBeforeLast('.'),
                                     if (h.synced != null) S(R.string.lyrics_synced) else if (h.instrumental) S(R.string.lyrics_instrumental) else S(R.string.lyrics_plain),
                                 ).filter { it.isNotBlank() }.joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
@@ -453,7 +459,7 @@ fun LyricsEditorPage(vm: MainViewModel, item: PlayItem, onClose: () -> Unit) {
 /** 今の位置の時刻(位置が動くたびに、ここだけ描き直す) */
 @Composable
 private fun PosText(posOf: () -> Long) {
-    Text(timeText(posOf()), style = MaterialTheme.typography.labelLarge.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.widthIn(min = 76.dp))
+    Text(timeText(posOf()), style = FluentTheme.typography.body2Strong.copy(fontFamily = FontFamily.Monospace), modifier = Modifier.widthIn(min = 76.dp))
 }
 
 /** 波形の拡大の上限(×32 で、4 分の曲なら 7.5 秒ぶん) */
@@ -468,11 +474,11 @@ private fun Waveform(
     peaks: FloatArray?, loadPct: Float, posOf: () -> Long, dur: Long, zoom: Int, lines: List<LrcLine>, current: Int,
     modifier: Modifier, onSeek: (Long) -> Unit,
 ) {
-    val wave = MaterialTheme.colorScheme.primary
-    val played = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-    val mark = MaterialTheme.colorScheme.tertiary
-    val head = MaterialTheme.colorScheme.error
-    val track = MaterialTheme.colorScheme.surfaceVariant
+    val wave = FluentTheme.colors.brandForeground1
+    val played = FluentTheme.colors.brandForeground1.copy(alpha = 0.45f)
+    val mark = FluentTheme.colors.paletteForeground
+    val head = FluentTheme.colors.dangerForeground1
+    val track = FluentTheme.colors.background5
     val span = (dur / zoom.coerceAtLeast(1)).coerceAtLeast(1)
     /** 見せる範囲の始まり(今の位置が真ん中。曲の頭と終わりでは端に寄せる) */
     fun startFor(p: Long) = (p - span / 2).coerceIn(0, (dur - span).coerceAtLeast(0))
@@ -480,19 +486,20 @@ private fun Waveform(
     var dragStart by remember { mutableStateOf<Long?>(null) }
     // 位置は描くとき・触ったときにだけ読む(位置が動くたびに組み直さず、描き直すだけにする)
     val curSpan by androidx.compose.runtime.rememberUpdatedState(span)
+    val seekNow by androidx.compose.runtime.rememberUpdatedState(onSeek)
     val curPosOf by androidx.compose.runtime.rememberUpdatedState(posOf)
     val curStartFor by androidx.compose.runtime.rememberUpdatedState(::startFor)
     fun at(x: Float, w: Int, from: Long) = from + (x / w * curSpan).toLong()
     Box(modifier.clip(RoundedCornerShape(12.dp)).background(track.copy(alpha = 0.5f))) {
         Canvas(
             Modifier.fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures { o -> onSeek(at(o.x, size.width, dragStart ?: curStartFor(curPosOf()))) } }
+                .pointerInput(Unit) { detectTapGestures { o -> seekNow(at(o.x, size.width, dragStart ?: curStartFor(curPosOf()))) } }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
                         onDragStart = { dragStart = curStartFor(curPosOf()) },
                         onDragEnd = { dragStart = null },
                         onDragCancel = { dragStart = null },
-                    ) { ch, _ -> onSeek(at(ch.position.x, size.width, dragStart ?: curStartFor(curPosOf()))) }
+                    ) { ch, _ -> seekNow(at(ch.position.x, size.width, dragStart ?: curStartFor(curPosOf()))) }
                 },
         ) {
             val w = size.width

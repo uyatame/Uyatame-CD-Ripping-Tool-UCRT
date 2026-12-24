@@ -110,6 +110,14 @@ class SpotifyViewModel(app: Application) : AndroidViewModel(app) {
         com.spotify.sdk.android.auth.AuthorizationClient.createLoginActivityIntent(activity, SpotifyAuth.request(ctx))
 
     fun logout() {
+        // 読み込みの途中のものは止める(ログアウトしたあとに、前のアカウントの名前や一覧が入らないように)
+        listJobs.values.forEach { it.cancel() }
+        listJobs.clear()
+        meJob?.cancel()
+        upNextJob?.cancel()
+        upNextLoading = false
+        searchJob?.cancel()
+        searching = false
         SpotifyAuth.logout(ctx)
         loggedIn = false
         userName = ""
@@ -122,8 +130,11 @@ class SpotifyViewModel(app: Application) : AndroidViewModel(app) {
         disconnect()
     }
 
+    private var meJob: Job? = null
+
     private fun onLoggedIn() {
-        viewModelScope.launch {
+        meJob?.cancel()
+        meJob = viewModelScope.launch {
             val me = withContext(Dispatchers.IO) { runCatching { SpotifyApi.me(ctx) } }
             me.onSuccess { userName = it.name; userId = it.id }
                 .onFailure { handleError(it) }
@@ -205,7 +216,7 @@ class SpotifyViewModel(app: Application) : AndroidViewModel(app) {
     fun runSearch() {
         val q = query.trim()
         searchJob?.cancel()
-        if (q.isEmpty()) { search = null; searchError = null; return }
+        if (q.isEmpty()) { search = null; searchError = null; searching = false; return }
         searching = true
         searchError = null
         searchJob = viewModelScope.launch {

@@ -46,6 +46,11 @@ class AutoService : MediaBrowserService() {
 
     override fun onLoadChildren(parentId: String, result: Result<MutableList<MediaBrowser.MediaItem>>) {
         val vm = AutoBridge.vm
+        // (つないだときは設定をまだ読んでいなかったことがあるので、ここでも確かめる)
+        if (AutoBridge.enabled == false) {
+            result.sendResult(mutableListOf())
+            return
+        }
         if (vm == null) {
             // 再生の部品が無い(スマートフォンで UCRT を起動していない)
             result.sendResult(mutableListOf(item(NONE, S(R.string.auto_open_app), S(R.string.auto_open_app_desc), browsable = false, playable = false)))

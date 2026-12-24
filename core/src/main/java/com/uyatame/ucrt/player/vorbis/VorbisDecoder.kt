@@ -394,6 +394,8 @@ internal class Codebook(
             val dim = b.bits(16)
             val entries = b.bits(24)
             if (entries > (1 shl 20)) throw VorbisException("Vorbis: codebook too large")
+            // 次元が 0 だと、値を読む繰り返しが進まない(壊れたファイル)
+            if (dim == 0 || entries == 0) throw VorbisException("Vorbis: bad codebook")
             val lens = IntArray(entries)
             if (b.bits(1) == 0) {
                 val sparse = b.bits(1) == 1
@@ -419,10 +421,11 @@ internal class Codebook(
                 val delta = float32(b.bits(32))
                 val valueBits = b.bits(4) + 1
                 val seq = b.bits(1) == 1
+                if (entries.toLong() * dim > (8 shl 20)) throw VorbisException("Vorbis: codebook too large")
                 val lookup = if (type == 1) lookup1(entries, dim) else entries * dim
+                if (lookup <= 0) throw VorbisException("Vorbis: bad codebook")
                 if (lookup.toLong() * valueBits > b.left()) throw VorbisException("Vorbis: short setup header")
                 val mult = IntArray(lookup) { b.bits(valueBits) }
-                if (entries.toLong() * dim > (8 shl 20)) throw VorbisException("Vorbis: codebook too large")
                 val v = FloatArray(entries * dim)
                 for (e in 0 until entries) {
                     if (lens[e] == 0) continue
@@ -433,7 +436,8 @@ internal class Codebook(
                         val x = mult[off] * delta + min + last
                         v[e * dim + i] = x
                         if (seq) last = x
-                        if (type == 1) div *= lookup
+                        // (使い切ったあとは 0 番目なので、あふれないところで止める)
+                        if (type == 1 && div <= entries) div *= lookup
                     }
                 }
                 values = v

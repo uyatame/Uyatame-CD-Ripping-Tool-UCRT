@@ -25,6 +25,10 @@ object AudioInfo {
 
     fun detail(ctx: Context, item: PlayItem): Detail? {
         if (item.cdTrack != null) return Detail("CD-DA", 44100, 16, 1411, false, "CD-DA 44.1 kHz / 16 bit · 1411 kbps", 0L)
+        // AirPlay で受けている音: AirPlay "送信元の名前"
+        if (item.uri?.scheme == "ucrt-airplay") {
+            return Detail("AirPlay", 44100, 16, 0, false, com.uyatame.ucrt.airplay.AirPlayBridge.qualityLabel(), 0L)
+        }
         // CUE シートで分けた曲は、元のファイルを調べる
         val uri = item.uri?.let { Uri.parse(com.uyatame.ucrt.library.Cue.fileUri(it.toString())) } ?: return null
         if (com.uyatame.ucrt.player.dsd.DsdFile.isDsd(Uri.decode(uri.toString()))) {

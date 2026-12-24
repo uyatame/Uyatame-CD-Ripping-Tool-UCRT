@@ -86,6 +86,10 @@ import java.io.OutputStream
 sealed class ActionSnack(val text: String, val action: String) {
     class OpenAlbum(text: String, val album: String, val artist: String) : ActionSnack(text, S(R.string.view_in_library))
     class UndoMeta(text: String) : ActionSnack(text, S(R.string.undo))
+    /** 「元に戻す」付き(お気に入り・音質チェックから外したときなど) */
+    class Undo(text: String, val undo: () -> Unit) : ActionSnack(text, S(R.string.undo))
+    /** ほかの操作付き(ガラスを戻すなど) */
+    class Act(text: String, action: String, val run: () -> Unit) : ActionSnack(text, action)
 }
 
 fun fmtTime(sectors: Int): String = "%d:%02d".format(sectors / 75 / 60, sectors / 75 % 60)
@@ -93,6 +97,9 @@ fun fmtMs(ms: Long): String {
     val s = ms / 1000
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, s / 60 % 60, s % 60) else "%d:%02d".format(s / 60, s % 60)
 }
+
+/** 曲情報の候補の取得元: CD-TEXT */
+private const val CDTEXT_SOURCE = "CD-TEXT"
 
 class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Application = app
@@ -117,6 +124,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private val library = Library(app)
     /** お気に入り・プレイリスト・再生履歴 */
     val store = com.uyatame.ucrt.data.PlayerStore(app)
+    /** 聴いた曲の記録(ListenBrainz) */
+    val scrobbler = Scrobbler(app, viewModelScope)
 
     /**
      * ライブラリの画面の行き先(空ならトップ)。
@@ -180,6 +189,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun libHome() = libStack.clear()
 
+    /** アプリの画面で音量ボタンを押した時刻(アプリの DAC の音量表示を出す。0 なら出さない) */
+    var volumeHudAt by mutableLongStateOf(0L)
+
+    /** ライブラリのトップで、タブをもう一度押した回数(増えたらトップの一覧を先頭へ戻す) */
+    var libScrollTop by mutableIntStateOf(0)
+        private set
+
+    /** ライブラリのタブをもう一度押したとき: 開いている画面があればトップへ、トップなら先頭へ戻す */
+    fun libReselect() { if (libStack.isEmpty()) libScrollTop++ else libStack.clear() }
+
+    /** 次に再生画面を開いたときに最初に出すページ(0 = お気に入り、1 = 再生中、2 = 再生リスト)。開いたら 1 に戻す */
+    var playerStartPage by mutableStateOf(1)
+
     /** 再生画面などからライブラリの画面を開くとき、ライブラリのタブへ切り替えるための合図 */
     var libNavEvent by mutableIntStateOf(0)
         private set
@@ -192,8 +214,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** ホームボタン(UCRT がホーム画面のとき)を押したときに、最初の画面(ライブラリのトップ)に戻る */
     fun goHome() {
         libHome()
-        libNavEvent++
+        homeEvent++
     }
+
+    /** ディスクの画面を開く合図(ライブラリの取り込みの入口から) */
+    var openDiscEvent by mutableIntStateOf(0)
+        private set
+
+    fun requestOpenDisc() { openDiscEvent++ }
+
+    /** ホームボタンが押された合図(ホームアプリのとき、リスニングルームへ戻る) */
+    var homeEvent by mutableIntStateOf(0)
+        private set
 
     // ---- 曲を選ぶ(まとめてプレイリストに入れる) ----
 
@@ -358,6 +390,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val selected = mutableStateMapOf<Int, Boolean>()
     val progress = mutableStateMapOf<Int, Float>()
     val trackStatus = mutableStateMapOf<Int, String>()
+    /** 曲ごとの取り込みの状態(ディスク画面の印。RipState の値) */
+    val trackState = mutableStateMapOf<Int, Int>()
+    /** 曲ごとの読み取りエラーのセクター数(取り込んだ曲だけ) */
+    val trackErrors = mutableStateMapOf<Int, Int>()
+    /** エラーは無いが、確かでない曲(読み直しが多い・AccurateRip と合わない)。曲の番号 → 理由 */
+    val trackUnsure = mutableStateMapOf<Int, String>()
+
+    /** ディスク画面の印に使う、曲の取り込みの状態 */
+    object RipState {
+        const val WAITING = 0
+        const val RIPPING = 1
+        const val DONE = 2
+        const val FAILED = 3
+        const val SKIPPED = 4
+        const val CANCELED = 5
+    }
+
+    /**
+     * 直前の取り込みの結果(ディスク画面の結果のカード)。新しいディスクを読んだら消す。
+     * errorTracks は読み取りエラーのあった曲(番号とセクター数)
+     */
+    class RipResult(
+        val ripped: Int,
+        val skipped: Int,
+        val errorTracks: List<Pair<Int, Int>>,
+        val ms: Long,
+        val album: String,
+        val artist: String,
+        /** 0 = 終わった、1 = 中止した、2 = 失敗した */
+        val end: Int,
+        /** エラーは無いが確かでない曲(番号と理由) */
+        val unsure: List<Pair<Int, String>> = emptyList(),
+        /** CUETools DB の結果(照合しなかったときは null) */
+        val ctdb: String? = null,
+    )
+
+    var ripResult by mutableStateOf<RipResult?>(null)
+
+    /** これより多く読み直した曲は、確かでない曲として知らせる */
+    private val UNSURE_REREADS = 30
+
+    fun dismissRipResult() { ripResult = null }
+
+    /** 指定した曲だけを選んで、取り込み直す(結果のカードの「○曲目を取り込み直す」) */
+    fun retryTracks(numbers: List<Int>) {
+        if (busy) return
+        audioTracks.forEach { selected[it.number] = it.number in numbers }
+        prepareRip(retry = true)
+    }
 
     // ---- ライブラリ ----
     var albums by mutableStateOf<List<LibAlbum>>(emptyList())
@@ -407,9 +488,39 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var logText by mutableStateOf("")
         private set
     var snack by mutableStateOf<String?>(null)
+    /** 最初の設定の案内を出すか(入れたばかりのとき・前の版から更新したとき・ヘルプから開き直したとき) */
+    var showSetup by mutableStateOf(false)
+    /** 前の版から更新した人への案内か(「新しくなったこと」から始める) */
+    var setupUpdated by mutableStateOf(false)
+        private set
+
+    fun finishSetup() {
+        showSetup = false
+        set(Keys.setupDone, true)
+        set(Keys.setupSeen, SetupGuide.VERSION)
+    }
+
+    fun openSetup() { setupUpdated = false; showSetup = true }
 
     /** アプリの画面に戻ってくるたびに増える(ほかのアプリの設定画面から戻ったときに、状態を確かめ直すため) */
     var resumeTick by mutableIntStateOf(0)
+
+    /** 動きが重いので、ガラスを 1 段下げている(このアプリを開いている間だけ) */
+    var glassJanky by mutableStateOf(false)
+        private set
+    /** 「戻す」を押した(このアプリを開いている間は、重くても下げない) */
+    var glassJankIgnored by mutableStateOf(false)
+        private set
+
+    /** 動きが重いと分かった(1 回だけお知らせを出し、［戻す］を添える) */
+    fun onGlassJank() {
+        if (glassJanky || glassJankIgnored) return
+        glassJanky = true
+        actionSnack = ActionSnack.Act(S(R.string.glass_jank_notice), S(R.string.glass_restore)) {
+            glassJanky = false
+            glassJankIgnored = true
+        }
+    }
 
     /** ほかの音楽アプリの曲の再生画面を開いているか */
     var externalPlayerOpen by mutableStateOf(false)
@@ -453,10 +564,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             app, detachReceiver, IntentFilter(UsbManager.ACTION_USB_DEVICE_DETACHED), ContextCompat.RECEIVER_NOT_EXPORTED,
         )
         MediaBridge.player = player
+        com.uyatame.ucrt.airplay.AirPlayBridge.attachPlayer(player)
+        com.uyatame.ucrt.airplay.AirPlaySendBridge.attachPlayer(player)
+        // AirPlay 受信機は設定 (使うか・受信機名) に従って起動・停止する
+        viewModelScope.launch {
+            settings.collect { s ->
+                // (「使う機能」でストリーミングを使わないときは、受信機も動かさない)
+                com.uyatame.ucrt.airplay.AirPlayBridge.applySettings(app, s.airplayEnabled && s.featureOn(Features.STREAMING), s.airplayName, s.airplay2)
+            }
+        }
         MediaBridge.quit = { quitApp(null) }
         // ロック画面(別のアクティビティ)が、この再生の状態をそのまま使えるように、実行中の自分を教える。画面が点いたときの合図も受け取る
         instance = this
         LockScreen.register(app, this)
+        // 前にダウンロードした更新の APK は消す(入れ終わった・やめたもの)
+        viewModelScope.launch(Dispatchers.IO) { runCatching { AppUpdater.cleanup(app) } }
+        // 最初の設定の案内: 入れたばかり(保存された設定が 1 つも無い)なら「ようこそ」から、前の版から更新した人には「新しくなったこと」から出す
+        // (読み込んだ最初の値だけで決める。案内の途中で設定を書いても、案内が消えないように)
+        viewModelScope.launch {
+            val first = settings.first { it.loaded }
+            val mode = SetupGuide.mode(first.setupSeen, first.setupDone, first.anyPrefs)
+            if (mode == SetupGuide.Mode.First) set(Keys.setupSeen, SetupGuide.STARTED)
+            setupUpdated = mode == SetupGuide.Mode.Update
+            if (mode != SetupGuide.Mode.None) showSetup = true
+            // 前の版からの引き継ぎの書き込みは、案内を決めたあとで(先に書くと、入れたばかりの人が「更新した人」に見えてしまう)
+            // 見た目の移行(前の版でガラスを使っていた人は Liquid Glass へ。1 回だけ)
+            runCatching { repo.migrateGlass() }
+            // 以前の版で保存した連絡先メールアドレスは不要になったので消す
+            runCatching { repo.set(com.uyatame.ucrt.data.Keys.contactEmail, "") }
+        }
         // 起動したら、新しい版が出ていないか確かめる(設定を読み込んで、画面が落ち着いてから)
         viewModelScope.launch {
             if (repo.flow.first().updateCheck) {
@@ -479,6 +615,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var lastExternal: Boolean? = null
             var lastSilent: Int? = null
             settings.collect { s ->
+                // (保存した設定を読み終える前の、初めの値は使わない。使うと、音量を「受け取った」ことになり、
+                // DAC によっては最大の音量で鳴ってしまう)
+                if (!s.loaded) return@collect
                 val eqState = listOf(s.eqActive, s.eqCurrentBands, s.eqPreamp, s.eqAutoPreamp)
                 if (eqState != lastEqState) {
                     lastEqState = eqState
@@ -498,6 +637,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 keep.target = s.dacKeepAliveTarget
                 if (s.dacKeepAlive && !keep.running) keep.start(ctx) else if (!s.dacKeepAlive && keep.running) keep.stop(ctx)
                 player.usbVolumeStep = s.usbVolumeStep
+                player.dacVolumeKeys = s.dacVolumeKeys
                 player.swipePrevToTrack = s.swipePrevMode == 1
                 // サイレントモード(設定が変わったときだけ。ホーム画面の変化は、画面に戻ってきたときに合わせる)
                 if (s.silentMode != lastSilent) { lastSilent = s.silentMode; syncSilent(s) }
@@ -513,18 +653,35 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 com.uyatame.ucrt.player.AudioEngine.appVolume =
                     if (s.fineVolume) com.uyatame.ucrt.player.AudioEngine.appVolumeOf(s.appVolumeStep) else 1f
                 player.gapless = s.gapless
+                player.crossfadeMs = s.crossfadeSec * 1000L
+                player.sleepFade = s.sleepFade
+                player.crossfadeKeepAlbum = s.crossfadeKeepAlbum
+                com.uyatame.ucrt.player.AudioEngine.speed = s.playSpeed / 100f
+                // 周波数の変換の方式(次に作る出力・変換から効く)
+                com.uyatame.ucrt.player.Soxr.mode = s.resampler
+                com.uyatame.ucrt.player.Soxr.phase = s.resamplerPhase
+                com.uyatame.ucrt.player.Soxr.steep = s.resamplerSteep
+                val lbWas = scrobbler.enabled && scrobbler.token.isNotBlank()
+                scrobbler.enabled = s.lbEnabled
+                scrobbler.token = s.lbToken
+                // オンにした・トークンを入れたときは、ためている分を送る
+                if (!lbWas && s.lbEnabled && s.lbToken.isNotBlank()) scrobbler.flush()
                 val rg = com.uyatame.ucrt.player.ReplayGain
                 val rgMode = s.rgEffective
                 // 使う・使わない、曲ごと・アルバムごとを変えたら、今の曲の値を読み直す(足す量などはすぐに効く)
                 val rgReload = rg.mode != rgMode && (rg.mode == 0 || rgMode == 0)
                 rg.mode = rgMode
+                rgAutoOn = rgMode != 0 && s.rgAuto
+                if (rgAutoOn) rgAutoCheck()
                 rg.preampDb = s.rgPreamp.toFloat()
                 rg.preventClipping = s.rgNoClip
                 val dsdChanged = com.uyatame.ucrt.player.AudioEngine.dsdMode != s.dsdMode ||
-                    com.uyatame.ucrt.player.AudioEngine.dsdSwap != s.dsdSwap
+                    com.uyatame.ucrt.player.AudioEngine.dsdSwap != s.dsdSwap ||
+                    com.uyatame.ucrt.player.AudioEngine.builtinDop != s.builtinDop
                 com.uyatame.ucrt.player.AudioEngine.dsdMode = s.dsdMode
                 com.uyatame.ucrt.player.AudioEngine.dsdSwap = s.dsdSwap
                 com.uyatame.ucrt.player.AudioEngine.builtinDop = s.builtinDop
+                com.uyatame.ucrt.player.usb.UsbDac.settleByDac = com.uyatame.ucrt.player.usb.DacSwitch.parse(s.dsdSettleByDac)
                 val devChanged = com.uyatame.ucrt.player.AudioEngine.preferredKey != s.outputDevice
                 com.uyatame.ucrt.player.AudioEngine.preferredKey = s.outputDevice
                 val eng = com.uyatame.ucrt.player.AudioEngine
@@ -546,8 +703,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 lastEq = s.eqActive
             }
         }
-        // 以前の版で保存した連絡先メールアドレスは不要になったので消す
-        viewModelScope.launch { repo.set(com.uyatame.ucrt.data.Keys.contactEmail, "") }
         // キャッシュの片付け(作業の一時ファイルの消し残し・ジャケットの縮小版の上限・NAS の曲の一時コピーの上限と期限)
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val c = ctx.cacheDir
@@ -561,25 +716,55 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         player.onQueueStart = { playPrevList() }
         // Android Auto(試験的)から、この再生を使えるようにする
         AutoBridge.register(this)
+        // AirPlay の受信を自動でオフにする: 接続の無い待機が 10 分続いたとき(受信側が知らせる)・ほかの曲を再生し始めたとき
+        com.uyatame.ucrt.airplay.AirPlayBridge.onAutoOff = { why ->
+            viewModelScope.launch {
+                if (settings.value.airplayEnabled) {
+                    set(Keys.airplayEnabled, false)
+                    snack = why
+                }
+            }
+        }
         player.onStateChanged = {
+            airplayOffOnOtherPlayback()
             updateService()
             loadPlayerArt()
             updateWidget()
             recordHistory()
+            rgAutoCheck()
             saveModes()
             saveResume()
         }
-        viewModelScope.launch(Dispatchers.IO) { com.uyatame.ucrt.player.RgStore.load(ctx) }
+        viewModelScope.launch(Dispatchers.IO) {
+            com.uyatame.ucrt.player.RgStore.load(ctx)
+            com.uyatame.ucrt.library.FeatureStore.load(ctx)
+        }
         viewModelScope.launch {
             store.load()
             libAll = withContext(Dispatchers.IO) { library.loadCache() }
             // アルバムへのまとめは曲が多いと時間がかかるので、画面のスレッドの外で行う
             albums = withContext(Dispatchers.Default) { Library.group(libAll) }
+            refreshSmartPlaylists()
             restoreQueue()
             val s = repo.flow.first()
             if (s.outputUri != null || s.libraryFolders.isNotEmpty()) {
+                // 前に読んだ一覧(控え)があれば、画面はそれですぐ出せるので、読み直しは起動が落ち着いてから
+                // (起動の直後に全フォルダを読むと、最初の画面を描くのと取り合って、起動が遅く感じられるため)
+                if (libAll.isNotEmpty() && !library.needsFullRescan) kotlinx.coroutines.delay(STARTUP_RESCAN_DELAY_MS)
                 // 以前の版の一覧には音質・ジャンルが無いので、一度だけ全曲を読み直す
                 refreshLibrary(fresh = library.needsFullRescan, base = s)
+            }
+        }
+        // 聴いた曲の記録(ListenBrainz)。1 秒ごとに、鳴っている時間を数える
+        viewModelScope.launch {
+            var last = android.os.SystemClock.elapsedRealtime()
+            while (true) {
+                delay(1000)
+                val now = android.os.SystemClock.elapsedRealtime()
+                val dt = (now - last).coerceIn(0L, 5000L)
+                last = now
+                val playing = player.isPlaying && !com.uyatame.ucrt.aging.Aging.usesPlayer
+                scrobbler.tick(player.current, playing, player.durationMs, dt, player.positionMs)
             }
         }
         // 再生中は、位置をときどき保存しておく(アプリが閉じられても続きから再生できるように)
@@ -617,7 +802,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun analyzeReplayGain(all: Boolean) {
         if (rgAnalyzing) return
-        val targets = albums.filter { a -> all || a.tracks.any { !com.uyatame.ucrt.player.RgStore.has(it.uri) } }
+        // (おすすめに使う曲の特徴も、同じ読み込みで求める。特徴の無い曲があるアルバムも対象)
+        val targets = albums.filter { a ->
+            all || a.tracks.any { !com.uyatame.ucrt.player.RgStore.has(it.uri) || !com.uyatame.ucrt.library.FeatureStore.has(it.uri) }
+        }
         val total = targets.sumOf { it.tracks.size }
         if (total == 0) {
             snack = S(R.string.rg_all_analyzed)
@@ -626,10 +814,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         rgAnalyzing = true
         rgProgress = 0f
         rgStop = false
-        // 再生中は音が途切れないよう少ないスレッド・低い優先度で、止まっているときは全部の CPU を使う
+        // 止まっているときは全部の CPU を使う。再生中は音が途切れないよう、1 本だけ・低い優先度で進める
+        // (始めたあとに再生を始めても、曲の途中から絞る。rgThrottle)
         val playing = player.isPlaying
         val n = if (playing) 2 else Runtime.getRuntime().availableProcessors().coerceIn(2, 8)
         val prio = if (playing) android.os.Process.THREAD_PRIORITY_BACKGROUND else 5
+        rgBasePrio = prio
         rgJob = viewModelScope.launch {
             val done = java.util.concurrent.atomic.AtomicInteger()
             val analyzed = java.util.concurrent.atomic.AtomicInteger()
@@ -656,9 +846,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     for (a in targets) {
                         if (rgStop) break
                         // foobar2000 などで解析してタグに書いた値がある曲は、その値をそのまま使うので解析しない(アルバムの全曲にあるとき)
-                        if (a.tracks.all { com.uyatame.ucrt.player.ReplayGain.hasTags(ctx, it.uri) }) {
-                            tagged.addAndGet(a.tracks.size)
-                            done.addAndGet(a.tracks.size)
+                        // (曲の特徴が無い曲だけは、特徴を求めるために読む)
+                        val needRg = !a.tracks.all { com.uyatame.ucrt.player.ReplayGain.hasTags(ctx, it.uri) } &&
+                            (all || a.tracks.any { !com.uyatame.ucrt.player.RgStore.has(it.uri) })
+                        if (!needRg) {
+                            val feat = a.tracks.filter { all || !com.uyatame.ucrt.library.FeatureStore.has(it.uri) }
+                            if (a.tracks.all { com.uyatame.ucrt.player.ReplayGain.hasTags(ctx, it.uri) }) tagged.addAndGet(a.tracks.size)
+                            done.addAndGet(a.tracks.size - feat.size)
+                            for (t in feat) futures.add(pool.submit {
+                                if (rgStop) return@submit
+                                rgNow = t.title + S(R.string.separator) + a.title
+                                if (analyzeTrack(t) == null) failed.incrementAndGet()
+                                done.incrementAndGet()
+                            })
                             continue
                         }
                         val left = java.util.concurrent.atomic.AtomicInteger(a.tracks.size)
@@ -673,12 +873,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         })
                     }
                     for (f in futures) {
-                        try { f.get() } catch (e: InterruptedException) { break }
+                        try { f.get() } catch (e: InterruptedException) { break } catch (e: java.util.concurrent.ExecutionException) {
+                            // 1 曲の失敗で、解析の全部(とアプリ)を止めない
+                            failed.incrementAndGet()
+                            log("replaygain: ${e.cause}")
+                        }
                     }
                 }
             } finally {
                 rgStop = true
                 pool.shutdownNow()
+                com.uyatame.ucrt.library.FeatureStore.flush()
                 ui.cancel()
                 rgAnalyzing = false
                 rgStatus = ""
@@ -693,19 +898,70 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 1 曲を解析する。読めなかった曲・DSD・途中でやめたときは null */
     private fun analyzeTrack(t: com.uyatame.ucrt.library.LibTrack): RgTrack? {
         var m: com.uyatame.ucrt.player.LoudnessMeter? = null
+        var fm: com.uyatame.ucrt.library.FeatureMeter? = null
+        val slot = RgSlot()
         val ok = runCatching {
             player.decodeForAnalysis(itemOf(t), { rgStop }) { buf, frames, ch, rate ->
+                rgThrottle(slot)
                 val meter = m ?: com.uyatame.ucrt.player.LoudnessMeter(rate, ch).also { m = it }
                 meter.feed(buf, frames)
+                // おすすめに使う曲の特徴(テンポ・明るさ・大きさ)も同じ音から求める
+                (fm ?: com.uyatame.ucrt.library.FeatureMeter(rate, ch).also { fm = it }).feed(buf, frames)
             }
         }.getOrElse { e ->
             if (!rgStop) log(S(R.string.rg_cannot_analyze, t.title, e.message ?: e.javaClass.simpleName))
             false
-        }
+        }.also { slot.release() }
         val meter = m ?: return null
         if (!ok || rgStop) return null
+        fm?.result()?.let { com.uyatame.ucrt.library.FeatureStore.put(t.uri, it) }
         val l = com.uyatame.ucrt.player.LoudnessMeter.integrated(meter.blocks)
         return RgTrack(t.uri, l?.let { com.uyatame.ucrt.player.LoudnessMeter.gainDb(it) }, meter.peak, meter.blocks)
+    }
+
+    /** AirPlay 以外の曲を再生し始めたら、AirPlay の受信をオフにする(受けている途中にほかの曲を選んだときも) */
+    private fun airplayOffOnOtherPlayback() {
+        val cur = player.current ?: return
+        if (!player.isPlaying || cur.uri?.scheme == "ucrt-airplay") return
+        if (!settings.value.airplayEnabled) return
+        com.uyatame.ucrt.player.AudioEngine.log("airplay: other playback started, turning the receiver off")
+        set(Keys.airplayEnabled, false)
+        snack = S(R.string.airplay_auto_off_play)
+    }
+
+    /** 解析を始めたときのスレッドの優先度(再生が止まったら戻す) */
+    @Volatile private var rgBasePrio = 0
+    /** 再生中に解析を進めてよい 1 本の枠 */
+    private val rgPlayingSlot = java.util.concurrent.Semaphore(1)
+
+    /** 解析の 1 本のスレッドの状態(再生中の枠を持っているか・今の優先度) */
+    private inner class RgSlot {
+        var held = false
+        var prio = Int.MIN_VALUE
+        fun release() {
+            if (held) { held = false; rgPlayingSlot.release() }
+        }
+        fun priority(p: Int) {
+            if (p != prio) { prio = p; runCatching { android.os.Process.setThreadPriority(p) } }
+        }
+    }
+
+    /**
+     * 解析の読み込みのたびに呼ぶ。再生中は、枠を持つ 1 本だけが低い優先度で進み、ほかは再生が止まるまで待つ
+     * (DSD の変換などの重い再生と、CPU を取り合って音が途切れないように)。止まったら、枠を返して元の速さに戻る
+     */
+    private fun rgThrottle(slot: RgSlot) {
+        while (!rgStop && player.isPlaying) {
+            if (slot.held || rgPlayingSlot.tryAcquire()) {
+                slot.held = true
+                slot.priority(android.os.Process.THREAD_PRIORITY_BACKGROUND + 4)
+                return
+            }
+            slot.priority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+            Thread.sleep(200)
+        }
+        slot.release()
+        slot.priority(rgBasePrio)
     }
 
     /** アルバムの全曲の結果から、アルバムの値を求めて保存する。値を付けた曲の数を返す */
@@ -723,6 +979,79 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         for (r in list) if (r.gain != null) values[r.uri] = com.uyatame.ucrt.player.RgInfo(r.gain, r.peak, albumGain, albumPeak)
         if (values.isNotEmpty()) com.uyatame.ucrt.player.RgStore.putAll(values)
         return values.size
+    }
+
+    // ---- 再生しながらの自動の解析(ReplayGain の値が無い曲) ----
+
+    /** 設定: 値が無い曲を、再生している間に裏で解析する(rgAuto) */
+    @Volatile private var rgAutoOn = false
+    /** 解析を待っている曲(uri → 曲)。今の曲と次の曲だけを入れる */
+    private val rgAutoWait = java.util.LinkedHashMap<String, PlayItem>()
+    /** 解析しようとして読めなかった・タグがあった曲(同じ曲を何度も試さない) */
+    private val rgAutoSkip = java.util.HashSet<String>()
+    private var rgAutoThread: Thread? = null
+
+    /**
+     * 今の曲と次の曲に ReplayGain の値が無ければ、裏で 1 曲ずつ解析して保存する。
+     * 次の曲は流れる前に値がそろうので、その曲から大きさがそろう(今の曲は、次に流したときから)
+     */
+    private fun rgAutoCheck() {
+        if (!rgAutoOn || rgAnalyzing || com.uyatame.ucrt.player.ReplayGain.mode == 0) return
+        val q = player.queue
+        val i = player.index
+        synchronized(rgAutoWait) {
+            for (k in i..i + 1) {
+                val it = q.getOrNull(k) ?: continue
+                val u = it.uri ?: continue
+                // CD・CUE シートで分けた曲(1 つのファイルに複数の曲)は対象にしない
+                if (it.cdTrack != null || it.startMs > 0 || it.endMs > 0) continue
+                if (u.scheme != "content" && u.scheme != "file") continue
+                val key = u.toString()
+                if (key in rgAutoSkip) continue
+                if (com.uyatame.ucrt.player.RgStore.has(key) && com.uyatame.ucrt.library.FeatureStore.has(key)) continue
+                rgAutoWait[key] = it
+            }
+            if (rgAutoWait.isEmpty() || rgAutoThread?.isAlive == true) return
+            rgAutoThread = Thread({ rgAutoRun() }, "rg-auto").apply { isDaemon = true; start() }
+        }
+    }
+
+    private fun rgAutoRun() {
+        runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND + 4) }
+        while (true) {
+            val (key, item) = synchronized(rgAutoWait) {
+                val e = rgAutoWait.entries.firstOrNull() ?: run { rgAutoThread = null; return }
+                rgAutoWait.remove(e.key)
+                rgAutoSkip.add(e.key)
+                e.key to e.value
+            }
+            if (!rgAutoOn || rgAnalyzing) continue
+            val needRg = !com.uyatame.ucrt.player.RgStore.has(key) && !com.uyatame.ucrt.player.ReplayGain.hasTags(ctx, key)
+            val needFeat = !com.uyatame.ucrt.library.FeatureStore.has(key)
+            if (!needRg && !needFeat) continue
+            var m: com.uyatame.ucrt.player.LoudnessMeter? = null
+            var fm: com.uyatame.ucrt.library.FeatureMeter? = null
+            val ok = runCatching {
+                player.decodeForAnalysis(item, { !rgAutoOn || rgAnalyzing }) { buf, frames, ch, rate ->
+                    val meter = m ?: com.uyatame.ucrt.player.LoudnessMeter(rate, ch).also { m = it }
+                    meter.feed(buf, frames)
+                    if (needFeat) (fm ?: com.uyatame.ucrt.library.FeatureMeter(rate, ch).also { fm = it }).feed(buf, frames)
+                }
+            }.getOrDefault(false)
+            val meter = m ?: continue
+            if (!ok || !rgAutoOn) continue
+            // おすすめに使う曲の特徴も保存する
+            fm?.result()?.let {
+                com.uyatame.ucrt.library.FeatureStore.put(key, it)
+                com.uyatame.ucrt.library.FeatureStore.flush()
+            }
+            if (!needRg) continue
+            val gain = com.uyatame.ucrt.player.LoudnessMeter.integrated(meter.blocks)
+                ?.let { com.uyatame.ucrt.player.LoudnessMeter.gainDb(it) } ?: continue
+            // アルバムの値は、アルバムの全曲を解析したときだけ求まるので、ここでは付けない(アルバムごとのときも曲の値を使う)
+            com.uyatame.ucrt.player.RgStore.putAll(mapOf(key to com.uyatame.ucrt.player.RgInfo(gain, meter.peak, null, null)))
+            com.uyatame.ucrt.player.AudioEngine.log("replaygain: auto-analyzed ${item.title}: $gain dB (peak ${meter.peak})")
+        }
     }
 
     fun cancelReplayGainAnalysis() {
@@ -816,6 +1145,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         if (instance === this) instance = null
         LockScreen.unregister(ctx)
+        rgStop = true // 音の大きさの解析のスレッドも止める
+        rgAutoOn = false
+        UpsampleJobs.onFinished = {}
+        UpsampleJobs.log = {}
         // 終了処理で再生リストが空になる前に、続きを保存しておく
         saveJob?.cancel()
         saveModes()
@@ -841,6 +1174,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         KeepAliveService.hide(ctx)
     }
 
+    /** 起動したあと、ライブラリの読み直しを始めるまで待つ時間 */
+    private val STARTUP_RESCAN_DELAY_MS = 3000L
+
     fun log(msg: String) {
         // ドライブの読み取りなど、別のスレッドからも呼ばれるので、書き換えはメインスレッドで行う(同時に書いて消えないように)
         if (android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
@@ -861,6 +1197,64 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** 確認中 */
     var updateChecking by mutableStateOf(false)
         private set
+    /** アプリの中での更新: ダウンロードの進み具合(0〜1。していなければ null) */
+    var updateProgress by mutableStateOf<Float?>(null)
+        private set
+    /** アプリの中での更新: 失敗したときの言葉(画面に出す) */
+    var updateError by mutableStateOf<String?>(null)
+    /** 確かめ終えて、入れる許可を待っている APK(許可の画面から戻ったら入れる) */
+    var updateReady by mutableStateOf<java.io.File?>(null)
+        private set
+    @Volatile private var updateCancel = false
+    private var updateJob: kotlinx.coroutines.Job? = null
+
+    /** 更新の APK をダウンロードして確かめ、入れる(許可が無ければ、許可の画面を開いてから) */
+    fun downloadUpdate(r: com.uyatame.ucrt.meta.ReleaseInfo, openPermission: (android.content.Intent) -> Unit) {
+        val a = r.apk ?: return
+        if (updateJob?.isActive == true) return
+        updateError = null
+        updateCancel = false
+        updateProgress = 0f
+        updateJob = viewModelScope.launch {
+            val file = runCatching {
+                withContext(Dispatchers.IO) {
+                    val f = AppUpdater.download(ctx, a, { p -> updateProgress = p }, { updateCancel })
+                    AppUpdater.verify(ctx, f)
+                    f
+                }
+            }.onFailure { e ->
+                if (e is java.util.concurrent.CancellationException || updateCancel) return@onFailure
+                log("update: ${a.name} failed: ${e.javaClass.simpleName}: ${e.message}")
+                updateError = if (e is com.uyatame.ucrt.update.ApkUpdate.Rejected) S(e.reason) else errorText(e)
+            }.getOrNull()
+            updateProgress = null
+            if (file == null) return@launch
+            log("update: ${a.name} downloaded and verified")
+            updateReady = file
+            if (AppUpdater.canInstall(ctx)) installUpdate() else openPermission(AppUpdater.permissionIntent(ctx))
+        }
+    }
+
+    /** 確かめ終えた APK を入れる(許可があれば) */
+    fun installUpdate() {
+        val f = updateReady ?: return
+        if (!AppUpdater.canInstall(ctx)) return
+        updateReady = null
+        updateOffer = null
+        viewModelScope.launch {
+            runCatching { withContext(Dispatchers.IO) { AppUpdater.install(ctx, f) } }
+                .onFailure { e ->
+                    log("update: install failed: ${e.javaClass.simpleName}: ${e.message}")
+                    snack = S(R.string.update_install_failed, errorText(e))
+                }
+        }
+    }
+
+    fun cancelUpdate() {
+        updateCancel = true
+        updateJob?.cancel()
+        updateProgress = null
+    }
     private var updateChecked = false
 
     /**
@@ -914,7 +1308,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // ネイティブ DSD・DoP で音量を変えられないときは変えない(知らせるだけ)
         if (player.usbVolumeLocked()) return
         player.setUsbVolume(v)
-        if (save) set(com.uyatame.ucrt.data.Keys.usbVolume, v)
+        if (save) {
+            set(com.uyatame.ucrt.data.Keys.usbVolume, v)
+            com.uyatame.ucrt.player.usb.UsbDac.rememberVolume(v)
+        }
     }
 
     /** シンプルのイコライザー(10 バンド)を保存する */
@@ -977,6 +1374,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var artFor: PlayItem? = null
     /** ウィジェットに出すジャケット */
     private var widgetArt: android.graphics.Bitmap? = null
+    /** ウィジェットに出す形式と周波数(FLAC 96kHz/24bit など) */
+    private var widgetQuality = ""
 
     /** ホーム画面のウィジェットに、再生中の曲を出す */
     private fun updateWidget() {
@@ -987,6 +1386,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 PlayerWidget.State(
                     it.title, it.artist + if (it.album.isNotEmpty()) S(R.string.separator) + it.album else "",
                     player.isPlaying, if (artFor == cur) widgetArt else null,
+                    perfect = com.uyatame.ucrt.player.AudioEngine.bitPerfectActive,
+                    quality = if (artFor == cur) widgetQuality else "",
                 )
             },
         )
@@ -997,7 +1398,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cur = player.current
         if (cur == artFor) return
         artFor = cur
-        if (cur == null) { player.setArt(null); widgetArt = null; return }
+        if (cur == null) { player.setArt(null); widgetArt = null; widgetQuality = ""; return }
         viewModelScope.launch {
             val bmp = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1005,9 +1406,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     else cur.artKey?.let { ArtLoader.load(ctx, it, cur.artTrackUri, cur.artCoverUri, 512, cur.artFallbackUri)?.asAndroidBitmap() }
                 }.getOrNull()
             }
+            val q = withContext(Dispatchers.IO) { runCatching { com.uyatame.ucrt.player.AudioInfo.detail(ctx, cur)?.text }.getOrNull().orEmpty() }
             if (player.current == cur) {
                 player.setArt(bmp)
                 widgetArt = bmp
+                widgetQuality = q
                 updateService()
                 updateWidget()
             }
@@ -1017,6 +1420,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ================= 再生履歴・前回の続き =================
 
     private var lastRecordedId = -1L
+    private var lastRecordedSerial = -1L
     /** 前回の続きを読み込み終えるまでは、保存しない(読み込む前に消してしまわないように) */
     private var resumeReady = false
 
@@ -1024,8 +1428,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // エージングで流している曲は、再生履歴・再生回数に残さない
         if (com.uyatame.ucrt.aging.Aging.usesPlayer) return
         val cur = player.current ?: return
-        if (!player.isPlaying || cur.id == lastRecordedId) return
+        // 同じ曲でも、頭から鳴らし直した(1 曲リピートなど)ときは数える。シーク・再開では数えない
+        if (!player.isPlaying || (cur.id == lastRecordedId && player.playSerial == lastRecordedSerial)) return
         lastRecordedId = cur.id
+        lastRecordedSerial = player.playSerial
         cur.uri?.toString()?.let { store.recordPlay(it) }
     }
 
@@ -1183,6 +1589,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (inq.isNotEmpty()) { driveName = inq.substringBefore(" (type"); log(S(R.string.drive, inq)) }
                 lastMedia = 0
                 startMonitor(d)
+                lookupDriveOffset(d)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 // 取り消しは、通常の接続エラーとして扱わず、そのまま投げ直す(後始末は finally)
                 throw e
@@ -1197,6 +1604,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    /** このドライブの読み取りオフセット(AccurateRip のドライブ一覧で見つかった値。見つからなければ null) */
+    var driveOffset by mutableStateOf<Int?>(null)
+        private set
+
+    /** 一覧を探し終えたか(見つからなかったときの表示に使う) */
+    var driveOffsetChecked by mutableStateOf(false)
+        private set
+
+    /**
+     * AccurateRip のドライブ一覧(DriveOffsets.bin。30 日ごとに取り直す)から、つないだドライブのオフセットを探す。
+     * 自動の設定なら、取り込みの設定に入れる
+     */
+    private fun lookupDriveOffset(d: UsbScsiDrive) {
+        driveOffset = null
+        driveOffsetChecked = false
+        viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                val ids = d.inquiryIds() ?: return@withContext null
+                val f = File(ctx.filesDir, "DriveOffsets.bin")
+                if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 30L * 24 * 3600 * 1000) {
+                    runCatching {
+                        com.uyatame.ucrt.rip.AccurateRip.download(
+                            com.uyatame.ucrt.rip.AccurateRip.DRIVE_OFFSETS_URL, "UCRT/" + BuildConfigVersion.name(ctx),
+                        )
+                    }.getOrNull()?.takeIf { it.size >= 69 }?.let { f.writeBytes(it) }
+                }
+                if (!f.exists()) return@withContext null
+                com.uyatame.ucrt.rip.AccurateRip.findDriveOffset(f.readBytes(), ids.first, ids.second)
+            }
+            if (drive !== d) return@launch
+            driveOffset = found
+            driveOffsetChecked = true
+            val s = settings.value
+            if (found != null && s.offsetAuto && found != s.offsetSamples) {
+                // 自動のままだと分かるように、印も保存する(保存していないと、値を保存したことで「自分で決めた」と読まれてしまう)
+                set(Keys.offsetAuto, true)
+                set(Keys.offsetSamples, found)
+                log(S(R.string.offset_auto_set, (if (found > 0) "+" else "") + found))
+            }
+        }
+    }
+
+    /** オフセットを手で変えたら、自動で決めるのをやめる */
+    fun setOffsetManually(v: Int) {
+        set(Keys.offsetAuto, false)
+        set(Keys.offsetSamples, v)
+    }
+
+    /** オフセットを自動にする(一覧で見つかっていれば、すぐ入れる) */
+    fun setOffsetAuto(on: Boolean) {
+        set(Keys.offsetAuto, on)
+        val f = driveOffset
+        if (on && f != null) set(Keys.offsetSamples, f)
     }
 
     private fun clearDisc(text: String) {
@@ -1301,7 +1763,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private class DiscScan(val text: String, val tracks: List<TocTrack>, val leadOut: Int, val retry: Boolean = false)
+    private class DiscScan(
+        val text: String,
+        val tracks: List<TocTrack>,
+        val leadOut: Int,
+        val retry: Boolean = false,
+        val cdText: com.uyatame.ucrt.meta.CdText? = null,
+    )
+
+    /** 入っている CD の CD-TEXT(無ければ null) */
+    private var cdText: com.uyatame.ucrt.meta.CdText? = null
 
     private fun why(e: ScsiException): String = when {
         e.senseKey == -1 -> e.message ?: S(R.string.communication_error)
@@ -1349,7 +1820,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         // 音楽 CD なら、ディスクの種類は調べずにすぐ返す
-        if (toc != null && toc.first.any { it.isAudio }) return DiscScan("", toc.first, toc.second)
+        if (toc != null && toc.first.any { it.isAudio }) {
+            // CD-TEXT(ディスクに書き込まれた曲名)。無い CD・読めないドライブも多いので、失敗しても続ける
+            val ct = runCatching { d.readCdTextRaw()?.let { com.uyatame.ucrt.meta.CdText.parse(it) } }.getOrNull()
+            if (ct != null) log(S(R.string.cdtext_found, ct.albumTitle.ifBlank { "-" }, ct.titles.size))
+            return DiscScan("", toc.first, toc.second, cdText = ct)
+        }
         val p = try { d.currentProfile() } catch (e: ScsiException) { -1 }
         val pname = if (p < 0) S(R.string.unknown_type) else UsbScsiDrive.profileName(p)
         // 空の CD-R / CD-RW
@@ -1393,7 +1869,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (player.isCd) player.stop()
                     tracks = r.tracks
                     leadOut = r.leadOut
-                    selected.clear(); progress.clear(); trackStatus.clear()
+                    cdText = r.cdText
+                    selected.clear(); progress.clear(); trackStatus.clear(); trackState.clear(); trackErrors.clear(); trackUnsure.clear()
+                    ripResult = null
                     audioTracks.forEach { selected[it.number] = true }
                     candidates = emptyList()
                     searchResults = emptyList()
@@ -1418,7 +1896,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 cdCover = withContext(Dispatchers.IO) { ArtLoader.decode(img, 600)?.asImageBitmap() }
                             }
                             log(S(R.string.used_saved_track_info))
-                        } else if (settings.value.autoMeta) fetchMeta() else metaStatus = S(R.string.you_can_edit_track_info)
+                        } else if (settings.value.autoMeta) fetchMeta()
+                        else cdTextMeta()?.let { useCdText(it, S(R.string.cdtext_used)) } ?: run { metaStatus = S(R.string.you_can_edit_track_info) }
                     }
                 }
             } catch (e: Exception) {
@@ -1459,6 +1938,31 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else -> src
     }
 
+    /** CD-TEXT から作った曲情報(CD-TEXT が無ければ null) */
+    private fun cdTextMeta(): AlbumMeta? {
+        val ct = cdText ?: return null
+        val audio = audioTracks
+        if (audio.isEmpty()) return null
+        val artist = ct.albumPerformer.ifBlank { UNKNOWN_ARTIST }
+        return AlbumMeta(
+            title = ct.albumTitle.ifBlank { UNKNOWN_ALBUM },
+            artist = artist,
+            tracks = audio.map { t ->
+                TrackMeta(
+                    title = ct.titles[t.number]?.takeIf { it.isNotBlank() } ?: S(R.string.track_2).format(java.util.Locale.ROOT, t.number),
+                    artist = ct.performers[t.number]?.takeIf { it.isNotBlank() } ?: artist,
+                    composer = ct.composers[t.number] ?: ct.songwriters[t.number] ?: "",
+                )
+            },
+        )
+    }
+
+    private fun useCdText(m: AlbumMeta, status: String) {
+        meta = fitMeta(m)
+        metaStatus = status
+        log(S(R.string.cdtext_used))
+    }
+
     /**
      * ディスクIDで MusicBrainz を検索し、候補をまとめる。
      * ディスクIDが完全一致する候補が1件だけならそれを使い、それ以外は選択画面を出す。
@@ -1484,11 +1988,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (r.error != null) log(S(R.string.failed_2, sourceName(r.source), r.error))
                     else log(S(R.string.results, sourceName(r.source), r.candidates.size))
                 }
-                val all = results.flatMap { it.candidates }
+                val online = results.flatMap { it.candidates }
                     .sortedWith(compareByDescending<ReleaseCandidate> { it.exact }.thenBy { if (it.source == MusicBrainz.SOURCE) 0 else 1 })
+                // CD-TEXT(ディスクに書き込まれた曲名)も候補の最後に並べる
+                val ctMeta = cdTextMeta()
+                val ctCand = ctMeta?.let {
+                    ReleaseCandidate(it, S(R.string.cdtext_summary, it.artist, it.tracks.size), CDTEXT_SOURCE, false, it.tracks.size)
+                }
+                val all = online + listOfNotNull(ctCand)
                 candidates = all
-                val exact = all.filter { it.exact }
+                val exact = online.filter { it.exact }
                 when {
+                    // ネットで見つからない・つながらないときは、CD-TEXT があればそれを使う(選び直せるように候補には残す)
+                    online.isEmpty() && ctMeta != null -> {
+                        useCdText(ctMeta, if (results.all { it.error != null }) S(R.string.cdtext_used_offline) else S(R.string.cdtext_used))
+                    }
                     all.isEmpty() && results.all { it.error != null } -> {
                         metaStatus = S(R.string.could_not_get_track_info)
                         metaError = results.joinToString("\n") { "${sourceName(it.source)}: ${it.error}" }
@@ -1498,8 +2012,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         metaStatus = S(R.string.no_matches_found_you_can_2)
                         showChooser = true
                     }
-                    !openChooserAlways && all.size == 1 && exact.size == 1 -> {
-                        applyCandidate(all[0])
+                    !openChooserAlways && online.size == 1 && exact.size == 1 -> {
+                        applyCandidate(online[0])
                     }
                     else -> {
                         metaStatus = S(R.string.choose_from_matches, all.size)
@@ -1585,7 +2099,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         MbDiscDraft(
                             if (m.discTotal > 1) m.discNo else 0, toc.tocParam.replace('+', ' '),
                             lengths.indices.map { i ->
-                                val tm = m.tracks[i]
+                                val tm = m.tracks.getOrNull(i) ?: TrackMeta("", "")
                                 // CD の画面で入力した歌詞があれば、LRCLIB にも登録できるようにする
                                 MbTrackDraft(tm.title, tm.artist, lengths[i], tm.lyrics.takeIf { it.isNotBlank() }?.let { com.uyatame.ucrt.player.LyricsLoader.parse(it) })
                             },
@@ -1877,6 +2391,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val sizeBytes: Long,
         /** 保存先に同じ名前のファイルがある曲 */
         val existing: List<String>,
+        /** 読み取りエラーの曲の取り込み直し(同じ名前のファイルは、標準で上書きする) */
+        val retry: Boolean = false,
     )
 
     /** 取り込みの確認ダイアログ(null なら出さない) */
@@ -1884,15 +2400,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         private set
 
     /** 取り込む前に、保存先・容量・同じ名前のファイルを調べて確認を出す */
-    fun prepareRip(treeOverride: String? = null) {
-        if (drive == null || busy || discBusy) return
+    private var planJob: kotlinx.coroutines.Job? = null
+
+    fun prepareRip(treeOverride: String? = null, retry: Boolean = false) {
+        if (drive == null || busy || discBusy || ripPlan != null || planJob?.isActive == true) return
         val s = settings.value
         val tree = treeOverride ?: s.outputUri
         if (tree == null) { snack = S(R.string.choose_save_folder_in_settings); return }
         val m = meta ?: fitMeta(AlbumMeta(UNKNOWN_ALBUM, UNKNOWN_ARTIST))
         val targets = audioTracks.filter { selected[it.number] == true }
         if (targets.isEmpty()) { snack = S(R.string.select_tracks_to_rip); return }
-        viewModelScope.launch {
+        planJob = viewModelScope.launch {
             val existing = withContext(Dispatchers.IO) {
                 runCatching {
                     val dir = findAlbumDir(tree, s, m) ?: return@runCatching emptyList()
@@ -1912,7 +2430,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 1 -> " / ${safe(m.title)}"
                 else -> ""
             }
-            ripPlan = RipPlan(tree, targets.size, folderLabel(tree) + sub, size, existing)
+            val plan = RipPlan(tree, targets.size, folderLabel(tree) + sub, size, existing, retry)
+            // 確認は、同じ名前のファイルがあるときだけ出す(形式と保存先はディスク画面の 1 行に出ている)
+            if (existing.isEmpty()) startRip(tree) else ripPlan = plan
         }
     }
 
@@ -1953,6 +2473,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return "$base.${s.format.ext}"
     }
 
+    /** 取り込んだ曲ごとの、読めなかった音のある範囲(補うため。曲の番号 → 範囲) */
+    private val ripGaps = java.util.concurrent.ConcurrentHashMap<Int, List<com.uyatame.ucrt.rip.GapFill.Span>>()
+    /** CTDB で一致した・直した曲(補う必要が無い) */
+    private val ctdbGood = java.util.Collections.synchronizedSet(HashSet<Int>())
+
     fun startRip(treeOverride: String? = null, skipExisting: Boolean = false) {
         val d = drive ?: return
         if (busy || discBusy) return
@@ -1972,14 +2497,53 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ripOverall = 0f
             ripStartMs = System.currentTimeMillis()
             notifPct = -1
-            targets.forEach { trackStatus[it.number] = S(R.string.waiting); progress[it.number] = 0f }
+            ripResult = null
+            trackState.clear(); trackErrors.clear(); trackUnsure.clear()
+            targets.forEach { trackStatus[it.number] = S(R.string.waiting); progress[it.number] = 0f; trackState[it.number] = RipState.WAITING }
             updateService()
             var errors = 0
             var skipped = 0
+            val logTracks = ArrayList<com.uyatame.ucrt.rip.RipLog.Track>()
+            // AccurateRip: 0 = 照合できる、1 = データベースに無い、2 = つながらない、3 = 照合しない
+            var arState = 3
+            var ar: Pair<com.uyatame.ucrt.rip.AccurateRip.DiscId, List<com.uyatame.ucrt.rip.AccurateRip.Entry>>? = null
+            val toc = tracks
+            val lo = leadOut
+            // ディスクのバーコード(MCN)と曲ごとの ISRC
+            var codes: Pair<String?, Map<Int, String>> = null to emptyMap()
+            // CUETools DB: 全曲を取り込むときだけ照合する(ディスク全体で照合するため)。直すために、空きがあれば音を残す
+            val ctdb = if (s.ctdbVerify && targets.size == audioTracks.size) runCatching {
+                val keepDir = File(ctx.cacheDir, "ctdb").apply { deleteRecursively(); mkdirs() }
+                val need = targets.sumOf { (it.endLba - it.startLba).toLong() } * 2352
+                // 残す音と、取り込む曲(同じ場所に書くこともある。WAV なら同じ大きさ)の両方が入る空きがあるときだけ残す
+                val keep = keepDir.usableSpace > need * 2 + 64L * 1024 * 1024
+                com.uyatame.ucrt.rip.CtdbSession(targets, lo, if (keep) keepDir else null).takeIf { it.usable }
+            }.getOrNull() else null
+            // 短い欠けを補うために、欠けのある曲の音を残す(設定でオンのとき)
+            ripGaps.clear(); ctdbGood.clear()
+            val gapKeeper = if (s.gapFill) runCatching { com.uyatame.ucrt.rip.GapKeeper(File(ctx.cacheDir, "gapfill")) }.getOrNull() else null
+            /** CTDB の結果(結果のカードとログ) */
+            var ctdbNote: String? = null
+            var ctdbLog: String? = null
             try {
                 withContext(Dispatchers.IO) {
                     val dir = albumDir(tree, s, m)
                     if (s.saveCover && cover != null) saveCoverFile(dir, cover)
+                    if (s.arVerify) {
+                        ar = runCatching {
+                            com.uyatame.ucrt.rip.AccurateRip.fetch(toc, lo, "UCRT/" + BuildConfigVersion.name(ctx))
+                        }.onFailure { log(S(R.string.ar_cannot_connect, it.message ?: it.javaClass.simpleName)) }.getOrNull()
+                        arState = when {
+                            ar == null -> 2
+                            ar!!.second.isEmpty() -> 1
+                            else -> 0
+                        }
+                        when (arState) {
+                            0 -> log(S(R.string.ar_found, ar!!.second.size))
+                            1 -> log(S(R.string.ar_disc_not_in_db))
+                        }
+                    }
+                    codes = readDiscCodes(d, targets)
                     val have = if (skipExisting) dir.listFiles().mapNotNull { it.name }.toHashSet() else emptySet()
                     targets.forEachIndexed { i, t ->
                         ensureActive()
@@ -1988,38 +2552,319 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             // すでにある曲は取り込まない(確認で選んだとき)
                             skipped++
                             trackStatus[t.number] = S(R.string.skipped)
+                            trackState[t.number] = RipState.SKIPPED
+                            logTracks.add(
+                                com.uyatame.ucrt.rip.RipLog.Track(
+                                    t.number, fileName(t, s, m), "", "", t.startLba, t.endLba, 0, 0.0, null, null, null,
+                                    0, emptyList(), 0, skipped = true,
+                                ),
+                            )
                             progress[t.number] = 1f
                             ripOverall = (i + 1f) / targets.size
                             return@forEachIndexed
                         }
                         updateService()
-                        errors += ripTrack(d, t, s, m, dir, if (s.embedCover) cover else null, { p ->
+                        val ctdbTap = ctdb?.startTrack(i)
+                        val gapTap = gapKeeper?.tap(t.number, (t.endLba - t.startLba).toLong() * 2352)
+                        val tap: ((ByteArray, Int, Int) -> Unit)? = when {
+                            ctdbTap != null && gapTap != null -> { b, o, l -> ctdbTap(b, o, l); gapTap(b, o, l) }
+                            else -> ctdbTap ?: gapTap
+                        }
+                        errors += ripTrack(d, t, s, m, dir, if (s.embedCover) cover else null, ar, logTracks, codes.second[t.number], codes.first, { p ->
                             ripOverall = (i + p) / targets.size
                             val pct = (ripOverall * 100).toInt()
                             if (pct >= notifPct + 2) { notifPct = pct; updateService() }
-                        }) { ensureActive() }
+                        }, { ensureActive() }, tap = tap)
+                        ctdb?.endTrack(i)
+                        gapKeeper?.end(t.number, ripGaps[t.number].orEmpty())
                     }
+                    if (ctdb != null && ctdb.complete) {
+                        // 照合でうまくいかないことがあっても、取り込みは失敗にしない(曲はもう書き終えている)
+                        val r = try {
+                            ctdbCheck(ctdb, d, s, m, dir, if (s.embedCover) cover else null, ar, logTracks, codes) { ensureActive() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            log(S(R.string.rip_error, "CTDB: ${e.javaClass.simpleName}: ${e.message}"))
+                            S(R.string.ctdb_repair_failed, errorText(e)) to "error (${e.javaClass.simpleName})"
+                        }
+                        ctdbNote = r.first
+                        ctdbLog = r.second
+                        errors = targets.sumOf { trackErrors[it.number] ?: 0 }
+                    }
+                    // CTDB でも直せず、AccurateRip とも合わなかった曲の短い欠けを補う(うまくいかなくても取り込みは失敗にしない)
+                    if (gapKeeper != null) {
+                        try {
+                            gapFillPass(gapKeeper, targets, d, s, m, dir, if (s.embedCover) cover else null, ar, logTracks, codes) { ensureActive() }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            log(S(R.string.gap_fill_failed, errorText(e)))
+                        }
+                    }
+                    writeRipLog(dir, s, m, logTracks, ar?.first ?: com.uyatame.ucrt.rip.AccurateRip.discId(toc, lo), arState, lo, toc, codes.first, ctdbLog)
                 }
                 ripOverall = 1f
+                // AccurateRip の結果(照合できたときだけ): 一致した曲の数 / 取り込んだ曲の数
+                val ripped = logTracks.filter { !it.skipped }
+                val arNote = if (arState == 0 && ripped.isNotEmpty()) {
+                    S(R.string.separator) + S(R.string.ar_summary, ripped.count { it.ar?.matched == true }, ripped.size)
+                } else ""
                 actionSnack = ActionSnack.OpenAlbum(
-                    if (errors == 0) S(R.string.finished_ripping, m.title)
-                    else S(R.string.ripping_finished_with_read_errors, errors),
+                    (if (errors == 0) S(R.string.finished_ripping, m.title)
+                    else S(R.string.ripping_finished_with_read_errors, errors)) + arNote,
                     m.title, m.artist,
                 )
                 log(S(R.string.ripped_tracks, m.title, targets.size - skipped))
+                ripResult = RipResult(
+                    targets.size - skipped, skipped, targets.mapNotNull { t -> trackErrors[t.number]?.takeIf { it > 0 }?.let { t.number to it } },
+                    System.currentTimeMillis() - ripStartMs, m.title, m.artist, 0,
+                    targets.mapNotNull { t -> trackUnsure[t.number]?.let { t.number to it } },
+                    ctdbNote,
+                )
                 if (s.ejectAfter) withContext(Dispatchers.IO) { runCatching { d.eject() } }
             } catch (e: CancellationException) {
                 snack = S(R.string.ripping_canceled)
+                targets.forEach { if (trackState[it.number] == RipState.WAITING) trackState[it.number] = RipState.CANCELED }
+                ripResult = RipResult(
+                    targets.count { trackState[it.number] == RipState.DONE }, skipped,
+                    targets.mapNotNull { t -> trackErrors[t.number]?.takeIf { it > 0 }?.let { t.number to it } },
+                    System.currentTimeMillis() - ripStartMs, m.title, m.artist, 1,
+                )
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.ripping_failed, e.message)
-                log(S(R.string.rip_error, e.message))
+                ripResult = RipResult(
+                    targets.count { trackState[it.number] == RipState.DONE }, skipped,
+                    targets.mapNotNull { t -> trackErrors[t.number]?.takeIf { it > 0 }?.let { t.number to it } },
+                    System.currentTimeMillis() - ripStartMs, m.title, m.artist, 2,
+                )
+                snack = S(R.string.ripping_failed, errorText(e))
+                log(S(R.string.rip_error, "${e.javaClass.simpleName}: ${e.message}"))
             } finally {
+                // 修復のために残した音を消す
+                ctdb?.cleanup()
+                gapKeeper?.cleanup()
                 busy = false
                 updateService()
                 refreshLibrary()
             }
         }
+    }
+
+    /**
+     * CUETools DB で照合し、違っていて直せるときは、直した曲を書き直す。
+     * @return (結果のカードに出す文, ログに書く文(英語))
+     */
+    private fun ctdbCheck(
+        ctdb: com.uyatame.ucrt.rip.CtdbSession,
+        d: UsbScsiDrive,
+        s: AppSettings,
+        m: AlbumMeta,
+        dir: DocumentFile,
+        cover: Cover?,
+        ar: Pair<com.uyatame.ucrt.rip.AccurateRip.DiscId, List<com.uyatame.ucrt.rip.AccurateRip.Entry>>?,
+        logTracks: MutableList<com.uyatame.ucrt.rip.RipLog.Track>,
+        codes: Pair<String?, Map<Int, String>>,
+        check: () -> Unit,
+    ): Pair<String, String> {
+        log(S(R.string.ctdb_checking))
+        val ua = "UCRT/" + BuildConfigVersion.name(ctx)
+        val o = ctdb.verify(
+            ctdb.toc(tracks),
+            { com.uyatame.ucrt.rip.CtdbClient.lookup(it, ua) },
+            { e, n -> com.uyatame.ucrt.rip.CtdbClient.fetchSyndromes(e, n, ua) },
+        )
+        val off = if (o.offsetSamples != 0) " (offset ${o.offsetSamples})" else ""
+        // CTDB と一致したディスクは、どの曲も補う必要が無い
+        if (o.state == com.uyatame.ucrt.rip.CtdbSession.State.VERIFIED) ctdb.tracks.forEach { ctdbGood.add(it.number) }
+        val res: Pair<String, String> = when (o.state) {
+            com.uyatame.ucrt.rip.CtdbSession.State.VERIFIED ->
+                S(R.string.ctdb_verified, o.confidence, o.totalConfidence) to "verified, confidence ${o.confidence} of ${o.totalConfidence}$off"
+            com.uyatame.ucrt.rip.CtdbSession.State.REPAIRABLE -> if (!ctdb.kept) {
+                S(R.string.ctdb_repairable_no_audio, o.repairs) to "differs in ${o.repairs} samples, repairable but the audio was not kept$off"
+            } else {
+                var failed: String? = null
+                for ((num, patch) in o.patches) {
+                    val i = ctdb.tracks.indexOfFirst { it.number == num }
+                    val t = ctdb.tracks[i]
+                    // 書き直せなかったときに戻すため、今の表示を覚えておく(元のファイルはそのまま残る)
+                    val prevStatus = trackStatus[t.number]
+                    val prevState = trackState[t.number]
+                    trackStatus[t.number] = S(R.string.ctdb_repairing)
+                    val newLog = ArrayList<com.uyatame.ucrt.rip.RipLog.Track>()
+                    try {
+                        ripTrack(
+                            d, t, s, m, dir, cover, ar, newLog, codes.second[t.number], codes.first, {}, check,
+                            source = { sink, prog, chk -> ctdb.replay(i, patch, sink, prog, chk) },
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed = errorText(e)
+                        log(S(R.string.rip_error, "CTDB: ${e.javaClass.simpleName}: ${e.message}"))
+                        prevStatus?.let { trackStatus[t.number] = it }
+                        prevState?.let { trackState[t.number] = it }
+                        break
+                    }
+                    // 記録を直した曲のものに差し替える
+                    logTracks.removeAll { it.number == t.number }
+                    logTracks.addAll(newLog)
+                    trackUnsure.remove(t.number)
+                    ctdbGood.add(t.number)
+                    trackStatus[t.number] = (trackStatus[t.number] ?: S(R.string.done)) + S(R.string.separator) + S(R.string.ctdb_repaired_track)
+                }
+                if (failed != null) S(R.string.ctdb_repair_failed, failed) to "differs in ${o.repairs} samples, repair could not be written$off"
+                else S(R.string.ctdb_repaired, o.repairs, o.patches.size) to "differs in ${o.repairs} samples, repaired ${o.patches.size} track(s)$off"
+            }
+            com.uyatame.ucrt.rip.CtdbSession.State.MISMATCH ->
+                S(R.string.ctdb_mismatch) to "differs, could not be repaired (${o.totalConfidence} submission(s) in database)"
+            com.uyatame.ucrt.rip.CtdbSession.State.NOT_FOUND -> S(R.string.ctdb_not_found) to "disc not present in database"
+            com.uyatame.ucrt.rip.CtdbSession.State.NO_CONNECTION -> S(R.string.ctdb_no_connection, o.message) to "could not connect to database"
+            com.uyatame.ucrt.rip.CtdbSession.State.NOT_CHECKED -> "" to "not checked"
+        }
+        if (res.first.isNotEmpty()) log(res.first)
+        return res
+    }
+
+    /**
+     * 短い欠けを補う: CTDB で一致・修復できず、AccurateRip とも一致しなかった曲だけ。
+     * C2 で位置の分かる、上限(GapFill.MAX_MS)より短い欠けを前後の波形から補い、同じ形式で書き直す。
+     * 補った曲は元の音と同じではないので、ログ・CUE に位置を書き、曲の表示に「補完あり」と出す
+     */
+    private fun gapFillPass(
+        keeper: com.uyatame.ucrt.rip.GapKeeper,
+        targets: List<TocTrack>,
+        d: UsbScsiDrive,
+        s: AppSettings,
+        m: AlbumMeta,
+        dir: DocumentFile,
+        cover: Cover?,
+        ar: Pair<com.uyatame.ucrt.rip.AccurateRip.DiscId, List<com.uyatame.ucrt.rip.AccurateRip.Entry>>?,
+        logTracks: MutableList<com.uyatame.ucrt.rip.RipLog.Track>,
+        codes: Pair<String?, Map<Int, String>>,
+        check: () -> Unit,
+    ) {
+        for (t in targets) {
+            check()
+            val gaps = ripGaps[t.number].orEmpty()
+            if (gaps.isEmpty() || t.number in ctdbGood) continue
+            val orig = logTracks.firstOrNull { it.number == t.number && !it.skipped } ?: continue
+            // AccurateRip と一致した曲は、読めなかったと出ていても音は正しい
+            if (orig.ar?.matched == true) continue
+            val (fillable, tooLong) = com.uyatame.ucrt.rip.GapFill.split(gaps)
+            val raw = keeper.file(t.number)
+            if (fillable.isEmpty() || !raw.exists()) {
+                if (tooLong.isNotEmpty() || fillable.isNotEmpty()) {
+                    val n = tooLong.size + if (raw.exists()) 0 else fillable.size
+                    logTracks[logTracks.indexOf(orig)] = orig.withNotInterpolated(n)
+                    log(S(R.string.gap_fill_too_long, t.number, n))
+                }
+                continue
+            }
+            val fills = com.uyatame.ucrt.rip.GapFill.compute(raw, fillable, tooLong)
+            val prevStatus = trackStatus[t.number]
+            val prevState = trackState[t.number]
+            val prevErrors = trackErrors[t.number]
+            val prevUnsure = trackUnsure[t.number]
+            trackStatus[t.number] = S(R.string.gap_filling)
+            val newLog = ArrayList<com.uyatame.ucrt.rip.RipLog.Track>()
+            try {
+                ripTrack(
+                    d, t, s, m, dir, cover, ar, newLog, codes.second[t.number], codes.first, {}, check,
+                    source = { sink, prog, chk -> com.uyatame.ucrt.rip.GapFill.replay(raw, fills, sink, prog, chk) },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                log(S(R.string.gap_fill_failed, errorText(e)))
+                prevStatus?.let { trackStatus[t.number] = it }
+                prevState?.let { trackState[t.number] = it }
+                prevErrors?.let { trackErrors[t.number] = it }
+                if (prevUnsure != null) trackUnsure[t.number] = prevUnsure else trackUnsure.remove(t.number)
+                continue
+            }
+            // 読めなかったことは変わらないので、エラーの数・表示は元のまま(そこに「補完あり」を足す)
+            prevErrors?.let { trackErrors[t.number] = it }
+            if (prevUnsure != null) trackUnsure[t.number] = prevUnsure else trackUnsure.remove(t.number)
+            val rewritten = newLog.firstOrNull() ?: continue
+            logTracks[logTracks.indexOf(orig)] = rewritten.interpolatedFrom(orig, fillable, tooLong.size)
+            trackStatus[t.number] = (prevStatus ?: S(R.string.done)) + S(R.string.separator) + S(R.string.gap_filled_track)
+            log(S(R.string.gap_filled_log, t.number, fillable.size))
+            if (tooLong.isNotEmpty()) log(S(R.string.gap_fill_too_long, t.number, tooLong.size))
+        }
+    }
+
+    /** 取り込みの記録(.log)と CUE シート(.cue)を、アルバムのフォルダに書く(設定でオンのとき)。失敗しても取り込みは失敗にしない */
+    private fun writeRipLog(
+        dir: DocumentFile,
+        s: AppSettings,
+        m: AlbumMeta,
+        list: List<com.uyatame.ucrt.rip.RipLog.Track>,
+        discId: com.uyatame.ucrt.rip.AccurateRip.DiscId?,
+        arState: Int,
+        lo: Int,
+        toc: List<TocTrack>,
+        mcn: String?,
+        ctdb: String? = null,
+    ) {
+        if (!s.saveRipLog && !s.saveCue) return
+        val disc = com.uyatame.ucrt.rip.RipLog.Disc(
+            appVersion = BuildConfigVersion.name(ctx),
+            date = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", java.util.Locale.ROOT).format(java.util.Date()),
+            drive = driveName.ifBlank { "?" },
+            offsetSamples = s.offsetSamples,
+            offsetSource = when {
+                s.offsetAuto && driveOffset == s.offsetSamples -> "AccurateRip drive list"
+                else -> "manual"
+            },
+            speed = if (s.speedX == 0) "max" else "${s.speedX}x",
+            secure = s.secureRip,
+            c2 = s.useC2,
+            retries = s.retries,
+            format = s.format.name,
+            album = m.title,
+            artist = m.artist,
+            tracks = list.sortedBy { it.number },
+            discId = discId,
+            arState = arState,
+            leadOut = lo,
+            mcn = mcn,
+            cdText = cdText != null,
+            ctdb = ctdb,
+        )
+        val base = safe(m.title).ifBlank { "rip" }
+        fun put(name: String, text: String) = runCatching {
+            dir.findFile(name)?.delete()
+            val f = dir.createFile("application/octet-stream", name) ?: throw IOException(S(R.string.cannot_create_file))
+            openOut(f).use { it.write(text.toByteArray(Charsets.UTF_8)) }
+        }.onFailure { log(S(R.string.rip_log_save_failed, name, it.message ?: it.javaClass.simpleName)) }
+        if (s.saveRipLog) put("$base.log", com.uyatame.ucrt.rip.RipLog.log(disc))
+        if (s.saveCue && list.none { it.skipped }) {
+            put("$base.cue", com.uyatame.ucrt.rip.RipLog.cue(disc, com.uyatame.ucrt.rip.AccurateRip.cddbId(toc, lo)))
+        }
+    }
+
+    /**
+     * ディスクのバーコード(MCN)と、取り込む曲の ISRC を読む(サブチャンネル。読めなければ CD-TEXT の値)。
+     * 読むのに時間がかかるドライブでは、途中でやめる(取り込みを待たせないように)
+     */
+    private fun readDiscCodes(d: UsbScsiDrive, targets: List<TocTrack>): Pair<String?, Map<Int, String>> {
+        val ct = cdText
+        val mcn = com.uyatame.ucrt.meta.DiscCodes.mcn(runCatching { d.readMcn() }.getOrNull())
+            ?: com.uyatame.ucrt.meta.DiscCodes.mcn(ct?.codes?.get(0))
+        val out = HashMap<Int, String>()
+        var slow = false
+        for (t in targets) {
+            val v = if (slow) null else {
+                val t0 = System.currentTimeMillis()
+                val r = com.uyatame.ucrt.meta.DiscCodes.isrc(runCatching { d.readIsrc(t.number) }.getOrNull())
+                if (System.currentTimeMillis() - t0 > 3000) slow = true
+                r
+            }
+            (v ?: com.uyatame.ucrt.meta.DiscCodes.isrc(ct?.codes?.get(t.number)))?.let { out[t.number] = it }
+        }
+        log(S(R.string.disc_codes_read, mcn ?: "-", out.size, targets.size))
+        return mcn to out
     }
 
     fun cancelRip() { job?.cancel() }
@@ -2107,8 +2952,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { burnFile.delete() }
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.could_not_read_cd, e.message)
-                log(S(R.string.copy_read_error, e.message))
+                snack = S(R.string.could_not_read_cd, errorText(e))
+                log(S(R.string.copy_read_error, "${e.javaClass.simpleName}: ${e.message}"))
                 runCatching { burnFile.delete() }
             } finally {
                 busy = false
@@ -2153,8 +2998,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 runCatching { burnFile.delete() }
                 throw e
             } catch (e: Exception) {
-                snack = S(R.string.could_not_prepare_tracks, e.message)
-                log(S(R.string.prepare_error, e.message))
+                snack = S(R.string.could_not_prepare_tracks, errorText(e))
+                log(S(R.string.prepare_error, "${e.javaClass.simpleName}: ${e.message}"))
                 runCatching { burnFile.delete() }
             } finally {
                 busy = false
@@ -2223,8 +3068,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (started) burn = b.copyMsg(S(R.string.writing_stopped_this_disc_may), true)
                 throw e
             } catch (e: Exception) {
-                log(S(R.string.write_error, e.message))
-                burn = b.copyMsg(S(R.string.writing_failed, e.message), true)
+                log(S(R.string.write_error, "${e.javaClass.simpleName}: ${e.message}"))
+                burn = b.copyMsg(S(R.string.writing_failed, errorText(e)), true)
             } finally {
                 busy = false
                 busyKind = 0
@@ -2333,14 +3178,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         m: AlbumMeta,
         dir: DocumentFile,
         cover: Cover?,
+        ar: Pair<com.uyatame.ucrt.rip.AccurateRip.DiscId, List<com.uyatame.ucrt.rip.AccurateRip.Entry>>?,
+        logOut: MutableList<com.uyatame.ucrt.rip.RipLog.Track>,
+        isrc: String?,
+        barcode: String?,
         onP: (Float) -> Unit,
         check: () -> Unit,
+        /** 書き出す前の音を写して渡す(CTDB の照合のため) */
+        tap: ((ByteArray, Int, Int) -> Unit)? = null,
+        /** ドライブの代わりに音を渡すもの(CTDB で直した曲を書き直すとき) */
+        source: ((com.uyatame.ucrt.rip.AudioSink, (Float) -> Unit, () -> Unit) -> Unit)? = null,
     ): Int {
         val ai = audioTracks.indexOf(t)
         val title = m.tracks.getOrNull(ai)?.title?.takeIf { it.isNotBlank() } ?: S(R.string.track_2).format(java.util.Locale.ROOT, t.number)
         val artist = m.tracks.getOrNull(ai)?.artist?.takeIf { it.isNotBlank() } ?: m.artist
         val total = audioTracks.size
         trackStatus[t.number] = S(R.string.ripping)
+        trackState[t.number] = RipState.RIPPING
         progress[t.number] = 0f
         val name = fileName(t, s, m)
         // 同じ名前のファイルがあるときは、いったん別の名前で取り込み、うまくいってから置き換える
@@ -2358,6 +3212,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val extra = com.uyatame.ucrt.tags.TagExtra(
             m.genre.ifBlank { null }, tm?.composer?.ifBlank { null }, tm?.lyricist?.ifBlank { null },
             tm?.comment?.ifBlank { null }, tm?.lyrics?.ifBlank { null },
+            isrc = isrc, barcode = barcode,
         )
         val tags = buildList {
             add("TITLE" to title)
@@ -2419,11 +3274,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             sink = sk
             var last = 0f
-            val res = CdRipper(
-                d, RipOptions(s.speedX, s.sectorsPerRead, s.retries, s.useC2, s.abortOnError, s.offsetSamples),
-            ).rip(t.startLba, t.endLba, leadOut, sk, { p ->
-                if (p - last >= 0.01f) { last = p; progress[t.number] = p; onP(p) }
-            }, check)
+            // AccurateRip のチェックサム・CRC32・いちばん大きい音を、書き出しながら求める
+            val vs = com.uyatame.ucrt.rip.VerifySink(
+                sk, (t.endLba - t.startLba).toLong() * 588, t == audioTracks.first(), t == audioTracks.last(),
+            )
+            val prog = { p: Float -> if (p - last >= 0.01f) { last = p; progress[t.number] = p; onP(p) } }
+            // おすすめに使う曲の特徴(テンポ・明るさ・大きさ)も、取り込みながら求める
+            val fmeter = com.uyatame.ucrt.library.FeatureMeter(44100, 2)
+            val measured = com.uyatame.ucrt.rip.TapSink(vs) { b, o, l -> fmeter.feedPcm16(b, o, l) }
+            val chain: com.uyatame.ucrt.rip.AudioSink = if (tap != null) com.uyatame.ucrt.rip.TapSink(measured, tap) else measured
+            val res = if (source != null) {
+                source(chain, prog, check)
+                com.uyatame.ucrt.rip.RipResult(0, false)
+            } else CdRipper(
+                d, RipOptions(s.speedX, s.sectorsPerRead, s.retries, s.useC2, s.abortOnError, s.offsetSamples, s.secureRip),
+            ).rip(t.startLba, t.endLba, leadOut, chain, prog, check)
             sk.finish()
             // 置き換える前に書き込みを閉じる
             os?.close()
@@ -2438,9 +3303,45 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 tmp.delete()
             }
             if (existing != null) replaceFile(dir, existing, file, name, s.format.mime) { oldGone = true }
+            runCatching {
+                val uri = (if (existing != null) dir.findFile(name)?.uri else file.uri)?.toString()
+                val f = fmeter.result()
+                if (uri != null && f != null) {
+                    com.uyatame.ucrt.library.FeatureStore.put(uri, f)
+                    com.uyatame.ucrt.library.FeatureStore.flush()
+                }
+            }
             progress[t.number] = 1f
-            trackStatus[t.number] = if (res.errorSectors == 0) S(R.string.done) else S(R.string.done_errors, res.errorSectors)
+            // AccurateRip で照合する(データベースにこのディスクがあるとき)
+            val v1 = vs.ar.v1Sum
+            val v2 = vs.ar.v2Sum
+            val match = ar?.takeIf { it.second.isNotEmpty() }?.let { com.uyatame.ucrt.rip.AccurateRip.match(it.second, ai, v1, v2) }
+            val base = if (res.errorSectors == 0) S(R.string.done) else S(R.string.done_errors, res.errorSectors)
+            trackState[t.number] = RipState.DONE
+            trackErrors[t.number] = res.errorSectors
+            // エラーは無くても確かでない曲(取り込み直すと良くなることがある)
+            if (res.errorSectors == 0) {
+                val why = when {
+                    match != null && !match.matched && match.totalConfidence > 0 -> S(R.string.unsure_ar)
+                    res.rereads >= UNSURE_REREADS -> S(R.string.unsure_rereads, res.rereads)
+                    else -> null
+                }
+                if (why != null) trackUnsure[t.number] = why else trackUnsure.remove(t.number)
+            } else trackUnsure.remove(t.number)
+            trackStatus[t.number] = when {
+                match == null -> base
+                match.matched -> base + S(R.string.separator) + S(R.string.ar_matched, match.confidence)
+                match.totalConfidence > 0 -> base + S(R.string.separator) + S(R.string.ar_not_matched)
+                else -> base + S(R.string.separator) + S(R.string.ar_track_not_in_db)
+            }
+            logOut.add(
+                com.uyatame.ucrt.rip.RipLog.Track(
+                    t.number, name, title, artist, t.startLba, t.endLba, vs.crc32, vs.peak, v1, v2, match,
+                    res.errorSectors, res.suspicious, res.rereads, isrc = isrc,
+                ),
+            )
             if (res.c2Disabled) log(S(R.string.c2_error_detection_is_not))
+            if (source == null) ripGaps[t.number] = res.gaps
             return res.errorSectors
         } catch (e: Exception) {
             runCatching { sink?.abort() }
@@ -2449,6 +3350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!oldGone) runCatching { file.delete() }
             tmp.delete()
             trackStatus[t.number] = if (e is CancellationException) S(R.string.canceled) else S(R.string.failed)
+            trackState[t.number] = if (e is CancellationException) RipState.CANCELED else RipState.FAILED
             throw e
         } finally {
             runCatching { os?.close() }
@@ -2611,6 +3513,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val old = if (fresh) emptyList() else libAll
                 val light = player.isPlaying
                 val list = withContext(Dispatchers.IO) {
+                    // (読む間は優先度を下げ、画面の動きと再生を先にする。終わったら元に戻す)
+                    val prio = runCatching { android.os.Process.getThreadPriority(android.os.Process.myTid()) }.getOrDefault(0)
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                    try {
                     val all = ArrayList<com.uyatame.ucrt.library.LibTrack>()
                     for (t in trees) {
                         // そのフォルダの、前に読んだ曲(フォルダを読めないときは、これを残す)
@@ -2636,12 +3542,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     // 重なったフォルダから同じファイルが 2 回見つかっても、1 曲として扱う(先に読んだ保存先のものを残す)
                     // 一覧が前と同じなら、保存し直さない(曲が多いと数 MB を書き直すことになる。起動するたびに自動で確かめているため)
                     all.distinctBy { Library.docKey(it.uri) }.also { if (it != libAll || library.needsFullRescan) library.saveCache(it) }
+                    } finally {
+                        runCatching { android.os.Process.setThreadPriority(prio) }
+                    }
                 }
                 ArtLoader.clearMisses()
                 libAll = list
                 // 音質チェックの曲を、読み直したライブラリに合わせる(場所が変わった曲は付け替え、無くなった曲は外す)
                 store.reconcileCheck(list.map { it.uri }) { Library.docKey(it) }
                 albums = withContext(Dispatchers.Default) { Library.group(list) }
+                refreshSmartPlaylists()
             } catch (e: Exception) {
                 log(S(R.string.library_scan_failed, e.message))
             } finally {
@@ -2781,8 +3691,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         prepareCoverImage(raw)
                     }
                 }
-                val trackTotal = numbers?.trackTotal ?: maxOf(a.tracks.size, a.tracks.maxOf { it.track })
-                val discTotal = numbers?.discTotal ?: a.tracks.maxOf { it.disc }.coerceAtLeast(1)
+                val trackTotal = numbers?.trackTotal ?: maxOf(a.tracks.size, a.tracks.maxOfOrNull { it.track } ?: 0)
+                val discTotal = numbers?.discTotal ?: (a.tracks.maxOfOrNull { it.disc } ?: 1).coerceAtLeast(1)
                 var ok = 0
                 var skipped = 0
                 var failed = 0
@@ -2812,7 +3722,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 refreshLibrary()
             } catch (e: Exception) {
-                snack = S(R.string.could_not_save, e.message)
+                log(S(R.string.could_not_save, "${e.javaClass.simpleName}: ${e.message}"))
+                snack = S(R.string.could_not_save, errorText(e))
             } finally {
                 tagSaving = false
             }
@@ -3002,7 +3913,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             PlaySource.YEAR -> {
-                val ys = albums.map { it.year }.distinct().sortedWith(compareBy<String> { it.isEmpty() }.thenByDescending { it })
+                // 発売年の一覧と同じ並び(設定の古い順・新しい順)
+                val asc = settings.value.albumYearAsc
+                val ys = albums.map { it.year }.distinct().sortedWith(compareBy<String> { it.isEmpty() }.then(if (asc) compareBy { it } else compareByDescending { it }))
                 for (y in after(ys, src.key)) {
                     val t = albums.filter { it.year == y }.flatMap { it.tracks }
                     if (t.isNotEmpty()) return Triple(PlaySource(src.kind, y), y.ifEmpty { S(R.string.unknown_year) }, t)
@@ -3062,7 +3975,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** ライブラリ全体をシャッフル再生 */
-    fun shuffleAll() = playTracks(albums.flatMap { it.tracks }, 0, shuffle = true)
+    /**
+     * 全曲シャッフル。全曲シャッフルに入れない曲・ジャンル(ASMR・ポッドキャストなど)は除く。
+     * 全部外していて 1 曲も残らないときは、知らせて何もしない
+     */
+    fun shuffleAll() {
+        val skip = store.skipTrackSet
+        val genres = store.skipGenres.toHashSet()
+        val list = albums.asSequence().flatMap { it.tracks.asSequence() }
+            .filter { it.uri !in skip && (genres.isEmpty() || it.genre !in genres) }.toList()
+        if (list.isEmpty()) { if (albums.isNotEmpty()) snack = S(R.string.shuffle_skip_all_skipped); return }
+        playTracks(list, 0, shuffle = true)
+    }
+
+    /** 全曲シャッフルに入れない(on)・入れる(off)。外したときは「元に戻す」を出す */
+    fun setShuffleSkip(list: List<com.uyatame.ucrt.library.LibTrack>, on: Boolean) {
+        val before = store.skipTracks
+        store.setSkip(list.map { it.uri }, on)
+        actionSnack = ActionSnack.Undo(
+            if (on) S(R.string.shuffle_skip_added, list.size) else S(R.string.shuffle_skip_removed, list.size),
+        ) { store.restoreSkip(before) }
+    }
 
     fun playNext(list: List<com.uyatame.ucrt.library.LibTrack>) {
         if (list.isEmpty()) return
@@ -3082,32 +4015,42 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun toggleFav(uri: String) {
         val on = !store.isFav(uri)
+        val before = store.favTracks
         store.toggleFav(uri)
-        snack = if (on) S(R.string.added_to_favorites) else S(R.string.removed_from_favorites)
+        // 外したときは「元に戻す」を出す(元の並びの位置に戻す)
+        if (on) snack = S(R.string.added_to_favorites)
+        else actionSnack = ActionSnack.Undo(S(R.string.removed_from_favorites)) { store.restoreFavTracks(before) }
     }
 
     fun setFav(list: List<com.uyatame.ucrt.library.LibTrack>, on: Boolean) {
+        val before = store.favTracks
         store.setFav(list.map { it.uri }, on)
-        snack = if (on) S(R.string.added_songs_to_favorites, list.size)
-        else S(R.string.removed_from_favorites)
+        if (on) snack = S(R.string.added_songs_to_favorites, list.size)
+        else actionSnack = ActionSnack.Undo(S(R.string.removed_from_favorites)) { store.restoreFavTracks(before) }
     }
 
     fun toggleFavAlbum(key: String) {
         val on = !store.isFavAlbum(key)
+        val before = store.favAlbums
         store.toggleFavAlbum(key)
-        snack = if (on) S(R.string.album_added_to_favorites) else S(R.string.removed_from_favorites)
+        if (on) snack = S(R.string.album_added_to_favorites)
+        else actionSnack = ActionSnack.Undo(S(R.string.removed_from_favorites)) { store.restoreFavAlbums(before) }
     }
 
     /** 音質チェック用の曲に入れる・外す */
     fun toggleCheck(uri: String) {
         val on = !store.isCheck(uri)
+        val before = store.checkTracks
         store.setCheck(listOf(uri), on)
-        snack = if (on) S(R.string.added_to_sound_check) else S(R.string.removed_from_sound_check)
+        if (on) snack = S(R.string.added_to_sound_check)
+        else actionSnack = ActionSnack.Undo(S(R.string.removed_from_sound_check)) { store.restoreCheck(before) }
     }
 
     fun setCheck(list: List<com.uyatame.ucrt.library.LibTrack>, on: Boolean) {
+        val before = store.checkTracks
         store.setCheck(list.map { it.uri }, on)
-        snack = if (on) S(R.string.added_songs_to_sound_check, list.size) else S(R.string.removed_from_sound_check)
+        if (on) snack = S(R.string.added_songs_to_sound_check, list.size)
+        else actionSnack = ActionSnack.Undo(S(R.string.removed_from_sound_check)) { store.restoreCheck(before) }
     }
 
     fun addToPlaylist(id: String, uris: List<String>) {
@@ -3120,6 +4063,108 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun createPlaylist(name: String, uris: List<String>) {
         store.createPlaylist(name, uris)
         snack = S(R.string.created_playlist, name.trim())
+    }
+
+    /** 選んだジャンルの曲でプレイリストを作る(ジャンルの順に、ジャンルのページと同じくアルバムごとにまとめて。同じ曲は 1 回だけ) */
+    /** 声の検索で再生する(起動した直後は、ライブラリを読み込むまで少し待つ。探し方は Android Auto と同じ) */
+    fun playFromSearch(query: String) {
+        viewModelScope.launch {
+            kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                androidx.compose.runtime.snapshotFlow { albums }.first { it.isNotEmpty() }
+            }
+            AutoService.search(this@MainViewModel, query)
+        }
+    }
+
+    /** 再生リストから 1 曲外す。再生中でない曲なら「元に戻す」を出す */
+    fun removeFromQueue(i: Int) {
+        val item = player.queue.getOrNull(i) ?: return
+        val wasCurrent = i == player.index
+        val origAt = player.originalOrder.indexOfFirst { it.id == item.id }
+        player.removeAt(i)
+        if (!wasCurrent && player.current != null) {
+            actionSnack = ActionSnack.Undo(S(R.string.removed_from_queue)) { player.insertAt(i, item, origAt) }
+        }
+    }
+
+    // ---- スマートプレイリスト ----
+
+    /** 条件に合う曲(ライブラリの順。ランダムの並べ方は日ごとに変わる) */
+    fun smartTracks(rule: com.uyatame.ucrt.library.SmartRule): List<com.uyatame.ucrt.library.LibTrack> {
+        val last = HashMap<String, Long>()
+        for (h in store.history) if ((last[h.uri] ?: 0L) < h.time) last[h.uri] = h.time
+        val now = System.currentTimeMillis()
+        return rule.select(
+            albums.flatMap { it.tracks }, store.counts, last, now, now / (24L * 60 * 60 * 1000),
+            com.uyatame.ucrt.library.FeatureStore.snapshot(),
+        )
+    }
+
+    /** この曲に似た曲のプレイリストを作る(似ている順のスマートプレイリスト。ライブラリが変わると作り直す) */
+    fun createSimilarPlaylist(t: com.uyatame.ucrt.library.LibTrack) {
+        val rule = com.uyatame.ucrt.library.SmartRule(order = 4, limit = 50, seed = t.uri)
+        createSmartPlaylist(S(R.string.similar_playlist_name, t.title), rule)
+        snack = S(R.string.similar_playlist_made, t.title)
+    }
+
+    /**
+     * おすすめのプレイリストを作る(まだ無いものだけ): よく聞く曲に似た曲・ゆったり落ち着いた曲・明るくアップテンポな曲・
+     * しばらく聞いていないお気に入り。どれもスマートプレイリストなので、条件はあとで変えられる
+     */
+    fun createRecommendedPlaylists() {
+        val presets = listOf(
+            S(R.string.rec_similar_favorites) to com.uyatame.ucrt.library.SmartRule(order = 4, limit = 50),
+            S(R.string.rec_relaxed) to com.uyatame.ucrt.library.SmartRule(tempo = 1, tone = 1, order = 1, limit = 50),
+            S(R.string.rec_upbeat) to com.uyatame.ucrt.library.SmartRule(tempo = 3, tone = 2, order = 1, limit = 50),
+            S(R.string.rec_rediscover) to com.uyatame.ucrt.library.SmartRule(plays = 3, notPlayedDays = 90, order = 1, limit = 50),
+        )
+        val have = store.playlists.map { it.name }.toHashSet()
+        var made = 0
+        for ((name, rule) in presets) {
+            if (name in have) continue
+            createSmartPlaylist(name, rule)
+            made++
+        }
+        snack = if (made > 0) S(R.string.rec_made, made) else S(R.string.rec_already)
+        // テンポ・明るさは解析した曲だけが対象。解析が少ないときは知らせる
+        val n = com.uyatame.ucrt.library.FeatureStore.count
+        if (made > 0 && n < 20) snack = S(R.string.rec_made, made) + S(R.string.separator) + S(R.string.rec_need_analysis)
+    }
+
+    fun createSmartPlaylist(name: String, rule: com.uyatame.ucrt.library.SmartRule) {
+        store.createPlaylist(name, smartTracks(rule).map { it.uri }, rule.toJson())
+    }
+
+    fun editSmartPlaylist(id: String, rule: com.uyatame.ucrt.library.SmartRule) {
+        store.setSmart(id, rule.toJson(), smartTracks(rule).map { it.uri })
+    }
+
+    /**
+     * スマートプレイリストの中身を、今のライブラリと再生の記録で作り直す(id が null なら全部)。
+     * 曲の多いライブラリでも画面が止まらないよう、選ぶ計算は画面のスレッドの外で行う
+     */
+    fun refreshSmartPlaylists(id: String? = null) {
+        if (albums.isEmpty()) return
+        val targets = store.playlists.filter { p -> p.rule != null && (id == null || p.id == id) }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            val lists = withContext(Dispatchers.Default) {
+                targets.mapNotNull { p ->
+                    val r = com.uyatame.ucrt.library.SmartRule.fromJson(p.rule) ?: return@mapNotNull null
+                    Triple(p.id, p.rule!!, smartTracks(r).map { it.uri })
+                }
+            }
+            // 計算しているあいだに条件を変えたものは、変えた方を残す
+            for ((pid, rule, uris) in lists) {
+                if (store.playlists.firstOrNull { it.id == pid }?.rule == rule) store.setSmart(pid, rule, uris)
+            }
+        }
+    }
+
+    fun createGenrePlaylist(name: String, genres: List<String>) {
+        val uris = genres.flatMap { g -> genreTracks(g) }.map { it.uri }.distinct()
+        if (uris.isEmpty()) return
+        createPlaylist(name, uris)
     }
 
     /**
@@ -3162,7 +4207,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             snack = runCatching {
                 withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(to, "wt")?.use { it.write(text.toByteArray()) } ?: error("open") }
                 S(R.string.playlist_exported, p.name)
-            }.getOrElse { S(R.string.could_not_save, it.message) }
+            }.getOrElse { log(S(R.string.could_not_save, "${it.javaClass.simpleName}: ${it.message}")); S(R.string.could_not_save, errorText(it)) }
         }
     }
 

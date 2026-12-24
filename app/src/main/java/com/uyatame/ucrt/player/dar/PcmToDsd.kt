@@ -215,6 +215,12 @@ internal class PcmToDsd(
 
     private val threads = ArrayList<Thread>()
 
+    /** 流れ作業の中にあって、まだ出力先へ渡し終えていないかたまりの数 */
+    private val inFlight = java.util.concurrent.atomic.AtomicInteger()
+    @Volatile private var broken = false
+    /** 入れたものを、すべて出力先へ渡し終えたか(止めた・壊れたときも true) */
+    val drained: Boolean get() = closed || broken || inFlight.get() <= 0
+
     /**
      * 列から取り出す。流れ作業のスレッド(stop なし)は届くまで眠って待ち(止めるときは close が起こす)、
      * 渡す側(stop あり)は stop を確かめながら待つ。止めたら null
@@ -240,6 +246,7 @@ internal class PcmToDsd(
             } catch (e: InterruptedException) {
                 // 終了
             } catch (e: Exception) {
+                broken = true
                 com.uyatame.ucrt.player.AudioEngine.log("dsd convert error: ${e.javaClass.simpleName}: ${e.message}")
             }
         }, name).apply { isDaemon = true; threads.add(this) }.start()
@@ -327,6 +334,7 @@ internal class PcmToDsd(
                 carryLen = total - emit
                 for (c in 0..1) System.arraycopy(outB[c], emit, carry[c], 0, carryLen)
                 if (emit > 0) out(outB, emit)
+                inFlight.decrementAndGet()
             }
         }
     }
@@ -342,7 +350,8 @@ internal class PcmToDsd(
         System.arraycopy(input, 0, b.f, 0, frames * 2)
         b.n = frames
         b.gain = gain
-        if (!put(inQ, b, stop)) { inFree.offer(b); return false }
+        inFlight.incrementAndGet()
+        if (!put(inQ, b, stop)) { inFlight.decrementAndGet(); inFree.offer(b); return false }
         return true
     }
 
@@ -350,6 +359,21 @@ internal class PcmToDsd(
     fun close() {
         closed = true
         for (t in threads) t.interrupt()
+    }
+
+    /**
+     * 止めて、スレッドが終わるのを(合わせて ms ミリ秒まで)待つ。出力を手放す前に呼ぶ。
+     * 待たないと、手放したあとの出力に書き込んで、アプリごと落ちることがある
+     */
+    fun closeAndWait(ms: Long = 500) {
+        close()
+        val end = System.nanoTime() + ms * 1_000_000
+        for (t in threads) {
+            if (t === Thread.currentThread()) continue
+            val left = (end - System.nanoTime()) / 1_000_000
+            if (left <= 0) break
+            try { t.join(left) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
     }
 
     val isClosed: Boolean get() = closed

@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.uyatame.ucrt.R
 import com.uyatame.ucrt.S
+import com.uyatame.ucrt.errorText
 import com.uyatame.ucrt.usb.TocTrack
 import com.uyatame.ucrt.usb.UsbScsiDrive
 import com.uyatame.ucrt.player.usb.UsbDac
@@ -244,12 +245,29 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (!casting) setVolumeRouting(UsbDac.active)
     }
 
-    /** USB DAC 直接出力中は、音量キーで DAC の音量を変える(ほかのアプリに音を取られている間は除く) */
+    /**
+     * 音量ボタンで USB DAC の音量を変えるか(設定)。オフなら、音量ボタンはいつも端末の音量
+     * (DAC へ直接出している間は、端末の音量では音の大きさは変わらない)
+     */
+    @Volatile var dacVolumeKeys = true
+        set(v) {
+            if (field == v) return
+            field = v
+            main.post { if (!casting) setVolumeRouting(UsbDac.active) }
+        }
+
+    /** 今、音量ボタンを DAC の音量に使っているか(アプリの画面で音量ボタンを受けて、アプリの音量表示を出すため) */
+    fun dacKeysRouted(): Boolean = volProvider != null && !casting
+
+    /** アプリの画面で受けた音量ボタン: DAC の音量を設定の幅だけ上げる・下げる */
+    fun volumeKey(up: Boolean) = adjustUsbVolume(if (up) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER)
+
+    /** USB DAC 直接出力中は、音量キーで DAC の音量を変える(ほかのアプリに音を取られている間・設定でオフのときは除く) */
     private fun setVolumeRouting(active: Boolean) {
         // DAC を閉じている間(一時停止のあとなど)も、直接出力を使う設定で DAC がつながっていれば、音量キーは DAC の音量(100 段階)にする
         // (端末の音量(15 段階)に切り替わると、次に鳴らしたときの音量と食い違うため)
         val dac = active || (AudioEngine.wantUsbDirect && runCatching { UsbDac.findDac() != null }.getOrDefault(false))
-        if (dac && !focusLost) {
+        if (dac && !focusLost && dacVolumeKeys) {
             val vp = object : android.media.VolumeProvider(android.media.VolumeProvider.VOLUME_CONTROL_ABSOLUTE, 100, UsbDac.volume()) {
                 override fun onSetVolumeTo(volume: Int) { if (!usbVolumeLocked()) setUsbVolume(volume, true) }
                 override fun onAdjustVolume(direction: Int) { adjustUsbVolume(direction) }
@@ -278,8 +296,35 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     // ---------------- Chromecast ----------------
 
-    /** Chromecast で再生しているか */
-    val casting: Boolean get() = CastManager.active
+    /** Chromecast / AirPlay のどちらかへ送っているか */
+    val casting: Boolean get() = CastManager.active || com.uyatame.ucrt.airplay.AirPlaySendBridge.active
+
+    /** AirPlay へ送っているか (Chromecast と同時には使わない前提で、付いている方へ振り分ける) */
+    private val airCasting: Boolean
+        get() = com.uyatame.ucrt.airplay.AirPlaySendBridge.active && CastManager.connected == null
+
+    private fun loadCast(item: PlayItem, fromMs: Long, play: Boolean) {
+        if (airCasting) com.uyatame.ucrt.airplay.AirPlaySendBridge.load(item, fromMs, play)
+        else CastManager.load(ctx, item, fromMs, play)
+    }
+
+    private fun stopCastMedia() {
+        if (airCasting) com.uyatame.ucrt.airplay.AirPlaySendBridge.stopMedia()
+        else CastManager.stopMedia()
+    }
+
+    private fun pauseCast() {
+        if (airCasting) com.uyatame.ucrt.airplay.AirPlaySendBridge.pause()
+        else CastManager.pause()
+    }
+
+    /** AirPlay につないだ・切れたとき: 今の曲を、つないだ先(または端末)で同じ位置から続ける */
+    fun onAirPlayConnectionChanged(on: Boolean, resumeLocal: Boolean = false) {
+        val pos = positionMs
+        val play = isPlaying
+        // 切ったときはふつう一時停止(いきなり端末から鳴らないように)。新しいイヤホンなどへ移ったときは続けて鳴らす
+        if (current != null) startCurrent(pos, if (on) play else (resumeLocal && play))
+    }
 
     private fun initCast() {
         CastManager.onFinished = { if (casting && current != null) next(auto = true) }
@@ -357,8 +402,9 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (direction != AudioManager.ADJUST_SAME && usbVolumeLocked()) return
         val cur = UsbDac.volume()
         when (direction) {
-            AudioManager.ADJUST_RAISE -> { mutedFrom = -1; setUsbVolume(cur + usbVolumeStep, true) }
-            AudioManager.ADJUST_LOWER -> { mutedFrom = -1; setUsbVolume(cur - usbVolumeStep, true) }
+            // (0〜100 に収める。下げてマイナスになると「自動」と見なされ、ソフトウェア音量の DAC では最大になっていた)
+            AudioManager.ADJUST_RAISE -> { mutedFrom = -1; setUsbVolume((cur + usbVolumeStep).coerceIn(0, 100), true) }
+            AudioManager.ADJUST_LOWER -> { mutedFrom = -1; setUsbVolume((cur - usbVolumeStep).coerceIn(0, 100), true) }
             AudioManager.ADJUST_MUTE -> mute(cur)
             AudioManager.ADJUST_UNMUTE -> unmute()
             AudioManager.ADJUST_TOGGLE_MUTE -> if (mutedFrom >= 0) unmute() else mute(cur)
@@ -404,6 +450,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         UsbDac.setVolume(x)
         volProvider?.currentVolume = UsbDac.volume()
         if (fromKeys) {
+            UsbDac.rememberVolume(x)
             AudioEngine.log("usb dac: volume ${UsbDac.volume()} (keys)")
             AudioEngine.onUsbVolume?.invoke(x)
         }
@@ -435,7 +482,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 val c = cd
                 val f = file
                 if (casting) {
-                    if (current != null) positionMs = CastManager.positionMs().coerceIn(0L, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
+                    if (current != null) positionMs = (if (airCasting) com.uyatame.ucrt.airplay.AirPlaySendBridge.positionMs() else CastManager.positionMs()).coerceIn(0L, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
                 } else if (c != null) {
                     applySwitches(c, c.seg, c.head())
                     if (cd === c) positionMs = c.positionMs()
@@ -443,10 +490,32 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                     f.seg?.let { applySwitches(f, it, f.head()) }
                     if (file === f) positionMs = f.positionMs()
                 }
+                // AirPlay で受けている間は、送信元が知らせる曲の長さと位置を見せる(受けた音の量では曲の区切りが分からないため)
+                if (airplayRx && !casting) {
+                    val ap = com.uyatame.ucrt.airplay.AirPlayBridge
+                    val pos = ap.progressPositionMs(isPlaying)
+                    val dur = ap.progressDurationMs
+                    if (pos >= 0 && dur > 0) {
+                        if (durationMs != dur) durationMs = dur
+                        positionMs = pos
+                    } else if (durationMs != 0L) {
+                        durationMs = 0
+                        positionMs = 0
+                    }
+                }
                 val sl = sleepAtMs
-                if (sl > 0 && android.os.SystemClock.elapsedRealtime() >= sl) {
+                val nowMs = android.os.SystemClock.elapsedRealtime()
+                // フェードアウト: 止める 1 秒前(書きためた分が鳴り終わるまで)に 0 になるように
+                AudioEngine.fadeEndAt = when {
+                    !sleepFade || !isPlaying || casting -> 0L
+                    sl > 0 -> sl - 1000L
+                    stopAfterTrack && durationMs > 0 -> nowMs + (durationMs - positionMs).coerceAtLeast(0L) - 1000L
+                    else -> 0L
+                }.let { if (it == 0L) 0L else it.coerceAtLeast(1L) }
+                if (sl > 0 && nowMs >= sl) {
                     sleepAtMs = 0L
                     pause()
+                    AudioEngine.fadeEndAt = 0L
                 }
             }
         }
@@ -470,6 +539,30 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             queue = items
             index = start
         }
+    }
+
+    /** 再生中の曲の表示情報だけを差し替える (AirPlay のメタデータ表示などに使う) */
+    fun updateCurrentMetadata(title: String, artist: String, album: String) {
+        val cur = current ?: return
+        if (index !in queue.indices) return
+        val replaced = cur.copy(
+            title = title.ifEmpty { cur.title },
+            artist = artist,
+            album = album,
+        )
+        queue = queue.toMutableList().also { it[index] = replaced }
+        original = original.map { if (it.id == cur.id) replaced else it }
+        changed()
+    }
+
+    /** 再生中の曲のジャケットだけを差し替える (AirPlay のカバー画像などに使う) */
+    fun updateCurrentArt(artKey: String, artCoverUri: String) {
+        val cur = current ?: return
+        if (index !in queue.indices) return
+        val replaced = cur.copy(artKey = artKey, artCoverUri = artCoverUri)
+        queue = queue.toMutableList().also { it[index] = replaced }
+        original = original.map { if (it.id == cur.id) replaced else it }
+        changed()
     }
 
     /** 前回の再生状態を読み込む(再生はしない。再生ボタンで続きから始まる) */
@@ -549,6 +642,23 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         rejoinIfStale()
     }
 
+    /**
+     * 外した曲を元の位置に戻す(「元に戻す」)。今の曲は変えない(ギャップレスで次の曲を先に読んでいても、rejoinIfStale で合わせる)。
+     * origAt: シャッフル前の並びでの位置。同じ曲がもう入っていれば何もしない
+     */
+    fun insertAt(i: Int, item: PlayItem, origAt: Int) {
+        if (queue.any { it.id == item.id }) return
+        val cur = current ?: run { playFiles(listOf(item), 0); return }
+        syncSwitches()
+        val at = i.coerceIn(0, queue.size)
+        val q = queue.toMutableList().apply { add(at, item) }
+        queue = q
+        index = q.indexOfFirst { it.id == cur.id }.coerceAtLeast(0)
+        original = if (shuffle) original.toMutableList().apply { add(origAt.coerceIn(0, size), item) } else q
+        changed()
+        rejoinIfStale()
+    }
+
     /** 再生リストの並べ替え */
     fun move(from: Int, to: Int) {
         if (from !in queue.indices || to !in queue.indices || from == to) return
@@ -586,6 +696,12 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     /** ギャップレス再生(同じ形式の曲が続くときは、出力を閉じずにそのままつなぐ) */
     @Volatile var gapless = true
+    /** クロスフェードの長さ(ミリ秒。0 = しない) */
+    @Volatile var crossfadeMs = 0L
+    /** スリープタイマーで止めるとき、少しずつ音を小さくする */
+    @Volatile var sleepFade = true
+    /** 同じアルバムの曲が続くときは、クロスフェードせずにそのままつなぐ */
+    @Volatile var crossfadeKeepAlbum = true
 
     // 再生スレッドから読むための写し(Compose の状態はメインスレッドで書き換える)
     @Volatile private var snapQueue: List<PlayItem> = emptyList()
@@ -600,7 +716,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     /** 曲 id の次にギャップレスでつなげる曲(つなげられなければ null)。再生スレッドから呼ぶ */
     private fun gaplessAfter(id: Long, cdMode: Boolean): PlayItem? {
-        if (!gapless || snapStopAfter || snapRepeat == 2) return null
+        if ((!gapless && crossfadeMs <= 0L) || snapStopAfter || snapRepeat == 2) return null
         val q = snapQueue
         val i = q.indexOfFirst { it.id == id }
         if (i < 0) return null
@@ -614,6 +730,20 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (n.cdTrack != null || isDsdUri(u)) return null
         return n
     }
+
+    /**
+     * 生の音(AirPlay 受信など)を出力にためる上限(ミリ秒)。受け取る側でもためているので、出力側は短くてよいが、
+     * 短すぎると出力(Android の出力など)が鳴り始められず、待ってばかりになるので 0.2 秒にする(以前は 0.15 秒)
+     */
+    private val LIVE_AHEAD_MS = 200L
+    /** 生の音で、出力が鳴り進むのを 1 回に待つ上限(ミリ秒)。これを超えたら待たずに書く(出力が止まっていても固まらないように) */
+    private val LIVE_WAIT_MAX_MS = 300
+    /** 生の音で、出力が鳴り進まずに待ち切った回数(ログ用) */
+    @Volatile private var liveWaitTimeouts = 0
+
+    /** 同じアルバムの曲が続くか(アルバム名とアーティストが同じ。ライブ盤などの曲間をクロスフェードで崩さないため) */
+    private fun sameAlbum(a: PlayItem, b: PlayItem): Boolean =
+        a.album.isNotBlank() && a.album == b.album && a.artist == b.artist
 
     /** 出力が切り替わり位置まで進んだら、画面の曲を次の曲にする */
     private fun applySwitches(owner: Any, seg: Segments, head: Long) {
@@ -655,7 +785,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         val sw = sg.pending.peek() ?: return
         val nextId = queue.getOrNull(index + 1)?.id
             ?: if (repeatMode == 1 && queue.size > 1) queue[0].id else null
-        if (sw.item.id != nextId || repeatMode == 2 || stopAfterTrack || !gapless) {
+        if (sw.item.id != nextId || repeatMode == 2 || stopAfterTrack || (!gapless && crossfadeMs <= 0L)) {
             startCurrent(positionMs, isPlaying)
         }
     }
@@ -670,7 +800,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
      * releaseOutput と違い、USB DAC は Android に返さない(譲った先が、そのまま USB DAC で鳴らすため)
      */
     fun yieldOutput() {
-        if (casting) CastManager.pause()
+        if (casting) pauseCast()
         syncSwitches()
         halt()
         isPlaying = false
@@ -694,12 +824,14 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     /** スリープタイマー(分。0 で解除) */
     fun setSleep(minutes: Int) {
+        AudioEngine.fadeEndAt = 0L
         sleepAtMs = if (minutes > 0) android.os.SystemClock.elapsedRealtime() + minutes * 60_000L else 0L
         stopAfterTrack = false
         snapshot()
     }
 
     fun stopAtTrackEnd(on: Boolean) {
+        AudioEngine.fadeEndAt = 0L
         syncSwitches()
         stopAfterTrack = on
         snapshot()
@@ -740,6 +872,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         publish()
     }
 
+    private val stateGate = com.uyatame.ucrt.player.PlaybackStateGate()
+
     /** 最後にメディアセッションへ渡した曲の情報(同じなら、ジャケットの画像ごと送り直さない) */
     private var lastMeta: List<Any?>? = null
 
@@ -748,6 +882,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         val cur = current
         if (cur == null) {
             lastMeta = null
+            stateGate.reset()
             runCatching { session.isActive = false }
             return
         }
@@ -755,15 +890,18 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             PlaybackState.ACTION_SKIP_TO_NEXT or PlaybackState.ACTION_SKIP_TO_PREVIOUS or
             PlaybackState.ACTION_SEEK_TO or PlaybackState.ACTION_STOP or
             PlaybackState.ACTION_PLAY_FROM_MEDIA_ID or PlaybackState.ACTION_PLAY_FROM_SEARCH
-        session.setPlaybackState(
-            PlaybackState.Builder()
-                .setActions(actions)
-                .setState(
-                    if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
-                    positionMs, if (isPlaying) 1f else 0f,
-                )
-                .build(),
-        )
+        // 再生・一時停止も位置も前回の続きのままなら送らない(再生リストの編集などのたびに、Bluetooth の機器や車へ同じ知らせを送らないように)
+        if (stateGate.changed(cur.id, isPlaying, positionMs)) {
+            session.setPlaybackState(
+                PlaybackState.Builder()
+                    .setActions(actions)
+                    .setState(
+                        if (isPlaying) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
+                        positionMs, if (isPlaying) 1f else 0f,
+                    )
+                    .build(),
+            )
+        }
         // 曲の情報(と、1 MB 近くあるジャケットの画像)は、変わったときだけ送る。再生・一時停止や再生リストの編集のたびには送らない
         val meta = listOf(cur.id, cur.title, cur.artist, cur.album, durationMs, art)
         if (meta != lastMeta) {
@@ -806,8 +944,17 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         startCurrent(0, true)
     }
 
+    /**
+     * 曲を頭から鳴らし始めた回数(1 曲リピートで同じ曲を繰り返したときも増える)。
+     * 再生履歴・再生回数を、繰り返した分も数えるために使う(シーク・一時停止からの再開では増えない)
+     */
+    var playSerial = 0L
+        private set
+
     private fun startCurrent(fromMs: Long, play: Boolean) {
         val item = current ?: return
+        if (play) interruptedAt = 0L
+        if (fromMs == 0L && play) playSerial++
         // ほかの機能(エージングの音)が出力を使っている間は、出力を作らない(止めたままの開始でも。USB DAC を取り合わないように)。
         // 鳴らそうとしたときだけ知らせる。終わったあと再生ボタンを押せば、ここから作り直す
         if (externalBusy?.invoke() == true) {
@@ -826,12 +973,12 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             positionMs = fromMs
             if (item.cdTrack != null) {
                 onNotice?.invoke(S(R.string.cast_unsupported_cd))
-                CastManager.stopMedia()
+                stopCastMedia()
                 isPlaying = false
             } else {
                 isPlaying = play
                 if (play) started = true
-                CastManager.load(ctx, item, fromMs, play)
+                loadCast(item, fromMs, play)
             }
             changed()
             return
@@ -876,7 +1023,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     private fun openOutput(rate: Int, channels: Int, bits: Int, rg: RgInfo? = null): PcmOut {
         awaitRetired()
         if (AudioEngine.wantUsbDirect && AudioEngine.darMode == 2 && channels in 1..2) {
-            com.uyatame.ucrt.player.dar.DsdConvertOutput.open(ctx, attrs, rate, channels)?.let { return it }
+            com.uyatame.ucrt.player.dar.DsdConvertOutput.open(ctx, attrs, rate, channels, rg)?.let { return it }
             AudioEngine.log("dar: DSD conversion not available for ${AudioEngine.khz(rate)}, playing as PCM")
         }
         // DAR 付きで出力を作れなければ(古い Android が高い周波数を受け付けないなど)、曲を飛ばさずに DAR なしで鳴らす
@@ -945,10 +1092,17 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     fun toggle() { interruptedAt = 0L; if (isPlaying) pause() else resume() }
 
+    /** AirPlay で受けている音を鳴らしているか(ボタンを送信元の操作にする) */
+    private val airplayRx: Boolean get() = current?.uri?.scheme == "ucrt-airplay"
+
     fun pause() {
+        // (利用者が止めたら、ほかのアプリに取られた音を取り戻しても再開しない。取られて止めたときは、呼んだ側がこのあとで覚える)
+        interruptedAt = 0L
         if (!isPlaying) return
+        // AirPlay 受信中: 送信元(iPhone など)も一時停止する(止めないと、送られ続けた音がたまって遅れる)
+        if (airplayRx) com.uyatame.ucrt.airplay.AirPlayBridge.remote("pause")
         if (casting) {
-            CastManager.pause()
+            pauseCast()
             isPlaying = false
             changed()
             return
@@ -962,8 +1116,15 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     fun resume() {
         val item = current ?: return
+        if (airplayRx) com.uyatame.ucrt.airplay.AirPlayBridge.remote("play")
         if (casting) {
-            if (CastManager.isLoaded(item.id)) {
+            if (airCasting) {
+                if (com.uyatame.ucrt.airplay.AirPlaySendBridge.isLoaded(item.id)) {
+                    com.uyatame.ucrt.airplay.AirPlaySendBridge.play()
+                    isPlaying = true
+                    changed()
+                } else startCurrent(positionMs, true)
+            } else if (CastManager.isLoaded(item.id)) {
                 CastManager.play()
                 isPlaying = true
                 changed()
@@ -986,6 +1147,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (auto && stopAfterTrack) {
             // スリープタイマー「この曲の終わりで停止」
             stopAfterTrack = false
+            AudioEngine.fadeEndAt = 0L
             if (index < queue.lastIndex) {
                 index++
                 startCurrent(0, false)
@@ -995,6 +1157,11 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 positionMs = 0
                 changed()
             }
+            return
+        }
+        // AirPlay 受信中は、送信元の次の曲へ(こちらの並びは AirPlay の 1 曲だけ)
+        if (!auto && airplayRx) {
+            com.uyatame.ucrt.airplay.AirPlayBridge.remote("nextitem")
             return
         }
         if (!auto) syncSwitches()
@@ -1036,10 +1203,22 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
      * fromSwipe: ジャケット・ミニプレーヤーのスワイプから(設定で、頭出しをせずに前の曲へ)
      */
     fun prev(fromSwipe: Boolean = false) {
+        // AirPlay 受信中は、送信元の前の曲へ(頭出し・前の曲は送信元が決める)
+        if (airplayRx) {
+            com.uyatame.ucrt.airplay.AirPlayBridge.remote("previtem")
+            return
+        }
         syncSwitches()
         val direct = fromSwipe && swipePrevToTrack
         if (!direct && positionMs > 3000) { seek(0); return }
         if (index <= 0) {
+            // 全曲リピート中は、最後の曲へ(次へで先頭に戻るのと対になる)
+            if (repeatMode == 1 && queue.size > 1) {
+                val play = isPlaying
+                index = queue.lastIndex
+                startCurrent(0, play)
+                return
+            }
             if (onQueueStart?.invoke() == true) return
             seek(0); return
         }
@@ -1049,14 +1228,20 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     }
 
     fun seek(ms: Long) {
+        // AirPlay で受けている曲は送信元に位置を変えてもらう(こちらで作り直すと音が途切れるだけ)
+        if (airplayRx) {
+            com.uyatame.ucrt.airplay.AirPlayBridge.remote("setproperty?dacp.playingtime=${ms.coerceAtLeast(0)}")
+            return
+        }
         // 曲の切り替わりの直後でも、今鳴っている曲の中で動かす
         syncSwitches()
         if (current != null) startCurrent(ms.coerceAtLeast(0), isPlaying)
     }
 
     fun stop() {
-        if (casting) CastManager.stopMedia()
+        if (casting) stopCastMedia()
         halt()
+        interruptedAt = 0L
         sleepAtMs = 0L
         stopAfterTrack = false
         queue = emptyList()
@@ -1204,7 +1389,9 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             val rf = com.uyatame.ucrt.player.dsd.RandomFile.open(ctx, uri)
             if (rf == null) {
                 AudioEngine.log("dsd: cannot open file")
-                if (!stopFlag) main.post { if (file === this) next(true) }
+                // (そのまま次へ進めると、開けない曲だけのリピートで、休みなく繰り返し続ける)
+                val reason = S(R.string.cant_open_file)
+                if (!stopFlag) main.post { if (file === this) skipAfterError(reason) }
                 return
             }
             try {
@@ -1257,11 +1444,12 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                     if (!stopFlag) main.post { if (file === this) recoverOutput() }
                     return
                 }
-                while (!stopFlag && s.headFrames() < s.framesWritten) Thread.sleep(50)
+                s.flushTail { stopFlag }
+                while (!stopFlag && !s.failed && s.headFrames() < s.framesWritten) Thread.sleep(50)
                 if (!stopFlag) main.post { if (file === this) next(true) }
             } catch (e: Throwable) {
                 AudioEngine.log("dsd: playback error: ${e.javaClass.simpleName}: ${e.message}")
-                val reason = "${e.javaClass.simpleName}: ${e.message ?: ""}"
+                val reason = errorText(e)
                 if (!stopFlag) main.post { if (file === this) skipAfterError(reason) }
             } finally {
                 sink?.let { SpectrumTap.forget(it) }
@@ -1279,6 +1467,17 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         var durationMs = 0L
         /** 最初に渡した音声の時刻(マイクロ秒。まだなら -1) */
         var firstPtsUs = -1L
+        /** 生の音(AirPlay 受信など)か。そのときは出力にためる量を小さくして、遅れを減らす */
+        open val live: Boolean get() = false
+
+        /** 出力が鳴り始めたか(生の音のとき、再生側が書くたびに教える) */
+        open var outputRunning: Boolean = true
+
+        /** 出力に書きためていて、まだ鳴っていない量(ミリ秒。生の音のとき、再生側が書くたびに教える) */
+        open var outputAheadMs: Long = 0L
+
+        /** outputAheadMs のうち、変換の中にあってすぐには鳴らせない量(ミリ秒) */
+        open var outputHeldMs: Long = 0L
 
         /** 次の音声を sink に渡す。終わりに達したら false(最後の分は渡してから false を返す) */
         abstract fun read(sink: (java.nio.ByteBuffer, Int) -> Unit): Boolean
@@ -1367,6 +1566,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     /** WAV なら直接読む元を作る。WAV として扱えなければ null(理由はログに出す) */
     /** 曲を PCM にするものを開く(再生と、ReplayGain の解析で使う) */
     private fun openSource(item: PlayItem, from: Long): PcmSource {
+        // AirPlay 受信はファイルではないので、ライブ受信の元を返す
+        if (item.uri?.scheme == "ucrt-airplay") return AirPlaySource()
         val uri = fileOf(item.uri ?: throw java.io.IOException("no file"))
         val start = item.startMs + from
         val src = openWav(uri, start) ?: openBuiltin(uri, start) ?: CodecSource(uri, start)
@@ -1538,6 +1739,72 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
     }
 
     /** OS 内蔵のデコーダーで PCM にする */
+    /**
+     * AirPlay 受信のライブ音声。受信側 (AirPlayBridge) が用意する PcmDecoder から
+     * PCM を取り、16bit のまま下流 (EQ / アップサンプリング / 出力) へ渡す。
+     * デコーダーが閉じられたら (TEARDOWN など) false を返して曲を終わらせる
+     */
+    private class AirPlaySource : PcmSource() {
+        // AirPlay 2 のバッファ再生は、送信元が先まで(約 10 秒)送ってくるので、ふつうの曲と同じように出力を満たす
+        // (生の音として 0.2 秒に抑えると、USB DAC でアップサンプリングするときなどに書き込みが間に合わず、ぷつぷつ途切れる)
+        override val live: Boolean get() = !dec.bufferedMode
+        private val dec = com.uyatame.ucrt.airplay.AirPlayBridge.newPcmDecoder()
+            ?: throw java.io.IOException("AirPlay receiver is not running")
+        private var out = ByteArray(0)
+        private val bb get() = java.nio.ByteBuffer.wrap(out)
+
+        override var outputRunning: Boolean
+            get() = dec.outputRunning
+            set(v) { dec.outputRunning = v }
+
+        override var outputAheadMs: Long
+            get() = dec.outputAheadMs
+            set(v) { dec.outputAheadMs = v }
+
+        override var outputHeldMs: Long
+            get() = dec.outputHeldMs
+            set(v) { dec.outputHeldMs = v }
+
+        init {
+            // どのきっかけで開き直したかをログに残す(再開・曲送り・出力先の変更など)
+            val why = com.uyatame.ucrt.airplay.AirPlayBridge.openReason
+            com.uyatame.ucrt.airplay.AirPlayBridge.openReason = "player (output or settings change)"
+            AudioEngine.log("airplay: output opened ($why)")
+            // 出力が鳴り始めたと教わるまでは、無音で満たす
+            dec.outputRunning = false
+            dec.open()
+            rate = dec.sampleRate
+            channels = dec.channels
+            bits = 16
+        }
+
+        override fun read(sink: (java.nio.ByteBuffer, Int) -> Unit): Boolean {
+            if (!dec.decodeNext()) return false
+            val n = dec.blockSize
+            if (firstPtsUs < 0) firstPtsUs = dec.frameSample * 1_000_000L / rate
+            val need = n * channels * 2
+            if (out.size < need) out = ByteArray(need)
+            val s = dec.samples
+            var o = 0
+            for (i in 0 until n) {
+                for (c in 0 until channels) {
+                    val v = s[c][i]
+                    out[o] = v.toByte()
+                    out[o + 1] = (v shr 8).toByte()
+                    o += 2
+                }
+            }
+            val b = bb
+            b.limit(o)
+            sink(b, AFormat.ENCODING_PCM_16BIT)
+            return true
+        }
+
+        override fun close() {
+            dec.close()
+        }
+    }
+
     private inner class CodecSource(uri: Uri, fromMs: Long) : PcmSource() {
         /** 途中から再生するとき、ここより前の音は捨てる(キーフレームから読み始めるため、少し前から出てくる) */
         private val trimUs = if (fromMs > 0) fromMs * 1000 else 0L
@@ -1700,7 +1967,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
             while (outFmt == null && pending < 0) {
                 val o = step()
                 if (o >= 0) pending = o
-                if (++guard > 3000) throw java.io.IOException("decoder did not start")
+                if (++guard > 1000) throw java.io.IOException("decoder did not start")
             }
             val f = outFmt ?: c.outputFormat
             rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
@@ -1792,9 +2059,49 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 if (stopFlag) return
                 if (!paused) o.play()
                 var firstData = true
-                val sink: (java.nio.ByteBuffer, Int) -> Unit = { bb, enc -> o.write(bb, enc) { stopFlag } }
+                // 今の曲から書いたフレーム数と、その曲のどこから鳴らし始めたか(クロスフェードを始める時刻を決める)
+                var curFrames = 0L
+                var curStartMs = fromMs
+                var xfTried = false
+                val sink: (java.nio.ByteBuffer, Int) -> Unit = { bb, enc ->
+                    val bps = pcmBytes(enc).takeIf { it > 0 } ?: 2
+                    curFrames += bb.remaining() / (bps * cur.channels.coerceAtLeast(1))
+                    // 生の音(AirPlay 受信など)は、出力にためすぎない(Android の出力や USB DAC の書きためは 1 秒近くあり、
+                    // そのまま遅れになるため)。鳴り終えていない分が LIVE_AHEAD_MS を超えている間は待つ
+                    // 出力がまだ鳴り始めていない(鳴った量が 0)ときは待たない: 出力によっては、ある程度たまるまで鳴り始めないので、
+                    // 待つと、鳴り始められないまま毎回待ち切る(以前は 1 回に 2 秒まで待っていた)
+                    // (AirPlay 2 のバッファ再生は live ではないが、届くのを待てる長さを決めるのに、出力の量を教える)
+                    // 変換が抱え込む分は、上限に足す。足さないと、急峻な SoX(最大で約 170 ms 分をまとめて出す)では、
+                    // 0.2 秒のほとんどが変換と USB の転送の中にあり、DAC へ渡す音が周期的に無くなって途切れる
+                    val held = o.heldMs
+                    val aheadMax = LIVE_AHEAD_MS + held
+                    if (cur.live || cur is AirPlaySource) {
+                        cur.outputHeldMs = held
+                        val head = o.headFrames()
+                        cur.outputRunning = head > 0
+                        // 書く前に LIVE_AHEAD_MS まで鳴るのを待つので、ふつうはその長さ。鳴らし始めなどで出力にもっとたまっているときは、
+                        // その量(2 秒まで)をそのまま使う(0.2 秒と決めつけると、届いた音を遅れていると見なして捨ててしまう)
+                        val ahead = (o.framesWritten - head) * 1000 / o.sampleRate.coerceAtLeast(1)
+                        cur.outputAheadMs = (if (ahead > aheadMax + 300) ahead else minOf(ahead, aheadMax)).coerceIn(0L, 2000L)
+                    }
+                    if (cur.live && !paused && o.headFrames() > 0) {
+                        val lim = o.sampleRate.toLong() * aheadMax / 1000
+                        var waited = 0
+                        while (!stopFlag && !o.failed && !paused && o.framesWritten - o.headFrames() > lim && waited < LIVE_WAIT_MAX_MS) {
+                            Thread.sleep(4)
+                            waited += 4
+                        }
+                        if (waited >= LIVE_WAIT_MAX_MS) {
+                            liveWaitTimeouts++
+                            if (liveWaitTimeouts == 1 || liveWaitTimeouts % 50 == 0) {
+                                AudioEngine.log("live: output is not draining (ahead ${(o.framesWritten - o.headFrames()) * 1000 / o.sampleRate.coerceAtLeast(1)}ms, x$liveWaitTimeouts)")
+                            }
+                        }
+                    }
+                    o.write(bb, enc) { stopFlag }
+                }
                 prefetch(item)
-                while (!stopFlag && !o.failed) {
+                outer@ while (!stopFlag && !o.failed) {
                     while (!stopFlag && !o.failed) {
                         val more = cur.read(sink)
                         if (firstData && cur.firstPtsUs >= 0) {
@@ -1803,6 +2110,36 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                             main.post { errorRun = 0 }
                         }
                         if (!more) break
+                        // ---- クロスフェード: 曲の終わりの手前まで来たら、次の曲を重ね始める ----
+                        val xf = crossfadeMs
+                        if (xf > 0 && !xfTried && cur.durationMs > 0 && cur.rate > 0) {
+                            val remain = cur.durationMs - curStartMs - curFrames * 1000 / cur.rate
+                            if (remain <= xf) {
+                                xfTried = true
+                                val nx = gaplessAfter(item.id, false)
+                                if (nx != null && !(crossfadeKeepAlbum && sameAlbum(item, nx))) {
+                                    val ns = takePrefetched(nx) ?: runCatching { open(nx, 0) }.getOrNull()
+                                    if (ns != null && ns.rate == cur.rate && ns.channels == cur.channels) {
+                                        val written = crossfadeInto(o, cur, item, ns, nx, minOf(xf, remain.coerceAtLeast(100L)))
+                                        cur.close()
+                                        AudioEngine.log("crossfade: next track joined (${xf} ms)")
+                                        cur = ns
+                                        src = ns
+                                        item = nx
+                                        curFrames = written
+                                        curStartMs = 0L
+                                        xfTried = false
+                                        prefetch(item)
+                                        continue@outer
+                                    } else {
+                                        if (ns != null) AudioEngine.log("crossfade: format differs (${ns.rate} Hz ${ns.channels}ch), joining without it")
+                                        ns?.close()
+                                        // (重ねられなければ、終わってから普通につなぐ。先読みは使ったので、もう一度読む)
+                                        prefetch(item)
+                                    }
+                                }
+                            }
+                        }
                     }
                     if (stopFlag || o.failed) break
                     // ギャップレス: 次の曲が同じ形式なら、出力を閉じずに続ける
@@ -1823,26 +2160,31 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                     }
                     cur.close()
                     // 次の曲の ReplayGain(ここから書き込む分に掛かる)
-                    (o as? AudioOutput)?.rg = rgOf(nx)
+                    o.rg = rgOf(nx)
                     segs.pending.add(Switch(nx, o.framesWritten, 0L, ns.durationMs))
                     AudioEngine.log("gapless: next track joined")
                     cur = ns
                     src = ns
                     item = nx
+                    curFrames = 0L
+                    curStartMs = 0L
+                    xfTried = false
                     prefetch(item)
                 }
                 if (o.failed) {
                     if (!stopFlag) main.post { if (file === this) recoverOutput() }
                     return
                 }
-                while (!stopFlag && o.headFrames() < o.framesWritten) Thread.sleep(50)
+                o.flushTail { stopFlag }
+                while (!stopFlag && !o.failed && o.headFrames() < o.framesWritten) Thread.sleep(50)
                 if (!stopFlag) main.post { if (file === this) { applySwitches(this, segs, Long.MAX_VALUE); next(true) } }
             } catch (e: Throwable) {
                 // Exception だけでなく、壊れたファイルで起きうる OutOfMemoryError なども受け止めて次の曲へ(アプリごと落ちないように)
                 AudioEngine.log("playback error: ${e.javaClass.simpleName}: ${e.message}")
-                val reason = if (e is Unsupported) e.message ?: "" else "${e.javaClass.simpleName}: ${e.message ?: ""}"
+                // 画面には分かる言葉で出す(細かい中身は上でログに残した)
+                val reason = if (e is Unsupported) e.message ?: "" else errorText(e)
                 // 書き込み済みの分(前の曲の終わり)は鳴らし切ってから次へ
-                out?.let { o -> while (!stopFlag && o.headFrames() < o.framesWritten) Thread.sleep(50) }
+                out?.let { o -> runCatching { o.flushTail { stopFlag } }; while (!stopFlag && !o.failed && o.headFrames() < o.framesWritten) Thread.sleep(50) }
                 if (!stopFlag) main.post { if (file === this) { applySwitches(this, segs, Long.MAX_VALUE); skipAfterError(reason) } }
             } finally {
                 src?.close()
@@ -1850,6 +2192,78 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 prefetchExec.shutdown()
                 out?.release()
             }
+        }
+
+        /**
+         * クロスフェード: 前の曲(cur)の残りと次の曲(ns)の始まりを fadeMs かけて重ねて書く。
+         * 前の曲の残りは重ね終わったところで打ち切る(そこではもう聞こえない)。次の曲から書いたフレーム数を返す
+         */
+        private fun crossfadeInto(o: PcmOut, cur: PcmSource, curItem: PlayItem, ns: PcmSource, nx: PlayItem, fadeMs: Long): Long {
+            val ch = cur.channels.coerceAtLeast(1)
+            val rate = cur.rate
+            val fade = Crossfade(ch, (fadeMs * rate / 1000).toInt().coerceAtLeast(1))
+            val qa = FloatQueue(ch)
+            val qb = FloatQueue(ch)
+            val conv = PcmToFloat()
+            var tmp = FloatArray(0)
+            fun push(q: FloatQueue, bb: java.nio.ByteBuffer, enc: Int) {
+                bb.order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                val bps = pcmBytes(enc).takeIf { it > 0 } ?: 2
+                val frames = bb.remaining() / (bps * ch)
+                if (frames <= 0) return
+                if (tmp.size < frames * ch) tmp = FloatArray(frames * ch)
+                conv.read(bb, enc, frames, ch, ch, tmp)
+                q.push(tmp, frames * ch)
+            }
+            // 2 つの曲の ReplayGain をそろえる(出力が掛けるのは次の曲の値なので、前の曲にはその差を掛ける)
+            val ga = ReplayGain.linear(rgOf(curItem))
+            val gb = ReplayGain.linear(rgOf(nx))
+            val aScale = if (gb > 0.0) (ga / gb).toFloat() else 1f
+            o.rg = rgOf(nx)
+            // 画面の曲は、重ね始めたところで次の曲にする
+            segs.pending.add(Switch(nx, o.framesWritten, 0L, ns.durationMs))
+            val chunk = (rate / 20).coerceAtLeast(256)
+            val aBuf = FloatArray(chunk * ch)
+            val bBuf = FloatArray(chunk * ch)
+            val outBuf = FloatArray(chunk * ch)
+            var aDone = false
+            var bDone = false
+            var written = 0L
+            while (!fade.done && !stopFlag && !o.failed) {
+                while (!aDone && qa.frames < chunk) aDone = !cur.read { bb, enc -> push(qa, bb, enc) }
+                while (!bDone && qb.frames < chunk) bDone = !ns.read { bb, enc -> push(qb, bb, enc) }
+                val n = minOf(chunk, qb.frames)
+                if (n <= 0) break
+                val an = qa.take(aBuf, n)
+                qb.take(bBuf, n)
+                val m = fade.mix(aBuf, an, aScale, bBuf, outBuf, n)
+                // (重ね終わった後の分は、次の曲だけをそのまま)
+                if (m < n) System.arraycopy(bBuf, m * ch, outBuf, m * ch, (n - m) * ch)
+                writeFloat(o, outBuf, n * ch)
+                written += n
+            }
+            // 重ね終わったときに読みすぎていた次の曲の分を書く
+            while (qb.frames > 0 && !stopFlag && !o.failed) {
+                val n = qb.take(bBuf, chunk)
+                writeFloat(o, bBuf, n * ch)
+                written += n
+            }
+            return written
+        }
+
+        private var fbb: java.nio.ByteBuffer? = null
+
+        /** float の音(チャンネル交互)を出力に書く */
+        private fun writeFloat(o: PcmOut, data: FloatArray, samples: Int) {
+            var bb = fbb
+            if (bb == null || bb.capacity() < samples * 4) {
+                bb = java.nio.ByteBuffer.allocateDirect(samples * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                fbb = bb
+            }
+            bb!!.clear()
+            bb.asFloatBuffer().put(data, 0, samples)
+            bb.limit(samples * 4)
+            o.write(bb, android.media.AudioFormat.ENCODING_PCM_FLOAT) { stopFlag }
         }
 
         // ---- 次の曲の先読み(曲の境目で開く時間を待たないように) ----
@@ -2029,7 +2443,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                     if (!stopFlag) main.post { if (cd === this) recoverOutput() }
                     return
                 }
-                while (!stopFlag && o.headFrames() < o.framesWritten) Thread.sleep(50)
+                o.flushTail { stopFlag }
+                while (!stopFlag && !o.failed && o.headFrames() < o.framesWritten) Thread.sleep(50)
                 if (!stopFlag) main.post { if (cd === this) { applySwitches(this, seg, Long.MAX_VALUE); next(true) } }
             } catch (e: Exception) {
                 // 停止・切断時。出力を開けなかったときなどは、再生中の表示のまま止まらないよう一時停止にする

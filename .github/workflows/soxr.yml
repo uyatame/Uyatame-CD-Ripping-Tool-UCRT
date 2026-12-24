@@ -1,0 +1,46 @@
+# 周波数の変換に使う SoX Resampler Library(tools/soxr/build.sh)をビルドし、リリースに置く。
+# 手動で実行する(Actions → SoX Resampler → Run workflow)。アプリのビルドは app/build.gradle.kts の fetchSoxr が取ってくる
+# (作り直したときは、表示される SHA-256 を app/build.gradle.kts の soxrSha256 に、リリースの名前を soxrRelease に書く)
+name: SoX Resampler
+
+on:
+  workflow_dispatch:
+    inputs:
+      release:
+        description: "リリースの名前(空ならビルドだけして、成果物として置く)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build
+        run: |
+          ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" tools/soxr/build.sh out
+          cd out && find . -exec touch -h -d "2000-01-01 00:00:00 UTC" {} + \
+            && TZ=UTC zip -qX -r ../ucrt-soxr.zip LICENCE.soxr COPYING.LGPL lib && cd ..
+          sha256sum ucrt-soxr.zip | tee ucrt-soxr.zip.sha256
+          echo "NDK: $ANDROID_NDK_LATEST_HOME"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ucrt-soxr
+          path: |
+            ucrt-soxr.zip
+            ucrt-soxr.zip.sha256
+
+      - name: Release
+        if: inputs.release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ inputs.release }}" ucrt-soxr.zip ucrt-soxr.zip.sha256 \
+            --target "${{ github.sha }}" --title "${{ inputs.release }}" --prerelease \
+            --notes "周波数の変換に使う SoX Resampler Library 0.1.3(アプリのビルドが自動で取得します。単体で入れるものではありません)。tools/soxr/build.sh でビルド。GNU LGPL 2.1。SHA-256: $(cut -d' ' -f1 ucrt-soxr.zip.sha256)"

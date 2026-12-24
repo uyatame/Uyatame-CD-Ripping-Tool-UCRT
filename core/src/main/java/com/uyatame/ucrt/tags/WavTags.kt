@@ -79,9 +79,10 @@ object WavTags {
         val dur = if (data != null && rate > 0 && frameBytes > 0) data.size / frameBytes * 1000L / rate else 0L
         val id3 = cs.firstOrNull { (it.id == "id3 " || it.id == "ID3 ") && it.size in 10..(32L shl 20) }
             ?.let { runCatching { Id3Reader.parse(f.read(it.offset, it.size.toInt())) }.getOrNull() }
-        val info = cs.firstOrNull { it.id == "LIST" && it.size in 4..(1L shl 20) }
-            ?.let { c -> f.read(c.offset, c.size.toInt()) }
-            ?.takeIf { it.size >= 4 && String(it, 0, 4, Charsets.ISO_8859_1) == "INFO" }
+        val info = cs.asSequence()
+            .filter { it.id == "LIST" && it.size in 4..(1L shl 20) }
+            .map { c -> f.read(c.offset, c.size.toInt()) }
+            .firstOrNull { it.size >= 4 && String(it, 0, 4, Charsets.ISO_8859_1) == "INFO" }
             ?.let { parseInfo(it) }
             .orEmpty()
         val tags = if (id3 == null && info.isEmpty()) null else {
@@ -100,6 +101,9 @@ object WavTags {
                 rawApic = id3?.rawApic.orEmpty(),
                 genre = id3?.genre ?: info["IGNR"],
                 lyrics = id3?.lyrics,
+                composer = id3?.composer ?: info["IMUS"],
+                lyricist = id3?.lyricist,
+                comment = id3?.comment ?: info["ICMT"],
             )
         }
         return Info(rate, ch, bits, dur, tags)
@@ -191,7 +195,7 @@ object WavTags {
      * 曲情報を書き換えた WAV を out に書く(音声データやほかのチャンクはそのまま)。
      * cover が null なら、元の画像を残す
      */
-    fun rewrite(ctx: Context, uri: Uri, out: OutputStream, t: Id3Tags, cover: Cover?) {
+    fun rewrite(ctx: Context, uri: Uri, out: OutputStream, t: Id3Tags, cover: Cover?, extra: TagExtra = TagExtra()) {
         val f = RandomFile.open(ctx, uri) ?: throw IOException("cannot open")
         f.use { rf ->
             val cs = chunks(rf) ?: throw IOException("not a WAV file")
@@ -201,13 +205,14 @@ object WavTags {
             // 元の id3 と INFO のうち、書き換えない項目(ジャンル・歌詞・コメントなど)は残す
             val oldId3 = cs.firstOrNull { (it.id == "id3 " || it.id == "ID3 ") && it.size in 10..(32L shl 20) }
                 ?.let { rf.read(it.offset, it.size.toInt()) }
-            val kept = Id3Keep.from(oldId3, cover == null)
-            val oldInfo = cs.firstOrNull { it.id == "LIST" && it.size in 4..(1L shl 20) }
-                ?.let { c -> rf.read(c.offset, c.size.toInt()) }
-                ?.takeIf { it.size >= 4 && String(it, 0, 4, Charsets.ISO_8859_1) == "INFO" }
+            val kept = Id3Keep.from(oldId3, cover == null, extra.id3Ids())
+            val oldInfo = cs.asSequence()
+                .filter { it.id == "LIST" && it.size in 4..(1L shl 20) }
+                .map { c -> rf.read(c.offset, c.size.toInt()) }
+                .firstOrNull { it.size >= 4 && String(it, 0, 4, Charsets.ISO_8859_1) == "INFO" }
                 ?.let { otherInfo(it) }
                 .orEmpty()
-            val meta = infoChunk(t, oldInfo) + chunk("id3 ", Id3Keep.merge(Id3v2.build(t, cover, kept.rawApic), kept.frames))
+            val meta = infoChunk(t, oldInfo) + chunk("id3 ", Id3Keep.merge(Id3v2.build(t, cover, kept.rawApic), kept.frames + extra.id3Frames()))
             // 曲情報のチャンクは入れ替え、ほかはそのまま残す
             val keep = cs.filter { c ->
                 c.id != "id3 " && c.id != "ID3 " &&

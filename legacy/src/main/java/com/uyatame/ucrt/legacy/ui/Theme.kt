@@ -13,8 +13,8 @@ import kotlin.math.pow
 import kotlin.math.sin
 
 /**
- * 画面の色(本家の UCRT と同じ Material 3 の色の組み合わせ)。
- * テーマの色を選んでいなければ標準の紫、選んでいればその色から作る(本家の ThemeColors と同じ作り方)
+ * 画面の色(本家の UCRT の「Calm」と同じ)。地は真っ白にしない暖かい灰色、面は少し明るく、アクセントは落ち着いた青 1 色。
+ * 金はハイレゾとビットパーフェクトだけ、赤はエラーだけ。テーマの色を選んでいれば、アクセントだけその色から作る
  */
 object Pal {
     var dark = false; private set
@@ -42,19 +42,29 @@ object Pal {
     var inverseOnSurface = 0; private set
     var error = 0; private set
 
-    /** ハイレゾの金色(本家と同じ) */
-    const val HIRES_GOLD = 0xFFE2B24A.toInt()
-    const val HIRES_INK = 0xFF2E2200.toInt()
+    /** 金(ハイレゾとビットパーフェクトだけ。本家の Calm と同じ) */
+    var gold = 0; private set
+    /** ジャケットの色・暗い地の上の金 */
+    const val ON_MEDIA_GOLD = 0xFFD8B460.toInt()
 
     /** themeMode: 0 = 端末に合わせる、1 = 明るい、2 = 暗い。seed: テーマの色(0 = 標準の紫)。text: 文字の色(0 = 標準) */
     fun apply(ctx: Context, themeMode: Int, seed: Int, text: Int) {
         val sys = (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
         dark = when (themeMode) { 1 -> false; 2 -> true; else -> sys }
         if (seed == 0) baseline() else fromSeed(seed)
-        if (text != 0) {
+        // 地の色に近すぎて読めない文字の色は使わない(画面が読めなくなって、設定を元に戻せなくなるのを防ぐ)
+        if (text != 0 && contrast(text, surface) >= 3.0) {
             onSurface = text
             onSurfaceVariant = mix(text, surface, 0.3f)
         }
+    }
+
+    /** 2 つの色のコントラスト比(WCAG) */
+    fun contrast(a: Int, b: Int): Double {
+        fun l(c: Int): Double = 0.2126 * lin((c shr 16) and 0xFF) + 0.7152 * lin((c shr 8) and 0xFF) + 0.0722 * lin(c and 0xFF)
+        val x = l(a) + 0.05
+        val y = l(b) + 0.05
+        return maxOf(x, y) / minOf(x, y)
     }
 
     /** a と b を t の割合で混ぜる(t = 0 で a) */
@@ -68,67 +78,48 @@ object Pal {
 
     private fun baseline() {
         if (!dark) {
-            primary = 0xFF6750A4.toInt(); onPrimary = Color.WHITE
-            primaryContainer = 0xFFEADDFF.toInt(); onPrimaryContainer = 0xFF21005D.toInt()
-            secondary = 0xFF625B71.toInt(); secondaryContainer = 0xFFE8DEF8.toInt(); onSecondaryContainer = 0xFF1D192B.toInt()
-            tertiary = 0xFF7D5260.toInt(); tertiaryContainer = 0xFFFFD8E4.toInt(); onTertiaryContainer = 0xFF31111D.toInt()
-            surface = 0xFFFEF7FF.toInt(); onSurface = 0xFF1D1B20.toInt()
-            surfaceVariant = 0xFFE7E0EC.toInt(); onSurfaceVariant = 0xFF49454F.toInt()
-            outline = 0xFF79747E.toInt(); outlineVariant = 0xFFCAC4D0.toInt()
-            containerLow = 0xFFF7F2FA.toInt(); container = 0xFFF3EDF7.toInt()
-            containerHigh = 0xFFECE6F0.toInt(); containerHighest = 0xFFE6E0E9.toInt()
-            inverseSurface = 0xFF322F35.toInt(); inverseOnSurface = 0xFFF5EFF7.toInt()
-            error = 0xFFB3261E.toInt()
+            primary = 0xFF3D6A99.toInt(); onPrimary = Color.WHITE
+            primaryContainer = 0xFFE1E8F0.toInt(); onPrimaryContainer = 0xFF24496F.toInt()
+            secondary = 0xFF5D5F64.toInt(); secondaryContainer = 0xFFE9E7E3.toInt(); onSecondaryContainer = 0xFF1E1F22.toInt()
+            tertiary = 0xFF7E5F16.toInt(); tertiaryContainer = 0xFFF1E8D4.toInt(); onTertiaryContainer = 0xFF3A2C08.toInt()
+            surface = 0xFFF3F2EF.toInt(); onSurface = 0xFF1E1F22.toInt()
+            surfaceVariant = 0xFFE9E7E3.toInt(); onSurfaceVariant = 0xFF5D5F64.toInt()
+            outline = 0xFF6E7075.toInt(); outlineVariant = 0xFFDEDBD6.toInt()
+            containerLow = 0xFFFAF9F7.toInt(); container = 0xFFF6F5F2.toInt()
+            containerHigh = 0xFFE9E7E3.toInt(); containerHighest = 0xFFE3E1DC.toInt()
+            inverseSurface = 0xFF2A2B2F.toInt(); inverseOnSurface = 0xFFECEBE8.toInt()
+            error = 0xFFB3453A.toInt()
+            gold = 0xFF7E5F16.toInt()
         } else {
-            primary = 0xFFD0BCFF.toInt(); onPrimary = 0xFF381E72.toInt()
-            primaryContainer = 0xFF4F378B.toInt(); onPrimaryContainer = 0xFFEADDFF.toInt()
-            secondary = 0xFFCCC2DC.toInt(); secondaryContainer = 0xFF4A4458.toInt(); onSecondaryContainer = 0xFFE8DEF8.toInt()
-            tertiary = 0xFFEFB8C8.toInt(); tertiaryContainer = 0xFF633B48.toInt(); onTertiaryContainer = 0xFFFFD8E4.toInt()
-            surface = 0xFF141218.toInt(); onSurface = 0xFFE6E0E9.toInt()
-            surfaceVariant = 0xFF49454F.toInt(); onSurfaceVariant = 0xFFCAC4D0.toInt()
-            outline = 0xFF938F99.toInt(); outlineVariant = 0xFF49454F.toInt()
-            containerLow = 0xFF1D1B20.toInt(); container = 0xFF211F26.toInt()
-            containerHigh = 0xFF2B2930.toInt(); containerHighest = 0xFF36343B.toInt()
-            inverseSurface = 0xFFE6E0E9.toInt(); inverseOnSurface = 0xFF322F35.toInt()
-            error = 0xFFF2B8B5.toInt()
+            primary = 0xFF8DB1D9.toInt(); onPrimary = 0xFF10243A.toInt()
+            primaryContainer = 0xFF243142.toInt(); onPrimaryContainer = 0xFFD6E4F3.toInt()
+            secondary = 0xFFA7A9AE.toInt(); secondaryContainer = 0xFF2A2B2F.toInt(); onSecondaryContainer = 0xFFECEBE8.toInt()
+            tertiary = 0xFFD8B460.toInt(); tertiaryContainer = 0xFF3A3020.toInt(); onTertiaryContainer = 0xFFF1E2BB.toInt()
+            surface = 0xFF17181A.toInt(); onSurface = 0xFFECEBE8.toInt()
+            surfaceVariant = 0xFF2A2B2F.toInt(); onSurfaceVariant = 0xFFA7A9AE.toInt()
+            outline = 0xFF909298.toInt(); outlineVariant = 0xFF313338.toInt()
+            containerLow = 0xFF1F2023.toInt(); container = 0xFF232427.toInt()
+            containerHigh = 0xFF2A2B2F.toInt(); containerHighest = 0xFF313338.toInt()
+            inverseSurface = 0xFFECEBE8.toInt(); inverseOnSurface = 0xFF1E1F22.toInt()
+            error = 0xFFE07B70.toInt()
+            gold = 0xFFD8B460.toInt()
         }
     }
 
+    /** テーマの色を選んでいるとき: 地・面・文字は Calm のまま、アクセント(primary)だけその色から作る */
     private fun fromSeed(seed: Int) {
+        baseline()
         val (_, c0, h) = lch(seed)
         val pc = c0.coerceAtLeast(30.0)
-        val sc = (c0 / 3).coerceAtMost(16.0)
-        val tc = (c0 / 2).coerceAtMost(24.0).coerceAtLeast(12.0)
-        val th = h + Math.toRadians(60.0)
-        val nc = (c0 / 12).coerceAtMost(4.0)
-        val nvc = (c0 / 6).coerceAtMost(8.0)
         fun p(t: Int) = toArgb(t.toDouble(), pc, h)
-        fun s(t: Int) = toArgb(t.toDouble(), sc, h)
-        fun t(t: Int) = toArgb(t.toDouble(), tc, th)
-        fun n(t: Int) = toArgb(t.toDouble(), nc, h)
-        fun nv(t: Int) = toArgb(t.toDouble(), nvc, h)
         if (!dark) {
             primary = p(40); onPrimary = p(100); primaryContainer = p(90); onPrimaryContainer = p(10)
-            secondary = s(40); secondaryContainer = s(90); onSecondaryContainer = s(10)
-            tertiary = t(40); tertiaryContainer = t(90); onTertiaryContainer = t(10)
-            surface = n(98); onSurface = n(10); surfaceVariant = nv(90); onSurfaceVariant = nv(30)
-            outline = nv(50); outlineVariant = nv(80)
-            containerLow = n(96); container = n(94); containerHigh = n(92); containerHighest = n(90)
-            inverseSurface = n(20); inverseOnSurface = n(95)
-            error = 0xFFB3261E.toInt()
         } else {
             primary = p(80); onPrimary = p(20); primaryContainer = p(30); onPrimaryContainer = p(90)
-            secondary = s(80); secondaryContainer = s(30); onSecondaryContainer = s(90)
-            tertiary = t(80); tertiaryContainer = t(30); onTertiaryContainer = t(90)
-            surface = n(6); onSurface = n(90); surfaceVariant = nv(30); onSurfaceVariant = nv(80)
-            outline = nv(60); outlineVariant = nv(30)
-            containerLow = n(10); container = n(12); containerHigh = n(17); containerHighest = n(22)
-            inverseSurface = n(90); inverseOnSurface = n(20)
-            error = 0xFFF2B8B5.toInt()
         }
     }
 
-    /** 選べるテーマの色の見本(0 は標準の紫。本家と同じ) */
+    /** 選べるテーマの色の見本(0 は標準の Calm の青。本家と同じ) */
     val presets = listOf(
         0, 0xFF3F51B5.toInt(), 0xFF1E88E5.toInt(), 0xFF00897B.toInt(), 0xFF43A047.toInt(),
         0xFFC0CA33.toInt(), 0xFFFFB300.toInt(), 0xFFF4511E.toInt(), 0xFFE53935.toInt(), 0xFFD81B60.toInt(), 0xFF8E24AA.toInt(),

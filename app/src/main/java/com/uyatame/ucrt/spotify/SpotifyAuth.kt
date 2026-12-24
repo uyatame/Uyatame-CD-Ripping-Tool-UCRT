@@ -95,13 +95,16 @@ object SpotifyAuth {
         }
     }
 
-    /** Web API 用のアクセストークン。期限が近ければ更新する(通信するので IO スレッドで呼ぶ) */
+    /**
+     * Web API 用のアクセストークン。期限が近ければ更新する(通信するので IO スレッドで呼ぶ)。
+     * rejected: 401 で断られたトークン。まだそれを持っているときだけ更新する(同時に断られた別の通信が、もう更新していれば、それを使う)
+     */
     @Synchronized
-    fun accessToken(ctx: Context, forceRefresh: Boolean = false): String {
+    fun accessToken(ctx: Context, rejected: String? = null): String {
         val p = prefs(ctx)
         if (!isLoggedIn(ctx)) throw SpotifyLoginRequired()
         val access = p.getString(K_ACCESS, null)
-        if (!forceRefresh && !access.isNullOrEmpty() && System.currentTimeMillis() < p.getLong(K_EXPIRES, 0) - 60_000) return access
+        if (access != rejected && !access.isNullOrEmpty() && System.currentTimeMillis() < p.getLong(K_EXPIRES, 0) - 60_000) return access
         val refresh = p.getString(K_REFRESH, null)
         if (refresh.isNullOrEmpty()) { logout(ctx); throw SpotifyLoginRequired() }
         val json = try {
@@ -117,7 +120,8 @@ object SpotifyAuth {
 
     private fun save(ctx: Context, json: JSONObject) {
         val access = json.optString("access_token")
-        if (access.isEmpty()) return
+        // (そのまま戻ると、期限の切れた古いトークンを使ってしまう)
+        if (access.isEmpty()) throw IOException("no access token in the reply")
         val e = prefs(ctx).edit()
             .putString(K_ACCESS, access)
             .putLong(K_EXPIRES, System.currentTimeMillis() + json.optLong("expires_in", 3600) * 1000)

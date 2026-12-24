@@ -68,8 +68,9 @@ internal class Mp3PcmDecoder(private val src: RandomInput) : PcmDecoder {
         if (end - start > 32) read(end - 32, 32)?.let { t ->
             if (String(t, 0, 8, Charsets.ISO_8859_1) == "APETAGEX") {
                 val tagSize = (t[12].toLong() and 0xFF) or ((t[13].toLong() and 0xFF) shl 8) or ((t[14].toLong() and 0xFF) shl 16) or ((t[15].toLong() and 0xFF) shl 24)
-                end -= 32
-                if (end - start >= tagSize) end -= tagSize
+                // 大きさには末尾の 32 バイトを含む。先頭の見出し(32 バイト)は含まず、あるかどうかは印で分かる
+                val whole = maxOf(32L, tagSize) + (if ((t[23].toInt() and 0x80) != 0) 32 else 0)
+                end -= if (end - start >= whole) whole else 32L
             }
         }
         if (end <= start) throw java.io.IOException("MP3: no audio")
@@ -184,14 +185,16 @@ internal class Mp3PcmDecoder(private val src: RandomInput) : PcmDecoder {
         }
     }
 
-    /** minimp3 の mp3dec_f32_to_s16 と同じ丸め(0 から遠い方へ) */
+    /**
+     * いちばん近い整数にする。minimp3 の丸め(0 の方へ切り捨ててから負の数だけ 1 引く)では -1 が決して出ず、
+     * 0 をまたぐ小さな音が歪むので、使わない
+     */
     private fun s16(f: Float): Int {
         val s = f * 32768f
         if (s >= 32766.5f) return 32767
         if (s <= -32767.5f) return -32768
-        var v = (s + .5f).toInt().toShort().toInt()
-        if (v < 0) v -= 1
-        return v
+        if (s.isNaN()) return 0
+        return Math.round(s)
     }
 
     // ---- シーク: フレームの位置の一覧(初めてシークするときに作る) ----

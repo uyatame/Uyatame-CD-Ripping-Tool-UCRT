@@ -14,6 +14,7 @@ class VuMeterTest {
     private class FakeOut(override val sampleRate: Int) : PcmOut {
         override var framesWritten = 0L
         override val failed = false
+        override var rg: RgInfo? = null
         var head = 0L
         override fun headFrames() = head
         override fun play() {}

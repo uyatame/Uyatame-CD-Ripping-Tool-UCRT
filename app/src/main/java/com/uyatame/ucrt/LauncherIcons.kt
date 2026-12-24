@@ -21,13 +21,8 @@ object LauncherIcons {
 
     private fun alias(ctx: Context, id: String) = ComponentName(ctx.packageName, "com.uyatame.ucrt.LauncherAlias_$id")
 
-    /** テーマごとのおすすめのアイコン(自由に選べる。読み込んだテーマは Ensō) */
-    fun recommended(themeId: String): String = when (themeId) {
-        "classic" -> "prism"
-        "stage", "glass" -> "halo"
-        "instrument" -> "amber"
-        else -> "default"
-    }
+    /** おすすめのアイコン(自由に選べる)。ダークを選んでいれば Ensō */
+    fun recommended(dark: Boolean): String = if (dark) "default" else "prism"
 
     /** 見本の画像(legacy は null。画面で以前のアイコンを描く) */
     fun preview(id: String): Int? = when (id) {

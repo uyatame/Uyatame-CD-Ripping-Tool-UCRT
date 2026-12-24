@@ -35,13 +35,17 @@ object Id3v2 {
                 byteArrayOf(1, 0xFF.toByte(), 0xFE.toByte()) + v.toByteArray(Charsets.UTF_16LE) + byteArrayOf(0, 0),
             )
         }
+        // 番号が分からないときは書かない("0/0" と表示するソフトがあるため)
+        fun num(id: String, n: Int, total: Int) {
+            if (n > 0) text(id, if (total > 0) "$n/$total" else "$n")
+        }
         text("TIT2", t.title)
         text("TPE1", t.artist)
         text("TALB", t.album)
         text("TPE2", t.albumArtist)
         text("TYER", t.year.take(4))
-        text("TRCK", "${t.track}/${t.trackTotal}")
-        text("TPOS", "${t.disc}/${t.discTotal}")
+        num("TRCK", t.track, t.trackTotal)
+        num("TPOS", t.disc, t.discTotal)
         if (cover != null) {
             frame(
                 "APIC",
@@ -52,6 +56,7 @@ object Id3v2 {
         frames.write(extraFrames)
         val body = frames.toByteArray()
         val s = body.size
+        if (s >= (1 shl 28)) throw java.io.IOException("ID3: tag too large")
         val head = byteArrayOf(
             'I'.code.toByte(), 'D'.code.toByte(), '3'.code.toByte(), 3, 0, 0,
             ((s shr 21) and 0x7F).toByte(), ((s shr 14) and 0x7F).toByte(),

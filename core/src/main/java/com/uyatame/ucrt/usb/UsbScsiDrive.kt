@@ -33,6 +33,20 @@ class UsbScsiDrive private constructor(
     val deviceName: String,
 ) {
     private var tag = 0x100
+    /** 答えの番号を正しく返さないドライブ・ケース(古い変換チップにある)。番号は確かめない */
+    private var looseTag = false
+
+    /**
+     * 答え(CSW)の番号が、送った命令のものか確かめる。違えば、前の命令への遅れた答えかもしれないので、もう 1 つ読んでみる。
+     * 続きが無ければ、番号を正しく返さない機器とみなして、これまでどおりそのまま使う
+     */
+    private fun checkTag(csw: ByteArray, t: Int) {
+        fun tagOf(b: ByteArray) = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).getInt(4)
+        if (looseTag || tagOf(csw) == t) return
+        val b = ByteArray(13)
+        if (connection.bulkTransfer(epIn, b, 13, 500) == 13 && ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).int == 0x53425355 && tagOf(b) == t) System.arraycopy(b, 0, csw, 0, 13)
+        else looseTag = true
+    }
     private var sectorType = 0x04
     var logger: ((String) -> Unit)? = null
     @Volatile var verbose = false
@@ -187,6 +201,7 @@ class UsbScsiDrive private constructor(
             resetRecovery()
             throw ScsiException(-1, 0, 0, S(R.string.invalid_usb_response))
         }
+        checkTag(csw, t)
         val status = csw[12].toInt()
         if (status == 2) {
             resetRecovery()
@@ -201,7 +216,8 @@ class UsbScsiDrive private constructor(
             val key = s[2].toInt() and 0x0F
             val asc = s[12].toInt() and 0xFF
             val ascq = s[13].toInt() and 0xFF
-            val msg = S(R.string.scsi_error_key_asc).format(key, asc, ascq)
+            // ドライブは異常なしと言うのに送り切れなかった: USB の転送の失敗
+            val msg = if (dataFail && key == 0) S(R.string.usb_send_failed_2) else S(R.string.scsi_error_key_asc).format(key, asc, ascq)
             logger?.invoke("$op: $msg")
             throw ScsiException(key, asc, ascq, msg)
         }
@@ -255,6 +271,7 @@ class UsbScsiDrive private constructor(
             resetRecovery()
             throw ScsiException(-1, 0, 0, S(R.string.invalid_usb_response))
         }
+        checkTag(csw, t)
         val status = csw[12].toInt()
         if (status == 2) {
             resetRecovery()
@@ -270,7 +287,8 @@ class UsbScsiDrive private constructor(
             val key = s[2].toInt() and 0x0F
             val asc = s[12].toInt() and 0xFF
             val ascq = s[13].toInt() and 0xFF
-            val msg = S(R.string.scsi_error_key_asc).format(key, asc, ascq)
+            // (読み取りの転送の失敗は、読み直せば読めることがあるので、読み直しの対象のまま。抜けたときは次の命令で分かる)
+            val msg = if (dataFail && key == 0) S(R.string.usb_receive_failed_drive_may) else S(R.string.scsi_error_key_asc).format(key, asc, ascq)
             if (verbose) logger?.invoke("$op: $msg")
             throw ScsiException(key, asc, ascq, msg)
         }
@@ -282,6 +300,13 @@ class UsbScsiDrive private constructor(
         if (d.size < 32) return name
         val type = d[0].toInt() and 0x1F
         return (String(d, 8, 8).trim() + " " + String(d, 16, 16).trim() + " (type=$type)").trim()
+    }
+
+    /** メーカー名と型番(INQUIRY の 8〜15・16〜31 バイト)。読めなければ null */
+    fun inquiryIds(): Pair<String, String>? {
+        val d = runCatching { execute(cdb(0x12, 0, 0, 0, 36, 0), 36) }.getOrNull() ?: return null
+        if (d.size < 32) return null
+        return String(d, 8, 8, Charsets.US_ASCII).trim() to String(d, 16, 16, Charsets.US_ASCII).trim()
     }
 
     fun testUnitReady() { execute(cdb(0, 0, 0, 0, 0, 0), 0) }
@@ -335,6 +360,34 @@ class UsbScsiDrive private constructor(
             TocTrack(t.first, t.third, end, audio)
         }
         return tracks to leadOut
+    }
+
+    /**
+     * CD-TEXT(READ TOC の形式 5)の生の応答。無い・読めなければ null。
+     * まず見出し(4 バイト)で長さを聞き、そのあと全体を読む(一度に大きく頼むと失敗するドライブがあるため)
+     */
+    fun readCdTextRaw(): ByteArray? {
+        val head = runCatching { execute(cdb(0x43, 0, 0x05, 0, 0, 0, 0, 0, 4, 0), 4, timeout = 10000) }.getOrNull() ?: return null
+        if (head.size < 4) return null
+        val len = (((head[0].toInt() and 0xFF) shl 8) or (head[1].toInt() and 0xFF)) + 2
+        if (len <= 4 + 18 || len > 0xFFFF) return null
+        return runCatching {
+            execute(cdb(0x43, 0, 0x05, 0, 0, 0, 0, (len shr 8) and 0xFF, len and 0xFF, 0), len, timeout = 15000)
+        }.getOrNull()
+    }
+
+    /** ディスクの MCN(バーコード。13 桁)。READ SUB-CHANNEL の形式 2。無い・読めなければ null */
+    fun readMcn(): String? {
+        val d = runCatching { execute(cdb(0x42, 0, 0x40, 0x02, 0, 0, 0, 0, 24, 0), 24, timeout = 10000) }.getOrNull() ?: return null
+        if (d.size < 22 || (d[8].toInt() and 0x80) == 0) return null
+        return String(d, 9, 13, Charsets.US_ASCII)
+    }
+
+    /** トラックの ISRC(12 文字)。READ SUB-CHANNEL の形式 3。無い・読めなければ null */
+    fun readIsrc(track: Int): String? {
+        val d = runCatching { execute(cdb(0x42, 0, 0x40, 0x03, 0, 0, track and 0xFF, 0, 24, 0), 24, timeout = 10000) }.getOrNull() ?: return null
+        if (d.size < 21 || (d[8].toInt() and 0x80) == 0) return null
+        return String(d, 9, 12, Charsets.US_ASCII)
     }
 
     /** speedKbps = 0 で最大速度 (1x = 176 kB/s) */

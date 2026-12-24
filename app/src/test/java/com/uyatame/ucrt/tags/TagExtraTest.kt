@@ -129,4 +129,18 @@ class TagExtraTest {
         assertEquals(true, f.length() > 0)
         f.delete()
     }
+
+    @Test fun isrcAndBarcodeAreWrittenToVorbisAndId3() {
+        val e = TagExtra(isrc = "JPA123456789", barcode = "4988001234567")
+        val pairs = e.vorbisPairs()
+        org.junit.Assert.assertTrue(("ISRC" to "JPA123456789") in pairs)
+        org.junit.Assert.assertTrue(("BARCODE" to "4988001234567") in pairs)
+        val id3 = e.id3Frames()
+        val text = String(id3, Charsets.ISO_8859_1)
+        org.junit.Assert.assertTrue(text.contains("TSRC"))
+        org.junit.Assert.assertTrue(text.contains("TXXX"))
+        val want = "JPA123456789".toByteArray(Charsets.UTF_16LE)
+        org.junit.Assert.assertTrue((0..id3.size - want.size).any { i -> want.indices.all { id3[i + it] == want[it] } })
+        org.junit.Assert.assertFalse(e.isEmpty)
+    }
 }

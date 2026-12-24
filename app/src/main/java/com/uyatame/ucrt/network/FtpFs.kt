@@ -22,6 +22,8 @@ private class FtpConn(private val src: NetSource) {
     fun full(p: String) = NetPaths.norm(base + NetPaths.norm(p))
 
     fun send(cmd: String) {
+        // (名前に改行が入っていると、別の命令として届いてしまう)
+        if (cmd.any { it == '\r' || it == '\n' }) throw IOException("FTP: bad name")
         val s = sock ?: throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_not_connected))
         s.getOutputStream().write((cmd + "\r\n").toByteArray(if (utf8) Charsets.UTF_8 else Charsets.ISO_8859_1))
         s.getOutputStream().flush()
@@ -45,6 +47,20 @@ private class FtpConn(private val src: NetSource) {
 
     fun cmd(c: String): Pair<Int, String> { send(c); return reply() }
 
+    /** 応答を ms ミリ秒だけ待って読む(来なければ null)。来るかどうか分からない応答のため */
+    fun replyWithin(ms: Int): Pair<Int, String>? {
+        val s = sock ?: return null
+        val old = s.soTimeout
+        return try {
+            s.soTimeout = ms
+            reply()
+        } catch (e: java.net.SocketTimeoutException) {
+            null
+        } finally {
+            runCatching { s.soTimeout = old }
+        }
+    }
+
     @Synchronized
     fun ensure() {
         val s = sock
@@ -55,6 +71,16 @@ private class FtpConn(private val src: NetSource) {
         ns.soTimeout = 30000
         sock = ns
         rd = BufferedReader(InputStreamReader(ns.getInputStream(), Charsets.UTF_8))
+        try {
+            login()
+        } catch (e: Exception) {
+            // ログインできていない接続を残すと、次からそのまま使ってしまう
+            closeQuietly()
+            throw e
+        }
+    }
+
+    private fun login() {
         val hello = reply()
         if (hello.first != 220) throw IOException("FTP: ${hello.second}")
         val user = src.user.ifEmpty { "anonymous" }
@@ -78,15 +104,16 @@ private class FtpConn(private val src: NetSource) {
         val host = src.host
         val port: Int
         if (r.first == 229) {
-            port = Regex("\\(\\|\\|\\|(\\d+)\\|\\)").find(r.second)?.groupValues?.get(1)?.toInt() ?: throw IOException("EPSV: ${r.second}")
+            port = Regex("\\(\\|\\|\\|(\\d+)\\|\\)").find(r.second)?.groupValues?.get(1)?.toIntOrNull() ?: throw IOException("EPSV: ${r.second}")
         } else {
             r = cmd("PASV")
             if (r.first != 227) throw IOException("PASV: ${r.second}")
             val m = Regex("(\\d+),(\\d+),(\\d+),(\\d+),(\\d+),(\\d+)").find(r.second) ?: throw IOException("PASV: ${r.second}")
             port = m.groupValues[5].toInt() * 256 + m.groupValues[6].toInt()
         }
+        if (port !in 1..65535) throw IOException("FTP: bad port $port")
         val d = Socket()
-        d.connect(InetSocketAddress(host, port), 15000)
+        try { d.connect(InetSocketAddress(host, port), 15000) } catch (e: IOException) { runCatching { d.close() }; throw e }
         d.soTimeout = 30000
         return d
     }
@@ -108,7 +135,11 @@ class FtpFs(private val src: NetSource) : NetFs {
         val lines = try { readLines("MLSD " + dir) ?: readLines("LIST " + dir) ?: throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_cannot_list)) }
         catch (e: IOException) { c.closeQuietly(); throw e }
         val mlsd = lines.first
-        return lines.second.mapNotNull { l -> if (mlsd) parseMlsd(l, path) else parseList(l, path) }
+        return lines.second.mapNotNull { l ->
+            val e = (if (mlsd) parseMlsd(l, path) else parseList(l, path)) ?: return@mapNotNull null
+            // シンボリックリンクは、一覧ではファイルかフォルダか・本当の大きさが分からないので、1 つずつ聞く
+            if (isLink(l, mlsd)) stat(e.path) ?: e else e
+        }
     }
 
     /** 一覧のコマンドを実行して行を集める。使えないコマンド(500 番台)なら null。(MLSD だったか, 行) */
@@ -128,20 +159,25 @@ class FtpFs(private val src: NetSource) : NetFs {
 
     @Synchronized
     override fun stat(path: String): NetEntry? {
-        c.ensure()
-        val p = NetPaths.norm(path)
-        if (p == "/") return NetEntry("/", src.name, true, 0, 0)
-        val f = c.full(p)
-        val sz = c.cmd("SIZE $f")
-        if (sz.first == 213) return NetEntry(p, NetPaths.nameOf(p), false, sz.second.substringAfter(' ').trim().toLongOrNull() ?: 0L, 0)
-        // フォルダかどうか: CWD できれば
-        val cur = c.cmd("PWD")
-        val cw = c.cmd("CWD $f")
-        if (cw.first in 200..299) {
-            Regex("\"(.*)\"").find(cur.second)?.groupValues?.get(1)?.let { c.cmd("CWD $it") }
-            return NetEntry(p, NetPaths.nameOf(p), true, 0, 0)
+        return try {
+            c.ensure()
+            val p = NetPaths.norm(path)
+            if (p == "/") return NetEntry("/", src.name, true, 0, 0)
+            val f = c.full(p)
+            val sz = c.cmd("SIZE $f")
+            if (sz.first == 213) return NetEntry(p, NetPaths.nameOf(p), false, sz.second.substringAfter(' ').trim().toLongOrNull() ?: 0L, 0)
+            // フォルダかどうか: CWD できれば
+            val cur = c.cmd("PWD")
+            val cw = c.cmd("CWD $f")
+            if (cw.first in 200..299) {
+                Regex("\"(.*)\"").find(cur.second)?.groupValues?.get(1)?.let { c.cmd("CWD $it") }
+                return NetEntry(p, NetPaths.nameOf(p), true, 0, 0)
+            }
+            null
+        } catch (e: IOException) {
+            c.closeQuietly()
+            throw e
         }
-        return null
     }
 
     override fun open(path: String): NetFile {
@@ -178,11 +214,12 @@ class FtpFs(private val src: NetSource) : NetFs {
                 stopData()
                 fc.ensure()
                 val d = fc.openData()
-                val rr = fc.cmd("REST $pos")
-                if (rr.first != 350) { d.close(); throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_ftp_no_resume)) }
+                data = d // (このあと失敗しても、閉じられるように)
+                // (先頭から読むときは要らない。途中からの読み込みに対応しないサーバーでも再生できるように)
+                val rr = if (pos > 0) fc.cmd("REST $pos") else null
+                if (rr != null && rr.first != 350) { d.close(); throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_ftp_no_resume)) }
                 val r = fc.cmd("RETR ${fc.full(p)}")
                 if (r.first != 150 && r.first != 125) { d.close(); throw IOException("FTP: ${r.second}") }
-                data = d
                 stream = BufferedInputStream(d.getInputStream(), 64 * 1024)
                 at = pos
             }
@@ -192,10 +229,11 @@ class FtpFs(private val src: NetSource) : NetFs {
                 if (data == null) return
                 runCatching { data?.close() }
                 data = null; stream = null
-                // 途中で閉じた RETR は 426 → 226 の順で応答が来ることがある
+                // 途中で閉じた RETR は 426 だけのことも、426 → 226 の順のこともある。
+                // 2 つ目は少しだけ待つ(読み残すと次の命令の応答とずれ、待ち続けると 30 秒止まるため)
                 runCatching {
                     val a = fc.reply()
-                    if (a.first == 426 || a.first == 451) fc.reply()
+                    if (a.first == 426 || a.first == 451) fc.replyWithin(1500)
                 }
             }
 
@@ -207,11 +245,18 @@ class FtpFs(private val src: NetSource) : NetFs {
 
     @Synchronized
     override fun close() {
-        runCatching { c.cmd("QUIT") }
+        // (返事は待たない。切れかけた接続だと、30 秒待つことになる)
+        runCatching { c.send("QUIT") }
         c.closeQuietly()
     }
 
     companion object {
+        private val MLSD_LINK = Regex("(^|;)type=os\\.unix=(slink|symlink)", RegexOption.IGNORE_CASE)
+
+        /** シンボリックリンクの行か */
+        fun isLink(line: String, mlsd: Boolean): Boolean =
+            if (mlsd) MLSD_LINK.containsMatchIn(line.substringBefore(' ')) else line.startsWith("l")
+
         /** MLSD の 1 行: "type=file;size=123;modify=20240101120000; name" */
         fun parseMlsd(line: String, dir: String): NetEntry? {
             val sp = line.indexOf(' ')

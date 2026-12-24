@@ -30,7 +30,7 @@ object SettingsProfiles {
     private const val VERSION = 1
 
     /** プロファイルに入れない(この端末だけの)設定 */
-    private val DEVICE_ONLY = setOf("outputUri", "libraryFolders", "upOutUri", "outputDevice", "contactEmail", "usbVolume", "appVolumeStep")
+    private val DEVICE_ONLY = setOf("outputUri", "libraryFolders", "upOutUri", "outputDevice", "contactEmail", "usbVolume", "appVolumeStep", "setupDone", "setupSeen", "lbToken")
 
     class Profile(val id: String, val name: String, val savedAt: Long)
 
@@ -88,6 +88,10 @@ object SettingsProfiles {
                     }
                 }
             }
+            // 型が違う値(手で書き換えたファイルなど)は入れない
+            val good = dropMismatched(p).asMap()
+            @Suppress("UNCHECKED_CAST")
+            for (k in p.asMap().keys.toList()) if (k !in good) p.remove(k as Preferences.Key<Any>)
         }
         return true
     }

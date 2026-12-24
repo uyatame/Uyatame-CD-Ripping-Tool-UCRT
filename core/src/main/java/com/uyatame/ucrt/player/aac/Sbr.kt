@@ -16,6 +16,10 @@ internal class Sbr(
     /** PS(パラメトリックステレオ)。モノラルの HE-AAC で使う。無ければ null */
     val ps: Ps?,
 ) {
+    // (作業用の配列を持つので、デコーダーごとに 1 つずつ)
+    private val dctAna = com.uyatame.ucrt.player.Dct4(64, -2.0 * 32768)
+    private val dctSyn = com.uyatame.ucrt.player.Dct4(64, 1.0 / (64 * 32768))
+
     private class Data {
         var bsFrameClass = 0
         var bsAddHarmonicFlag = false
@@ -737,7 +741,7 @@ internal class Sbr(
             z[64 + 2 * 31] = -z[64 - 31]
             z[64 + 2 * 31 + 1] = z[31 + 1]
             // FFmpeg では分析も逆 MDCT(半分)。倍率 −2 × 32768
-            mdctInverse(z, 64, mdctTmp, DCT_ANA)
+            mdctInverse(z, 64, mdctTmp, dctAna)
             System.arraycopy(mdctTmp, 0, z, 0, 64)
             // qmf_post_shuffle
             val wo = (buf * 32 + i) * 64
@@ -772,8 +776,8 @@ internal class Sbr(
             // neg_odd_64(X[1][i])
             var kk = 1
             while (kk < 64) { xx[im + kk] = -xx[im + kk]; kk += 2 }
-            mdctInverse(xx, re, mdctBuf[0], DCT_SYN)
-            mdctInverse(xx, im, mdctBuf[1], DCT_SYN)
+            mdctInverse(xx, re, mdctBuf[0], dctSyn)
+            mdctInverse(xx, im, mdctBuf[1], dctSyn)
             val s0 = mdctBuf[1]
             val s1 = mdctBuf[0]
             for (j in 0 until 64) {
@@ -873,7 +877,8 @@ internal class Sbr(
             }
             val a1 = alpha1[2 * kk] * alpha1[2 * kk] + alpha1[2 * kk + 1] * alpha1[2 * kk + 1]
             val a0 = alpha0[2 * kk] * alpha0[2 * kk] + alpha0[2 * kk + 1] * alpha0[2 * kk + 1]
-            if (a1 >= 16f || a0 >= 16f) {
+            // (NaN のときも 0 にする。比べ方を逆にすると、NaN がすり抜ける)
+            if (!(a1 < 16f && a0 < 16f)) {
                 alpha1[2 * kk] = 0f; alpha1[2 * kk + 1] = 0f
                 alpha0[2 * kk] = 0f; alpha0[2 * kk + 1] = 0f
             }
@@ -1293,7 +1298,5 @@ internal class Sbr(
             Huffman(codes, lens)
         }
 
-        private val DCT_ANA = com.uyatame.ucrt.player.Dct4(64, -2.0 * 32768)
-        private val DCT_SYN = com.uyatame.ucrt.player.Dct4(64, 1.0 / (64 * 32768))
     }
 }

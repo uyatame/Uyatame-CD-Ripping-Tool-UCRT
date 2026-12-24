@@ -6,6 +6,7 @@ import android.content.IntentFilter
 import android.os.Build
 
 /** Android 13 から: 受信口を作るときに、ほかのアプリから受け取るかを指定する(Android 14 からは指定しないと例外) */
+@android.annotation.TargetApi(33) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Api33 {
     /** 戻る操作を受け取る(画面が閉じるまで) */
     fun onBack(act: android.app.Activity, handler: () -> Unit) {

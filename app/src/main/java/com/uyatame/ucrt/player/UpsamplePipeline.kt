@@ -12,9 +12,18 @@ import java.util.concurrent.TimeUnit
  * 段ごとに全員を待ち合わせる必要がない。最後のスレッドが左右を合わせて out を呼ぶ。
  * 各段・各チャンネルの FIR は 1 スレッドのときと同じものを同じ順に通すので、結果もまったく同じ。
  *
+ * スレッドの数(左右の段のスレッド + 出力の 1 本)は maxThreads までにする。段が多くて超えるときは、
+ * 続いた段を 1 本のスレッドにまとめる(軽い前の段からまとめ、いちばん重いスレッドがなるべく軽くなるように)。
+ * 以前は ×16(4 段)で 9 本になり、8 コアの端末でコアの数を超えていた。
+ *
  * out(チャンネル交互の float, フレーム数, 音量の倍率) は、出力用のスレッドから順に呼ばれる。
  */
-internal class UpsamplePipeline(factor: Int, private val out: (FloatArray, Int, Float) -> Unit) {
+internal class UpsamplePipeline(
+    factor: Int,
+    /** 使ってよいスレッドの数の上限(3 未満でも、左右と出力の 3 本は使う) */
+    maxThreads: Int = Runtime.getRuntime().availableProcessors(),
+    private val out: (FloatArray, Int, Float) -> Unit,
+) {
     /** スレッドのあいだで受け渡すかたまり。使い終わったら home(持ち主の空きの列)に返す */
     private class Buf(val home: BlockingQueue<Buf>) {
         var data = FloatArray(0)
@@ -34,6 +43,10 @@ internal class UpsamplePipeline(factor: Int, private val out: (FloatArray, Int, 
     /** 使っているスレッドの数(ログ用) */
     val threadCount: Int get() = threads.size
 
+    /** 左右それぞれの、段のスレッドの数(段をまとめたときは段の数より少ない。ログ・テスト用) */
+    var stageGroups = 0
+        private set
+
     private fun newFree(): BlockingQueue<Buf> {
         val q = ArrayBlockingQueue<Buf>(depth)
         repeat(depth) { q.put(Buf(q)) }
@@ -43,22 +56,42 @@ internal class UpsamplePipeline(factor: Int, private val out: (FloatArray, Int, 
     init {
         // 左右それぞれに、同じ並びの段を作る(状態は別々)
         val chains = Array(2) { Upsampler.plan(factor, 1) }
+        // 段をスレッドに割り当てる(スレッドの数を maxThreads までにするため、必要なら続いた段をまとめる)
+        val groups = split(stageCosts(chains[0]), groupCount(chains[0].size, maxThreads))
+        stageGroups = groups.size
         var q: Array<BlockingQueue<Buf>> = arrayOf(inQ[0], inQ[1])
-        for (si in chains[0].indices) {
+        for (range in groups) {
             val next = Array<BlockingQueue<Buf>>(2) { ArrayBlockingQueue(depth) }
             for (c in 0..1) {
-                val st = chains[c][si]
+                val sts = range.map { chains[c][it] }
+                var mult = 1
+                for (st in sts) mult *= st.factor
                 val src = q[c]
                 val dst = next[c]
                 val free = newFree()
-                start("upsample-${si + 1}${if (c == 0) "L" else "R"}") {
+                val label = if (range.first == range.last) "${range.first + 1}" else "${range.first + 1}-${range.last + 1}"
+                start("upsample-$label${if (c == 0) "L" else "R"}") {
+                    // まとめた段の途中の結果を置く場所(このスレッド専用)
+                    val tmp = Array(sts.size - 1) { FloatArray(0) }
                     while (!closed) {
                         // 止めるまで待つ(前のスレッドから届けばすぐ起きる。届かない間は起きない)
                         val b = src.take()
                         val o = free.take()
-                        val n = b.frames * st.factor
+                        val n = b.frames * mult
                         if (o.data.size < n) o.data = FloatArray(n)
-                        st.process(b.data, b.frames, o.data)
+                        var from = b.data
+                        var frames = b.frames
+                        for (k in sts.indices) {
+                            val st = sts[k]
+                            val nf = frames * st.factor
+                            val to = if (k == sts.lastIndex) o.data else {
+                                if (tmp[k].size < nf) tmp[k] = FloatArray(nf)
+                                tmp[k]
+                            }
+                            st.process(from, frames, to)
+                            from = to
+                            frames = nf
+                        }
                         o.frames = n
                         o.gain = b.gain
                         b.home.offer(b)
@@ -156,5 +189,83 @@ internal class UpsamplePipeline(factor: Int, private val out: (FloatArray, Int, 
         for (t in threads) t.interrupt()
     }
 
+    /**
+     * 止めて、スレッドが終わるのを(合わせて ms ミリ秒まで)待つ。出力を手放す前に呼ぶ。
+     * 待たないと、手放したあとの出力に書き込んで、アプリごと落ちることがある
+     */
+    fun closeAndWait(ms: Long = 500) {
+        close()
+        val end = System.nanoTime() + ms * 1_000_000
+        for (t in threads) {
+            if (t === Thread.currentThread()) continue
+            val left = (end - System.nanoTime()) / 1_000_000
+            if (left <= 0) break
+            try { t.join(left) } catch (_: InterruptedException) { Thread.currentThread().interrupt(); break }
+        }
+    }
+
     val isClosed: Boolean get() = closed
+
+    companion object {
+        /**
+         * コアが cores 個の端末で、流れ作業に使ってよいスレッドの数。
+         * 曲を読んで流れ作業に入れるスレッド(再生のスレッド)の分を 1 つ残し、全部でコアの数を超えないようにする
+         */
+        fun threadsFor(cores: Int): Int = (cores - 1).coerceAtLeast(3)
+
+        /**
+         * 各段の重さ。入力 1 サンプルあたりに計算する掛け算の数
+         * (その段の出力のサンプル数 × 1 位相あたりのタップ数。後ろの段ほど出力が多い)
+         */
+        internal fun stageCosts(stages: List<FirStage>): LongArray {
+            var mult = 1L
+            return LongArray(stages.size) { i ->
+                mult *= stages[i].factor
+                mult * stages[i].taps
+            }
+        }
+
+        /** 左右それぞれに使える、段のスレッドの数(左右 × この数 + 出力の 1 本が maxThreads を超えないように。最低 1) */
+        internal fun groupCount(stages: Int, maxThreads: Int): Int =
+            ((maxThreads - 1) / 2).coerceAtMost(stages).coerceAtLeast(1)
+
+        /**
+         * 段(重さ costs)を、順番を変えずに groups 個のまとまりに分ける。
+         * いちばん重いまとまりがなるべく軽くなる分け方を選ぶ(段は 5 つ程度なので、全部の分け方を比べる)
+         */
+        internal fun split(costs: LongArray, groups: Int): List<IntRange> {
+            val n = costs.size
+            if (n == 0) return emptyList()
+            val g = groups.coerceIn(1, n)
+            val prefix = LongArray(n + 1)
+            for (i in 0 until n) prefix[i + 1] = prefix[i] + costs[i]
+            // best[k][i]: 最初の i 段を k 個に分けたときの、いちばん重いまとまりの重さ。cut[k][i]: そのときの最後の切れ目
+            val inf = Long.MAX_VALUE
+            val best = Array(g + 1) { LongArray(n + 1) { inf } }
+            val cut = Array(g + 1) { IntArray(n + 1) }
+            best[0][0] = 0
+            for (k in 1..g) {
+                for (i in k..n) {
+                    for (j in (k - 1) until i) {
+                        if (best[k - 1][j] == inf) continue
+                        val w = maxOf(best[k - 1][j], prefix[i] - prefix[j])
+                        // 同じ重さなら、前のまとまりを大きくする(前の段は軽いので、まとめても負担が少ない)
+                        if (w < best[k][i] || (w == best[k][i] && j > cut[k][i])) {
+                            best[k][i] = w
+                            cut[k][i] = j
+                        }
+                    }
+                }
+            }
+            val out = ArrayList<IntRange>(g)
+            var i = n
+            for (k in g downTo 1) {
+                val j = cut[k][i]
+                out.add(j until i)
+                i = j
+            }
+            out.reverse()
+            return out
+        }
+    }
 }

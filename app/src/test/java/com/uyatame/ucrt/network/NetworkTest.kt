@@ -69,4 +69,12 @@ class NetworkTest {
         assertEquals("bob" to "home", SmbFs.splitUser("bob@home"))
         assertEquals("bob" to null, SmbFs.splitUser("bob"))
     }
+
+    @Test fun ftpSymlinks() {
+        assertTrue(FtpFs.isLink("lrwxrwxrwx    1 ftp      ftp            12 Jan 02 12:34 Music -> /mnt/music", false))
+        assertFalse(FtpFs.isLink("drwxr-xr-x    2 ftp      ftp          4096 Jan 02  2023 links", false))
+        assertTrue(FtpFs.isLink("type=OS.unix=slink:/mnt/music;size=12; Music", true))
+        assertTrue(FtpFs.isLink("modify=20240101120000;type=OS.unix=symlink; Music", true))
+        assertFalse(FtpFs.isLink("type=file;size=12; type=OS.unix=slink", true))
+    }
 }

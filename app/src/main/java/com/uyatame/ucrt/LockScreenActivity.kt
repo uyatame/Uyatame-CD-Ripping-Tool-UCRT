@@ -1,5 +1,16 @@
 package com.uyatame.ucrt
 
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.BroadcastReceiver
@@ -32,11 +43,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -142,13 +151,17 @@ class LockScreenActivity : ComponentActivity() {
             val shortDp = minOf(conf.screenWidthDp, conf.screenHeightDp).coerceAtLeast(1)
             val scale = (shortDp / 360f).coerceIn(0.75f, 1f)
             val fixed = androidx.compose.ui.unit.Density(d.density * scale, d.fontScale.coerceIn(0.85f, 1.3f))
-            CompositionLocalProvider(LocalDensity provides fixed, LocalWideLayout provides wide) {
+            CompositionLocalProvider(LocalDensity provides fixed, LocalConfiguration provides scaledConfiguration(conf, scale), LocalWideLayout provides wide) {
                 val s = st
                 val ut = rememberUiTheme(s.uiTheme)
                 AppTheme(
-                    s.themeMode, s.dynamicColor && ut.seed == 0, if (ut.seed != 0) ut.seed else s.themeColor, s.textColor, s.appearance == 1 || ut.glass, ut.corner, ut,
+                    s.themeMode, s.dynamicColor, s.themeColor, s.textColor, ut,
                 ) {
-                    LockScreenContent(vm, s, onUnlock = { done -> unlock(done) })
+                    // ロック画面もガラスの段階に合わせる(地はジャケットの静止のぼかし。動くぼかしは使わない)
+                    val glass = com.uyatame.ucrt.glass.rememberGlassState(s, false, false, vm.resumeTick)
+                    CompositionLocalProvider(com.uyatame.ucrt.glass.LocalGlass provides glass) {
+                        LockScreenContent(vm, s, onUnlock = { done -> unlock(done) })
+                    }
                 }
             }
         }
@@ -274,6 +287,7 @@ class LockScreenActivity : ComponentActivity() {
 
     override fun onDestroy() {
         LockScreen.showing = false
+        dismissing = false // 返事を待つ予約が残っていても、何もさせない
         userPresent?.let { runCatching { unregisterReceiver(it) } }
         userPresent = null
         super.onDestroy()
@@ -291,7 +305,7 @@ class LockScreenActivity : ComponentActivity() {
 @Composable
 private fun LockScreenContent(vm: MainViewModel, s: AppSettings, onUnlock: (done: (Boolean) -> Unit) -> Unit) {
     // 曲が無くなったら(再生が終わった・止められた)閉じる
-    val activity = androidx.compose.ui.platform.LocalContext.current as? Activity
+    val activity = androidx.compose.ui.platform.LocalContext.current.findActivity()
     if (vm.player.current == null) LaunchedEffect(Unit) { activity?.finish() }
     // 戻るボタンでは閉じない(閉じるのは、解除のスワイプだけ)
     BackHandler(true) {}
@@ -328,7 +342,7 @@ private fun LockScreenContent(vm: MainViewModel, s: AppSettings, onUnlock: (done
         }
     }
     Box(
-        Modifier.fillMaxSize().background(Color.Black).pointerInput(dir) {
+        Modifier.fillMaxSize().background(Color.Black).pointerInput(dir, sizePx) {
             // 画面全体を受け止める層。操作できる部品の上で触れたときだけ、その部品に指を通す。
             // それ以外(ほかのボタン・ジャケットなど。見た目だけ)は、子に渡さず、解除のスワイプとして受け取る
             awaitEachGesture {
@@ -374,26 +388,56 @@ private fun LockScreenContent(vm: MainViewModel, s: AppSettings, onUnlock: (done
                     NowPlayingScreen(vm, s) {}
                 }
             }
-            if (s.lockClock != 2) LockClock(s.lockClock, s.lockClockColor)
+            if (s.lockClock != 2) {
+                LockClock(s.lockClock, s.lockClockColor, s.playerBg)
+            }
         }
     }
 }
 
 /** 時計と日付(ロック画面らしく)。場所は設定で選ぶ(上・下) */
 @Composable
-private fun LockClock(pos: Int, colorArgb: Int) {
-    // 色(設定。0 なら白)
-    val base = if (colorArgb == 0) Color.White else Color(colorArgb)
+private fun LockClock(pos: Int, colorArgb: Int, playerBg: Int) {
+    // 色(設定。0 なら再生画面の文字と同じ色: 暗い背景では白、明るい背景では墨)
+    val base = if (colorArgb == 0) calmPalFor(playerBg).text else Color(colorArgb)
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(15_000) } }
     val time = remember(now) { java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) }
     val date = remember(now) { java.text.DateFormat.getDateInstance(java.text.DateFormat.MEDIUM).format(java.util.Date(now)) }
+    if (isLandscape()) {
+        // 横向きは高さが無いので、上の帯の右(ロック画面ではボタンを隠していて空いている)に小さく出す
+        Column(
+            Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout)).padding(top = 4.dp, end = 16.dp),
+            horizontalAlignment = Alignment.End,
+        ) {
+            Text(time, style = FluentTheme.typography.title3, color = base.copy(alpha = 0.9f * base.alpha), maxLines = 1)
+            Text(date, style = FluentTheme.typography.caption1, color = base.copy(alpha = 0.7f * base.alpha), maxLines = 1)
+        }
+        return
+    }
     // 時計の場所(設定): 上か下
     val at = if (pos == 1) Alignment.BottomCenter else Alignment.TopCenter
-    Box(Modifier.fillMaxSize().padding(vertical = 56.dp), contentAlignment = at) {
+    // Liquid Glass: 時計は地に直接、大きく(操作の板 1 枚だけをガラスにする)
+    val big = com.uyatame.ucrt.glass.LocalGlass.current.on && pos == 0 && bigLockClock()
+    // (上に小さく出すときは、音質表示の帯の下から。ジャケットは CalmPlayerPage がその分だけ下げる)
+    // (状態バーは隠しているので、カメラの切り欠きの分も見る。音質表示の帯も同じだけ下がる)
+    val bar = WindowInsets.statusBars.union(WindowInsets.displayCutout).asPaddingValues().calculateTopPadding()
+    Box(Modifier.fillMaxSize().padding(top = if (pos == 1) 56.dp else bar + if (big) 56.dp else 54.dp, bottom = 56.dp), contentAlignment = at) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(time, style = MaterialTheme.typography.headlineMedium, color = base.copy(alpha = 0.9f * base.alpha))
-            Text(date, style = MaterialTheme.typography.labelMedium, color = base.copy(alpha = 0.7f * base.alpha))
+            if (big) {
+                Text(
+                    time, fontSize = 72.sp, lineHeight = 84.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light, color = base,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
+                )
+                Text(date, fontSize = 15.sp, color = base.copy(alpha = 0.85f * base.alpha))
+            } else {
+                Text(time, style = FluentTheme.typography.title1, color = base.copy(alpha = 0.9f * base.alpha))
+                Text(date, style = FluentTheme.typography.caption1Strong, color = base.copy(alpha = 0.7f * base.alpha))
+            }
         }
     }
 }
+
+/** 大きい時計を出せる画面か(縦向きで、高さが足りる) */
+@Composable
+internal fun bigLockClock(): Boolean = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenHeightDp >= 640 && it.screenHeightDp > it.screenWidthDp }

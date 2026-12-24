@@ -32,12 +32,15 @@ object UsbAudio {
         val p = app.prefs
         UsbDac.wantDirect = p.usbDirect
         UsbDac.setVolume(p.usbVolume)
+        UsbDac.onVolumePicked = { v -> main.post { app.prefs.set("usbVolume", v) } }
         com.uyatame.ucrt.legacy.usb.UsbStabilizer.enabled = p.usbStabilize
         app.player.usbDirect = p.usbDirect
         // 許可が得られた・DAC をつないだ/外したときは、今の位置から鳴らし直す(出力先を選び直す)
         UsbDac.onChanged = { main.post { if (app.player.usbDirect) app.player.reopenOutput() } }
-        UsbDac.onDetached = { main.post { app.player.reopenOutput() } }
-        UsbDac.onTransferTrouble = { msg, _ -> main.post { LegacyActivity.current?.snack(msg); app.player.reopenOutput() } }
+        // (外れたら一時停止する。いきなりスピーカーから鳴らさない。本家と同じ)
+        UsbDac.onDetached = { main.post { app.player.pause(); app.player.reopenOutput() } }
+        // (周波数を下げられたときだけ作り直す。下げられないのに作り直すと、同じことを繰り返して音が切れ続ける)
+        UsbDac.onTransferTrouble = { msg, lowered -> main.post { LegacyActivity.current?.snack(msg); if (lowered) app.player.reopenOutput() } }
         if (p.usbDirect) UsbDac.requestPermissionIfNeeded()
     }
 
@@ -46,7 +49,10 @@ object UsbAudio {
 
     fun setVolume(v: Int, save: Boolean) {
         UsbDac.setVolume(v)
-        if (save) app.prefs.set("usbVolume", v)
+        if (save) {
+            app.prefs.set("usbVolume", v)
+            UsbDac.rememberVolume(v)
+        }
     }
 
     fun setDirect(act: LegacyActivity, on: Boolean) {
@@ -117,6 +123,9 @@ object UsbAudio {
                 if (UsbDac.streaming) stab.start(act)
             })
             if (inUse && hasVolume) {
+                sec.add(switchRow(act, S(R.string.dac_volume_keys), S(R.string.dac_volume_keys_legacy_desc), p.sp.getBoolean("dacVolumeKeys", true)) {
+                    p.set("dacVolumeKeys", it)
+                })
                 val steps = listOf(1, 2, 4)
                 sec.add(segmented(act, S(R.string.usb_volume_step), steps.map { "$it" }, steps.indexOf(p.sp.getInt("usbVolumeStep", 4)).coerceAtLeast(0)) {
                     p.set("usbVolumeStep", steps[it])

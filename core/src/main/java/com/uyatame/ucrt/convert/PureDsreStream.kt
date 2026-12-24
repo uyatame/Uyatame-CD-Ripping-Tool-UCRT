@@ -17,7 +17,7 @@ import kotlin.math.min
  * latency が MARGIN より大きいのは、出力が BODY 単位でしか確定しないため
  * (位置 q の出力には q + BODY + MARGIN までの入力が要る)。
  *
- * メモリは曲長に依存しない定数 (窓・スペクトル・履歴などの作業領域で約 40 MB)。
+ * メモリは曲長に依存しない定数 (窓・スペクトル・履歴などの作業領域で約 60 MB。左右を同時に処理するため、エキサイターと心理音響段はチャンネルごとに持つ)。
  * 書き込みの分割の仕方によらず出力はビット単位で同一になる。
  */
 class PureDsreStream(
@@ -29,6 +29,11 @@ class PureDsreStream(
         this(rate, channels, PureDsreParams.fromDsre(p))
 
     companion object {
+        private val CORES = Runtime.getRuntime().availableProcessors()
+        /** 左右を同時に処理するスレッド(アプリが終わるときに残らないよう、デーモンにする) */
+        private val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { r ->
+            Thread(r, "pure-dsre").apply { isDaemon = true }
+        }
         const val FFT_SIZE = 1 shl 19
         const val MARGIN = 16384
         const val BODY = FFT_SIZE - 2 * MARGIN
@@ -37,8 +42,9 @@ class PureDsreStream(
     /** 先頭の、遅れのために出す無音のフレーム数 (呼び出し側で捨てる) */
     val latency: Int = FFT_SIZE - MARGIN
 
-    private val exciter = PureExciter(rate, FFT_SIZE)
-    private val psycho = PurePsycho(rate)
+    // チャンネルごとに別々に持つ (左右を同時に別のスレッドで処理するため)
+    private val exciter = Array(channels) { PureExciter(rate, FFT_SIZE) }
+    private val psycho = Array(channels) { PurePsycho(rate) }
     private val dynamics = Array(channels) { PureDynamics(rate, params.dynamicEnhancement) }
 
     // 入力履歴 (チャンネル毎)。hist[c][0] の絶対位置が histStart、全チャンネル共通の長さ histLen
@@ -138,7 +144,15 @@ class PureDsreStream(
     private fun produceWindow(k: Long) {
         val w = k * BODY - MARGIN // 窓の先頭の絶対位置
         val ch = channels
-        for (c in 0 until ch) {
+        // チャンネルごとの処理は互いに関係しないので、左右を同時に処理する(出力は 1 チャンネルずつ処理したときと同じ)
+        val jobs = (0 until ch).map { c -> java.util.concurrent.Callable { windowChannel(c, w) } }
+        if (ch > 1 && CORES > 1) pool.invokeAll(jobs).forEach { it.get() } else jobs.forEach { it.call() }
+        finishWindow()
+    }
+
+    /** 1 チャンネル分: 窓を集めて、エキサイター → 心理音響 → ダイナミクス */
+    private fun windowChannel(c: Int, w: Long) {
+        run {
             // 窓を集める (窓の index j ↔ 絶対位置 w+j。[0, totalFed) の外は 0)
             val win = winIn[c]
             val off = (w - histStart).toInt() // 窓先頭の履歴 index (最初の窓だけ負になる)
@@ -148,14 +162,19 @@ class PureDsreStream(
             if (j1 > j0) hist[c].copyInto(win, j0, off + j0, off + j1)
             // ブレンド用に原音の本体を取っておく
             win.copyInto(rawBody[c], 0, MARGIN, MARGIN + BODY)
-            exciter.process(win, winOut[c], params.harmonicIntensity, params.harmonicsCap, w)
+            exciter[c].process(win, winOut[c], params.harmonicIntensity, params.harmonicsCap, w)
             val src = if (params.usePsycho) {
-                psycho.process(winOut[c], winIn[c], params.enhancementStrength)
+                psycho[c].process(winOut[c], winIn[c], params.enhancementStrength)
                 winIn[c]
             } else winOut[c]
             src.copyInto(bodyBuf[c], 0, MARGIN, MARGIN + BODY)
             dynamics[c].process(bodyBuf[c], 0, BODY)
         }
+    }
+
+    /** 左右の広がり・原音とのブレンドをして、out へ積む */
+    private fun finishWindow() {
+        val ch = channels
         if (ch == 2) {
             val width = params.stereoWidth.coerceIn(1.0f, 1.8f)
             val l = bodyBuf[0]

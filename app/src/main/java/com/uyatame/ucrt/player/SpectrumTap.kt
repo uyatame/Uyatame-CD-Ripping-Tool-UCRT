@@ -165,6 +165,11 @@ object SpectrumTap {
     private var headMovedAt = 0L
     /** 再生位置を見ている画面が 2 つ(スペクトラムと VU メーター)あっても、記録が混ざらないように */
     private val headLock = Any()
+    /**
+     * 再生位置がこれだけ(ミリ秒)進まなければ、止まったとみなして 0 を返す。
+     * Bluetooth など、再生位置が数十〜百数十 ms おきにしか進まない出力で、鳴っている間にメーターが途切れないように長めにする
+     */
+    private const val STILL_MS = 300L
 
     fun window(dst: FloatArray, delayMs: Int): Int = read(dst, null, dst.size, delayMs)
 
@@ -187,7 +192,7 @@ object SpectrumTap {
         val now = System.nanoTime() / 1_000_000L
         synchronized(headLock) {
             if (raw != lastHead || out !== lastHeadOwner) { lastHead = raw; lastHeadOwner = out; headMovedAt = now }
-            else if (now - headMovedAt > 150) return 0
+            else if (now - headMovedAt > STILL_MS) return 0
         }
         val head = raw - delayMs.toLong() * rt / 1000
         synchronized(lock) {

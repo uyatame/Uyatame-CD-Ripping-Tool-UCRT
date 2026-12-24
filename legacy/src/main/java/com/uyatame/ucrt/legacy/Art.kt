@@ -26,8 +26,16 @@ object Art {
         override fun sizeOf(key: String, value: Bitmap): Int = value.rowBytes * value.height
     }
     private val misses = HashSet<String>()
-    /** 読み込みは 2 本のスレッドで(古い端末で再生を邪魔しないように) */
-    private val pool = Executors.newFixedThreadPool(2) { r ->
+    /**
+     * 読み込みは 2 本のスレッドで(古い端末で再生を邪魔しないように)。
+     * 新しく頼まれたものから先に読む(速くスクロールしたとき、もう見えていない行より、いま見えている行を先に出す)
+     */
+    private val pool = java.util.concurrent.ThreadPoolExecutor(
+        2, 2, 0L, java.util.concurrent.TimeUnit.MILLISECONDS,
+        object : java.util.concurrent.LinkedBlockingDeque<Runnable>() {
+            override fun offer(e: Runnable): Boolean = offerFirst(e)
+        },
+    ) { r ->
         Thread {
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
             r.run()
@@ -65,13 +73,17 @@ object Art {
         return null
     }
 
-    /** 読み込んで done を呼ぶ(メインのスレッドで。無ければ null) */
-    fun load(ctx: Context, r: ArtRef, px: Int, done: (Bitmap?) -> Unit) {
+    /**
+     * 読み込んで done を呼ぶ(メインのスレッドで。無ければ null)。
+     * wanted: 読む順番が来たときに、まだ要るか(一覧の行がスクロールで別の曲に使い回されたら false。そのときは読まない)
+     */
+    fun load(ctx: Context, r: ArtRef, px: Int, wanted: (() -> Boolean)? = null, done: (Bitmap?) -> Unit) {
         val b = bucketOf(px)
         cache.get("${r.key}@$b")?.let { done(it); return }
         synchronized(misses) { if (r.key in misses) { done(null); return } }
         val app = ctx.applicationContext
         pool.execute {
+            if (wanted != null && !wanted()) return@execute
             val bmp = runCatching { loadNow(app, r, b) }.getOrNull()
             main.post { done(bmp) }
         }
@@ -99,6 +111,7 @@ object Art {
                 f.delete()
             }
         }
+        val gen = generation
         var failed = false
         val bytes = try {
             ArtSource.bytes(ctx, r.trackUri, null)
@@ -124,6 +137,8 @@ object Art {
             )
             return null
         }
+        // 読んでいる間にジャケットが変わった: 古い画像を残さない(画面には、変わった知らせで読み直したものが出る)
+        if (gen != generation) return bmp
         if (b <= DISK_MAX) {
             runCatching {
                 val f = diskFile(r.key, b) ?: return@runCatching
@@ -135,7 +150,13 @@ object Art {
             }
         }
         cache.put("${r.key}@$b", bmp)
+        if (gen != generation) forgetImages(r.key)
         return bmp
+    }
+
+    private fun forgetImages(key: String) {
+        for (x in BUCKETS) cache.remove("$key@$x")
+        for (x in BUCKETS) if (x <= DISK_MAX) diskFile(key, x)?.delete()
     }
 
     /** 元の画像のバイト列(縮めていないもの) */
@@ -144,10 +165,10 @@ object Art {
 
     /** 画像を忘れる(曲情報の編集でジャケットを変えたとき) */
     fun forget(key: String) {
-        for (x in BUCKETS) cache.remove("$key@$x")
-        for (x in BUCKETS) if (x <= DISK_MAX) diskFile(key, x)?.delete()
-        synchronized(misses) { misses.remove(key) }
+        // (先に番号を進める。いま読んでいる分が、消したあとに古い画像を書き戻さないように)
         generation++
+        forgetImages(key)
+        synchronized(misses) { misses.remove(key) }
         Bus.emit(Bus.ART)
     }
 

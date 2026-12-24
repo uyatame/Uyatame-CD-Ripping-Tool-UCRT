@@ -90,7 +90,7 @@ object LockScreen {
         return buildString {
             appendLine("UCRT lock screen / ${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (sdk ${Build.VERSION.SDK_INT})")
             appendLine("mode=${if (s.lockScreen) "UCRT" else "system"} launch=${s.lockLaunch} whenPaused=${s.lockWhenPaused} always=${s.lockAlways}")
-            appendLine("notifications=${notificationsAllowed(ctx)} fullScreenIntent=${fullScreenAllowed(ctx)} enabled=${runCatching { nm.areNotificationsEnabled() }.getOrNull()}")
+            appendLine("notifications=${notificationsAllowed(ctx)} fullScreenIntent=${fullScreenAllowed(ctx)} enabled=${if (Build.VERSION.SDK_INT >= 24) runCatching { nm.areNotificationsEnabled() }.getOrNull() else null}")
             appendLine("overlay=${Build.VERSION.SDK_INT >= 23 && runCatching { android.provider.Settings.canDrawOverlays(ctx) }.getOrDefault(false)} home=${HomeApps.isDefaultHome(ctx)} canStart=${canStartFromBackground(ctx)}")
             appendLine("keyguardLocked=${km.isKeyguardLocked} secure=${km.isKeyguardSecure} showing=$showing")
             appendLine("playing=${vm.player.isPlaying} track=${vm.player.current != null}")
@@ -223,7 +223,7 @@ object LockScreen {
             ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return false
         return runCatching {
-            (ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).areNotificationsEnabled()
+            androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled()
         }.getOrDefault(true)
     }
 

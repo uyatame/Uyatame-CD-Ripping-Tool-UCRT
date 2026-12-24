@@ -112,11 +112,11 @@ internal object CastServer {
     /** Chromecast から届く、この端末の IPv4 アドレス(Chromecast と同じネットワークのものを選ぶ) */
     private fun hostFor(near: String): String {
         val target = runCatching { InetAddress.getByName(near).address }.getOrNull()
-        val addrs = NetworkInterface.getNetworkInterfaces().toList()
+        val addrs = (NetworkInterface.getNetworkInterfaces()?.toList() ?: emptyList())
             .filter { runCatching { it.isUp && !it.isLoopback }.getOrDefault(false) }
-            .flatMap { it.interfaceAddresses }
+            .flatMap { n -> n.interfaceAddresses.orEmpty().filter { it != null } }
             .filter { it.address is Inet4Address }
-        if (target != null) {
+        if (target != null && target.size == 4) {
             for (ia in addrs) {
                 val a = ia.address.address
                 val bits = ia.networkPrefixLength.toInt().coerceIn(0, 32)
@@ -138,7 +138,13 @@ internal object CastServer {
         server = s
         Thread({
             while (!s.isClosed) {
-                val c = runCatching { s.accept() }.getOrNull() ?: break
+                val c = runCatching { s.accept() }.getOrNull()
+                if (c == null) {
+                    // (一時的な失敗で待ち受けをやめると、そのあと曲を読めなくなる)
+                    if (s.isClosed) break
+                    Thread.sleep(200)
+                    continue
+                }
                 // 同時に受ける接続の数を絞る(同じネットワークの機器から大量につながれても、スレッドとメモリが増え続けないように)。
                 // Chromecast は 1 曲につき数本しかつながない
                 if (!slots.tryAcquire()) { runCatching { c.close() }; continue }
@@ -423,6 +429,7 @@ internal class WavDecoder(private val src: RandomInput) : PcmDecoder {
             when (id) {
                 "fmt " -> {
                     val f = readAt(pos + 8, minOf(size, 40L).toInt())
+                    if (f.size < 16) throw IOException("WAV: bad fmt")
                     var tag = le16(f, 0)
                     channels = le16(f, 2)
                     sampleRate = le32(f, 4).toInt()
@@ -435,7 +442,8 @@ internal class WavDecoder(private val src: RandomInput) : PcmDecoder {
             }
             pos += 8 + size + (size and 1)
         }
-        if (dataStart == 0L || channels <= 0 || sampleRate <= 0) throw IOException("WAV: bad header")
+        if (dataStart == 0L || channels !in 1..64 || sampleRate <= 0) throw IOException("WAV: bad header")
+        if (bitsPerSample !in 8..32 || (float && bitsPerSample != 32)) throw IOException("WAV: $bitsPerSample bit not supported")
         bytes = (bitsPerSample + 7) / 8
         val avail = src.size - dataStart
         val len = if (dataLen <= 0 || dataLen > avail) avail else dataLen

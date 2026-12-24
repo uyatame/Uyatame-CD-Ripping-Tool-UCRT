@@ -47,7 +47,7 @@ object StorageAccess {
             val v = if (android.os.Build.VERSION.SDK_INT >= 24) {
                 runCatching { sm.storageVolumes }.getOrNull()?.firstOrNull { it.uuid.equals(volId, ignoreCase = true) }
             } else null
-            if (v != null) {
+            if (android.os.Build.VERSION.SDK_INT >= 24 && v != null) {
                 val desc = runCatching { v.getDescription(ctx) }.getOrNull()?.trim().orEmpty()
                 if (desc.isNotEmpty()) return desc
                 return if (v.isRemovable) S(R.string.sd_card) else S(R.string.external_storage)
@@ -60,7 +60,8 @@ object StorageAccess {
     fun label(uri: String): String {
         val u = Uri.parse(uri)
         val id = runCatching {
-            if (DocumentsContract.isTreeUri(u)) DocumentsContract.getTreeDocumentId(u) else DocumentsContract.getDocumentId(u)
+            // (DocumentsContract.isTreeUri は Android 7.0 から。同じ判定(パスが tree/… で始まる)を自分でする)
+            if (u.pathSegments.size >= 2 && u.pathSegments[0] == "tree") DocumentsContract.getTreeDocumentId(u) else DocumentsContract.getDocumentId(u)
         }.getOrNull() ?: u.lastPathSegment ?: return S(R.string.selected)
         val vol = id.substringBefore(':')
         val path = id.substringAfter(':', "")
@@ -74,6 +75,7 @@ object StorageAccess {
         val vol = docId.substringBefore(':', "")
         if (vol.isEmpty()) return null
         val rel = docId.substringAfter(':', "")
+        if ('/' in vol || vol == ".." || rel.split('/').any { it == ".." }) return null
         val root = if (vol == "primary") Environment.getExternalStorageDirectory() else File("/storage/$vol")
         val f = if (rel.isEmpty()) root else File(root, rel)
         return f.takeIf { it.exists() }

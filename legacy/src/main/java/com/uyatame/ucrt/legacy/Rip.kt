@@ -99,7 +99,7 @@ object Rip {
         val b = if (Build.VERSION.SDK_INT >= 26) com.uyatame.ucrt.legacy.compat.Api26.builder(ctx, CHANNEL) else Notification.Builder(ctx)
         b.setContentTitle(if (Disc.busyKind == 0) S(R.string.ripping_cd, Disc.ripIndex + 1, Disc.ripCount) else Disc.busyTitle())
             .setContentText("$pct%")
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_ucrt)
             .setContentIntent(open)
             .setOngoing(true)
             .setProgress(100, pct, false)

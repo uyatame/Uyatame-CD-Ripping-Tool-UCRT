@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,11 +19,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -78,7 +79,7 @@ fun ColorPickerDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 // ---- 鮮やかさ(横)と明るさ(縦) ----
                 val hueColor = Color(hsvToArgb(hue, 1f, 1f))
                 Canvas(
@@ -105,7 +106,11 @@ fun ColorPickerDialog(
                 ) {
                     drawRect(Brush.horizontalGradient(listOf(Color.White, hueColor)))
                     drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black)))
-                    val c = Offset(sat * size.width, (1f - value) * size.height)
+                    // (端の色でも、印の輪が欠けないように内側に収める)
+                    val m = 13.dp.toPx()
+                    val c = Offset(
+                        (sat * size.width).coerceIn(m, (size.width - m).coerceAtLeast(m)), ((1f - value) * size.height).coerceIn(m, (size.height - m).coerceAtLeast(m)),
+                    )
                     drawCircle(Color.White, 10.dp.toPx(), c, style = Stroke(3.dp.toPx()))
                     drawCircle(Color.Black.copy(alpha = 0.5f), 12.dp.toPx(), c, style = Stroke(1.dp.toPx()))
                 }
@@ -125,7 +130,7 @@ fun ColorPickerDialog(
                         },
                 ) {
                     drawRect(Brush.horizontalGradient(hues))
-                    val x = hue / 360f * size.width
+                    val x = (hue / 360f * size.width).coerceIn(size.height / 2, (size.width - size.height / 2).coerceAtLeast(size.height / 2))
                     drawCircle(Color.White, size.height / 2 - 2.dp.toPx(), Offset(x, size.height / 2), style = Stroke(3.dp.toPx()))
                 }
                 // ---- 見本と #RRGGBB ----
@@ -150,10 +155,8 @@ fun ColorPickerDialog(
         },
         confirmButton = { TextButton({ onPick(color); onDismiss() }) { Text(S(R.string.ok)) } },
         dismissButton = {
-            Row {
-                if (onReset != null) TextButton({ onReset(); onDismiss() }) { Text(S(R.string.default_label)) }
-                TextButton(onDismiss) { Text(S(R.string.cancel)) }
-            }
+            if (onReset != null) TextButton({ onReset(); onDismiss() }) { Text(S(R.string.default_label)) }
+            TextButton(onDismiss) { Text(S(R.string.cancel)) }
         },
     )
 }
@@ -167,17 +170,17 @@ fun ColorSettingRow(title: String, desc: String?, shown: Color, isDefault: Boole
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(title, style = FluentTheme.typography.body1)
             if (desc != null) {
-                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(desc, style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
             }
         }
         Spacer(Modifier.width(12.dp))
         Box(
-            Modifier.size(36.dp).clip(CircleShape).background(shown).border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            Modifier.size(36.dp).clip(CircleShape).background(shown).border(1.dp, FluentTheme.colors.stroke1, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (isDefault) Text("A", color = MaterialTheme.colorScheme.surface, style = MaterialTheme.typography.labelLarge)
+            if (isDefault) Text("A", color = FluentTheme.colors.background1, style = FluentTheme.typography.body2Strong)
         }
     }
 }

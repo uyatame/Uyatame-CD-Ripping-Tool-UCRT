@@ -16,8 +16,13 @@ class TagExtra(
     val lyricist: String? = null,
     val comment: String? = null,
     val lyrics: String? = null,
+    /** ISRC(曲ごとの国際標準レコーディングコード。CD から取り込むときだけ) */
+    val isrc: String? = null,
+    /** バーコード(UPC/EAN。CD の MCN。CD から取り込むときだけ) */
+    val barcode: String? = null,
 ) {
-    val isEmpty: Boolean get() = genre == null && composer == null && lyricist == null && comment == null && lyrics == null
+    val isEmpty: Boolean
+        get() = genre == null && composer == null && lyricist == null && comment == null && lyrics == null && isrc == null && barcode == null
 
     /** FLAC(Vorbis コメント): 書き換えるので、古い値を消す項目 */
     internal fun vorbisKeys(): Set<String> = buildSet {
@@ -25,7 +30,12 @@ class TagExtra(
         if (composer != null) add("COMPOSER")
         if (lyricist != null) add("LYRICIST")
         if (comment != null) { add("COMMENT"); add("DESCRIPTION") }
-        if (lyrics != null) { add("LYRICS"); add("UNSYNCEDLYRICS") }
+        if (lyrics != null) {
+            add("LYRICS"); add("UNSYNCEDLYRICS"); add("UNSYNCED LYRICS")
+            // 時刻付きの歌詞(SYNCEDLYRICS)は、歌詞を空にしたときだけ消す
+            // (ほかの項目だけ直したときに、時刻付きの歌詞まで消えないように)
+            if (lyrics.isBlank()) { add("SYNCEDLYRICS"); add("SYNCED LYRICS") }
+        }
     }
 
     /** FLAC(Vorbis コメント)に書く項目(空のものは書かない) */
@@ -35,6 +45,8 @@ class TagExtra(
         lyricist?.let { "LYRICIST" to it },
         comment?.let { "COMMENT" to it },
         lyrics?.let { "LYRICS" to it },
+        isrc?.let { "ISRC" to it },
+        barcode?.let { "BARCODE" to it },
     ).filter { it.second.isNotBlank() }.map { it.first to it.second.trim() }
 
     /** ID3v2(MP3 など): 書き換えるので、古いものを消すフレーム */
@@ -65,8 +77,15 @@ class TagExtra(
             if (v.isNullOrBlank()) return
             frame(id, byteArrayOf(1) + "und".toByteArray(Charsets.ISO_8859_1) + utf16("") + byteArrayOf(0, 0) + utf16(v.trim()))
         }
+        // TXXX(名前付きの文字): 文字コード・名前・0・値
+        fun txxx(name: String, v: String?) {
+            if (v.isNullOrBlank()) return
+            frame("TXXX", byteArrayOf(1) + utf16(name) + byteArrayOf(0, 0) + utf16(v.trim()) + byteArrayOf(0, 0))
+        }
         text("TCON", genre)
         text("TCOM", composer)
+        text("TSRC", isrc)
+        txxx("BARCODE", barcode)
         text("TEXT", lyricist)
         long("COMM", comment)
         long("USLT", lyrics)
@@ -93,8 +112,11 @@ class TagExtra(
             else -> null
         }
 
+        private const val MAX_BYTES = 64 shl 20
+
         private fun bytes(src: RandomInput, pos: Long, n: Int): ByteArray? {
-            if (n < 0 || pos + n > src.size) return null
+            // (曲情報がこれより大きいことは無い。壊れた長さで、メモリを使い切らないように)
+            if (n < 0 || n > MAX_BYTES || pos < 0 || pos + n > src.size) return null
             val b = ByteArray(n)
             var off = 0
             while (off < n) {
@@ -115,7 +137,8 @@ class TagExtra(
             var p = 0L
             var head = bytes(src, 0, 10) ?: return null
             if (head[0] == 'I'.code.toByte() && head[1] == 'D'.code.toByte() && head[2] == '3'.code.toByte()) {
-                p = 10L + (((head[6].toInt() and 0x7F) shl 21) or ((head[7].toInt() and 0x7F) shl 14) or ((head[8].toInt() and 0x7F) shl 7) or (head[9].toInt() and 0x7F))
+                val footer = if ((head[5].toInt() and 0x10) != 0) 10L else 0L
+                p = 10L + (((head[6].toInt() and 0x7F) shl 21) or ((head[7].toInt() and 0x7F) shl 14) or ((head[8].toInt() and 0x7F) shl 7) or (head[9].toInt() and 0x7F)) + footer
                 head = bytes(src, p, 4) ?: return null
             }
             if (String(head, 0, 4, Charsets.ISO_8859_1) != "fLaC") return null
@@ -127,14 +150,16 @@ class TagExtra(
                 if (type == 4) {
                     val b = bytes(src, p + 4, len) ?: return null
                     val map = HashMap<String, String>()
+                    if (b.size < 8) return null
                     var q = 4 + le32(b, 0)
+                    if (q < 4 || q > b.size - 4) return null
                     val count = le32(b, q)
                     q += 4
                     for (i in 0 until count) {
                         if (q + 4 > b.size) break
                         val n = le32(b, q)
                         q += 4
-                        if (n < 0 || q + n > b.size) break
+                        if (n < 0 || n > b.size - q) break
                         val s = String(b, q, n, Charsets.UTF_8)
                         q += n
                         val eq = s.indexOf('=')
@@ -143,7 +168,7 @@ class TagExtra(
                     return TagExtra(
                         map["GENRE"].orEmpty(), map["COMPOSER"].orEmpty(), map["LYRICIST"].orEmpty(),
                         (map["COMMENT"] ?: map["DESCRIPTION"]).orEmpty(),
-                        (map["LYRICS"] ?: map["UNSYNCEDLYRICS"] ?: map["UNSYNCED LYRICS"] ?: map["SYNCEDLYRICS"]).orEmpty(),
+                        (map["LYRICS"] ?: map["UNSYNCEDLYRICS"] ?: map["UNSYNCED LYRICS"] ?: map["SYNCEDLYRICS"] ?: map["SYNCED LYRICS"]).orEmpty(),
                     )
                 }
                 if ((h[0].toInt() and 0x80) != 0) return TagExtra("", "", "", "", "")
@@ -172,24 +197,33 @@ class TagExtra(
                 while (p + 8 <= end) {
                     val b = bytes(src, p, 8) ?: return null
                     var size = be32(b, 0)
+                    var head = 8
                     val t = String(b, 4, 4, Charsets.ISO_8859_1)
-                    if (size == 0L) size = end - p
+                    if (size == 0L) {
+                        size = end - p
+                    } else if (size == 1L) {
+                        val ext = bytes(src, p + 8, 8) ?: return null
+                        size = (be32(ext, 0) shl 32) or be32(ext, 4)
+                        if (size < 16) return null
+                        head = 16
+                    }
                     if (size < 8) return null
-                    if (t == type) return p to (p + size)
+                    // (中身の始まりと終わり。長さが 64 ビットの箱は、頭が 16 バイトある)
+                    if (t == type) return (p + head) to minOf(p + size, end)
                     p += size
                 }
                 return null
             }
             val moov = find(0, src.size, "moov") ?: return null
-            val udta = find(moov.first + 8, moov.second, "udta") ?: return TagExtra("", "", "", "", "")
-            val meta = find(udta.first + 8, udta.second, "meta") ?: return TagExtra("", "", "", "", "")
-            val ilst = find(meta.first + 12, meta.second, "ilst") ?: find(meta.first + 8, meta.second, "ilst") ?: return TagExtra("", "", "", "", "")
-            val b = bytes(src, ilst.first, (ilst.second - ilst.first).toInt()) ?: return null
+            val udta = find(moov.first, moov.second, "udta") ?: return TagExtra("", "", "", "", "")
+            val meta = find(udta.first, udta.second, "meta") ?: return TagExtra("", "", "", "", "")
+            val ilst = find(meta.first + 4, meta.second, "ilst") ?: find(meta.first, meta.second, "ilst") ?: return TagExtra("", "", "", "", "")
+            val b = bytes(src, ilst.first, (ilst.second - ilst.first).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()) ?: return null
             val map = HashMap<String, String>()
-            var p = 8
+            var p = 0
             while (p + 8 <= b.size) {
                 val size = be32(b, p).toInt()
-                if (size < 8 || p + size > b.size) break
+                if (size < 8 || size > b.size - p) break
                 val type = String(b, p + 4, 4, Charsets.ISO_8859_1)
                 // 中の箱(mean・name・data)
                 var q = p + 8
@@ -197,7 +231,7 @@ class TagExtra(
                 var value: String? = null
                 while (q + 8 <= p + size) {
                     val s = be32(b, q).toInt()
-                    if (s < 8 || q + s > p + size) break
+                    if (s < 8 || s > p + size - q) break
                     when (String(b, q + 4, 4, Charsets.ISO_8859_1)) {
                         "name" -> if (s > 12) name = "----:" + String(b, q + 12, s - 12, Charsets.UTF_8).uppercase()
                         "data" -> if (s > 16) value = String(b, q + 16, s - 16, Charsets.UTF_8)

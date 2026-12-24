@@ -28,6 +28,8 @@ class NetworkProvider : DocumentsProvider() {
     override fun onCreate(): Boolean {
         // 前回の途中で終わった取り込みの残りを消す。1 週間使っていない曲・上限を超えた分も消す
         runCatching { File(context?.cacheDir, "net-cache").listFiles()?.filter { it.name.endsWith(".part") }?.forEach { it.delete() } }
+        // (上限は設定。画面より先に動くことがあるので、ここで読む)
+        runCatching { context?.let { com.uyatame.ucrt.CacheCleaner.loadNetLimit(it) } }
         runCatching { context?.cacheDir?.let { com.uyatame.ucrt.CacheCleaner.trimNet(it) } }
         return true
     }
@@ -63,7 +65,7 @@ class NetworkProvider : DocumentsProvider() {
         try {
             for (e in listCached(id, path)) addEntry(c, id, e)
         } catch (ex: Exception) {
-            NetHub.invalidate(id)
+            drop(id, ex)
             c.error = ex.message ?: ex.javaClass.simpleName
             com.uyatame.ucrt.player.AudioEngine.log("network: list $parentDocumentId failed: ${ex.javaClass.simpleName}: ${ex.message}")
         }
@@ -86,13 +88,16 @@ class NetworkProvider : DocumentsProvider() {
         val ctx = context ?: throw FileNotFoundException()
         val (id, path) = parse(documentId)
         val fs = try { NetHub.fs(ctx, id) } catch (e: Exception) { throw FileNotFoundException(e.message) }
-        val entry = try { cachedEntry(id, path) } catch (e: Exception) { NetHub.invalidate(id); throw FileNotFoundException(e.message) }
+        val entry = try { cachedEntry(id, path) } catch (e: Exception) { drop(id, e); throw FileNotFoundException(e.message) }
             ?: throw FileNotFoundException(documentId)
         if (entry.isDir) throw FileNotFoundException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_is_folder))
         val dir = File(ctx.cacheDir, "net-cache").apply { mkdirs() }
         val key = java.security.MessageDigest.getInstance("SHA-1").digest(documentId.toByteArray()).joinToString("") { "%02x".format(it) }
         val ext = path.substringAfterLast('.', "").filter { it.isLetterOrDigit() }.take(8)
-        val file = File(dir, "$key-${entry.size}" + if (ext.isNotEmpty()) ".$ext" else "")
+        // 大きさが同じまま中身が変わったとき(タグの書き換えなど)に古いものを使わないように、更新時刻も名前に入れる
+        // (FTP は、聞き方によって時刻が分かったり分からなかったりするので入れない)
+        val stamp = if (entry.modified > 0 && ctx.let { NetSourceStore.get(it, id) }?.protocol != NetProtocol.FTP) "-" + java.lang.Long.toString(entry.modified / 1000, 36) else ""
+        val file = File(dir, "$key-${entry.size}$stamp" + if (ext.isNotEmpty()) ".$ext" else "")
         val lock = locks.getOrPut(key) { Any() }
         synchronized(lock) {
             if (!(file.exists() && file.length() == entry.size)) {
@@ -104,7 +109,7 @@ class NetworkProvider : DocumentsProvider() {
                             val buf = ByteArray(1 shl 20)
                             var pos = 0L
                             while (pos < entry.size) {
-                                if (signal?.isCanceled == true) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_canceled))
+                                if (signal?.isCanceled == true) throw NetRefused(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_canceled))
                                 val n = nf.read(pos, buf, 0, buf.size)
                                 if (n <= 0) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_read_cut))
                                 out.write(buf, 0, n)
@@ -116,7 +121,7 @@ class NetworkProvider : DocumentsProvider() {
                     if (!part.renameTo(file)) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_cache_failed))
                 } catch (e: Exception) {
                     part.delete()
-                    NetHub.invalidate(id)
+                    drop(id, e)
                     com.uyatame.ucrt.player.AudioEngine.log("network: open $documentId failed: ${e.javaClass.simpleName}: ${e.message}")
                     throw FileNotFoundException(e.message)
                 }
@@ -127,13 +132,13 @@ class NetworkProvider : DocumentsProvider() {
     }
 
     /**
-     * キャッシュが上限(約 500 MB。CacheCleaner.NET_LIMIT)や空き容量を超えないよう、古いものから消す。
+     * キャッシュが上限(設定。標準は約 500 MB。CacheCleaner.netLimit)や空き容量を超えないよう、古いものから消す。
      * 1 曲で上限を超える大きな曲(DSD など)は、ほかの曲をすべて消して、その曲だけを置く
      */
     private fun makeRoom(dir: File, need: Long) {
         val files = (dir.listFiles() ?: return).sortedBy { it.lastModified() }.toMutableList()
         var total = files.sumOf { it.length() }
-        val limit = com.uyatame.ucrt.CacheCleaner.NET_LIMIT
+        val limit = com.uyatame.ucrt.CacheCleaner.netLimit
         if (need > (4L shl 30)) throw FileNotFoundException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_too_large))
         val now = System.currentTimeMillis()
         for (f in files) {
@@ -151,10 +156,13 @@ class NetworkProvider : DocumentsProvider() {
         if (dir.usableSpace < need + (64L shl 20)) throw FileNotFoundException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_no_space))
     }
 
+    /** 失敗したら接続を捨てて、次につなぎ直す(取り消し・ファイルが無いなどでは捨てない。ほかの曲の読み込みまで切れてしまう) */
+    private fun drop(id: String, e: Exception) { if (e !is NetRefused) NetHub.invalidate(id) }
+
     // ---- 一覧の保存(短い間だけ。同じフォルダを何度も取りに行かないため) ----
 
     private fun listCached(id: String, path: String): List<NetEntry> {
-        val key = "$id:$path"
+        val key = "$id:${NetHub.epoch}:$path"
         val now = System.currentTimeMillis()
         synchronized(lists) {
             lists[key]?.let { if (now - it.first < TTL) return it.second }
@@ -170,7 +178,7 @@ class NetworkProvider : DocumentsProvider() {
 
     private fun cachedEntry(id: String, path: String): NetEntry? {
         val parent = NetPaths.parent(path)
-        val hit = synchronized(lists) { lists["$id:$parent"]?.takeIf { System.currentTimeMillis() - it.first < TTL }?.second }
+        val hit = synchronized(lists) { lists["$id:${NetHub.epoch}:$parent"]?.takeIf { System.currentTimeMillis() - it.first < TTL }?.second }
         hit?.firstOrNull { it.path == path }?.let { return it }
         val ctx = context ?: return null
         return NetHub.fs(ctx, id).stat(path)

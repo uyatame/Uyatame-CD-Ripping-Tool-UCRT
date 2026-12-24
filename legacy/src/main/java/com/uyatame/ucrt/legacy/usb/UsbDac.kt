@@ -244,6 +244,41 @@ object UsbDac {
         runCatching { volExec.execute { synchronized(lock) { applyVolume() } } }
     }
 
+    /** 初めてつなぐ DAC の音量(いきなり大きな音で鳴らさないように) */
+    const val FIRST_DAC_VOLUME = 10
+
+    /** DAC ごとの音量に切り替えたとき(設定に保存するため) */
+    @Volatile var onVolumePicked: ((Int) -> Unit)? = null
+
+    /** 最後に開いた DAC(閉じている間に変えた音量も、この DAC の音量として覚える) */
+    @Volatile private var lastDacKey: String? = null
+
+    private fun dacKey(d: UsbDevice) = "vol_%04x_%04x".format(d.vendorId, d.productId)
+
+    private fun volumePrefs() = if (inited) app.getSharedPreferences("usb_dac_volume", Context.MODE_PRIVATE) else null
+
+    /** DAC ごとに覚えている音量にする。初めての DAC は FIRST_DAC_VOLUME から始める */
+    private fun pickVolumeFor(dev: UsbDevice) {
+        val p = volumePrefs() ?: return
+        val k = dacKey(dev)
+        lastDacKey = k
+        val v = (if (p.contains(k)) p.getInt(k, FIRST_DAC_VOLUME) else FIRST_DAC_VOLUME.also {
+            p.edit().putInt(k, it).apply()
+            log("usb dac: first connection, volume set to $it")
+        }).coerceIn(0, 100)
+        if (v == volumePercent && volumeRestored) return
+        volumePercent = v
+        volumeRestored = true
+        onVolumePicked?.invoke(v)
+    }
+
+    /** 使っている(最後に開いた) DAC の音量として覚える */
+    fun rememberVolume(percent: Int) {
+        if (percent < 0) return
+        val k = lastDacKey ?: device?.let { dacKey(it) } ?: return
+        runCatching { volumePrefs()?.edit()?.putInt(k, percent.coerceIn(0, 100))?.apply() }
+    }
+
     /** 今の音量(自動のときは実際に使っている値) */
     fun volume(): Int = if (volumePercent < 0) (if (hwVolume) 50 else 100) else volumePercent
 
@@ -519,6 +554,7 @@ object UsbDac {
         }
         conn = c
         device = dev
+        pickVolumeFor(dev)
         val raw = c.rawDescriptors
         val inf = raw?.let { UacDescriptors.parse(it) }
         if (inf == null) {
@@ -1241,6 +1277,9 @@ object UsbDac {
             var missBad = 0
             var missReported = false
             var kicked = false
+            val waiter = Usbfs.CompletionWaiter(fd)
+            var spurious = 0
+            log("usb dac: waiting for transfers with ${if (waiter.usable) "poll" else "a 2ms timer"}")
             while (urbs.any { it.inFlight }) {
                 val r = Usbfs.ioctl(fd, Usbfs.REAPURBNDELAY, ptr)
                 val now = SystemClock.elapsedRealtime()
@@ -1257,13 +1296,20 @@ object UsbDac {
                             lastReap = now
                             lastOutReap = now
                         }
-                        // URB は 12 個(約 48ms 分)送ってあるので、2ms ごとに見れば十分(1ms ごとだと、待つだけで CPU が休めない)
-                        Thread.sleep(2)
+                        // 次の転送が終わるまで眠って待つ(poll)。使えない端末では 2ms ごとに見に行く
+                        // (URB は 12 個(約 48ms 分)送ってあるので、2ms ごとでも間に合う。1ms ごとだと、待つだけで CPU が休めない)
+                        when (waiter.await(20)) {
+                            null -> Thread.sleep(2)
+                            // 知らせがあったのに受け取れないことが続いたら(機器が外れかけているときなど)、空回りしないよう少し休む
+                            true -> if (++spurious >= 4) { spurious = 0; Thread.sleep(2) }
+                            false -> spurious = 0
+                        }
                         continue
                     }
                     log("usb dac: reap failed errno=$e")
                     break
                 }
+                spurious = 0
                 if (now - lastReap > stMaxGap) stMaxGap = now - lastReap
                 lastReap = now
                 val u = urbAt(reapedAddress(ptr))
@@ -1353,13 +1399,17 @@ object UsbDac {
         private fun drain() {
             for (u in urbs) if (u.inFlight) runCatching { Usbfs.ioctl(fd, Usbfs.DISCARDURB, u.urb) }
             val ptr = Memory(Usbfs.PS.toLong())
-            var guard = 0
             var reaped = 0
             var foreign = 0
-            while (urbs.any { it.inFlight } && guard++ < 64) {
-                if (Usbfs.ioctl(fd, Usbfs.REAPURB, ptr) < 0) {
-                    if (Usbfs.errno() == 4) continue // EINTR: やり直す
-                    break
+            // 待ち続ける版(REAPURB)は、返ってこないものがあるとここで固まるので、待たない版で 1 秒まで回収する
+            val until = System.nanoTime() + 1_000_000_000L
+            while (urbs.any { it.inFlight } && System.nanoTime() < until) {
+                if (Usbfs.ioctl(fd, Usbfs.REAPURBNDELAY, ptr) < 0) {
+                    val e = Usbfs.errno()
+                    if (e == 4) continue // EINTR: やり直す
+                    if (e != 11) break // EAGAIN(まだ返っていない)のほかは、機器が外れたなど
+                    try { Thread.sleep(2) } catch (_: InterruptedException) { }
+                    continue
                 }
                 val x = urbAt(reapedAddress(ptr))
                 if (x != null) { x.inFlight = false; reaped++ } else foreign++

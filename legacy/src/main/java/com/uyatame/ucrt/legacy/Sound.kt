@@ -162,7 +162,7 @@ object Sound {
             ).forEachIndexed { i, (k, v) ->
                 if (i > 0) route.add(text(act, "↓", Type.LabelMedium, Pal.onSurfaceVariant), l = 8)
                 val row = hbox(act)
-                row.add(text(act, k, Type.LabelMedium, Pal.onSurfaceVariant), w = 56)
+                row.add(text(act, k, Type.LabelMedium, Pal.onSurfaceVariant), w = 76)
                 row.add(text(act, v, Type.BodySmall, Pal.onSurface, lines = 0), w = 0, weight = 1f)
                 route.add(row)
             }
@@ -215,9 +215,9 @@ object Sound {
             sw.isEnabled = enabled
             row.add(sw, w = WRAP, h = WRAP)
         }
-        if (!enabled) row.alpha = 0.45f
+        if (!enabled) { row.alpha = 0.45f; (row.getChildAt(row.childCount - 1) as? SwitchView)?.alpha = 1f } // (二重に薄くしない)
         val click = onOpen ?: checked?.let { c0 -> { onToggle(!c0) } }
-        if (click != null && enabled) row.tap(0f) { click() }
+        if (click != null && enabled) row.tap(com.uyatame.ucrt.legacy.ui.rowRadius(12f)) { click() }
         return row
     }
 
@@ -297,7 +297,7 @@ object Sound {
             minus.tap(20f, circle(Pal.primary)) { bump(-0.5f) }
             pm.add(minus, w = 40, h = 40)
             if (!on) { plus.enabled(false); minus.enabled(false) }
-            row.add(pm, w = WRAP, l = 8)
+            row.add(pm, w = 40, l = 8) // (下の周波数の名前と幅をそろえるため、文字の大きさで変えない)
             sec.add(row)
             val lrow = hbox(act)
             EqBands.LABELS.forEachIndexed { i, l ->
@@ -307,7 +307,7 @@ object Sound {
                 labels.add(t)
                 lrow.add(t, w = 0, weight = 1f)
             }
-            lrow.setPadding(0, 0, dp(56), 0)
+            lrow.setPadding(0, 0, dp(48), 0) // 右の ± の列(40 + 8)
             showLabels()
             sec.add(lrow)
             val flat = hbox(act, Gravity.CENTER)
@@ -591,10 +591,12 @@ object Sound {
         val an = Section(act, S(R.string.rg_analysis))
         val total = app.lib.albums.sumOf { it.tracks.size }
         an.add(text(act, S(R.string.rg_analyzed_count, RgStore.count, total), Type.BodyMedium))
+        // おすすめのプレイリストに使う曲の特徴も、同じ解析で求める(本家と同じ)
+        an.add(text(act, S(R.string.features_count, com.uyatame.ucrt.library.FeatureStore.count), Type.BodySmall, Pal.onSurfaceVariant))
         if (Rg.running) {
             an.add(ProgressBarView(act, Rg.progress))
             an.add(text(act, "${(Rg.progress * 100).roundToInt()}%" + S(R.string.separator) + Rg.status, Type.BodySmall, Pal.onSurfaceVariant))
-            an.add(button(act, S(R.string.cancel), Btn.Outlined) { Rg.cancel() }.also { (it.layoutParams as? LinearLayout.LayoutParams)?.width = WRAP })
+            an.add(hbox(act).also { it.add(button(act, S(R.string.cancel), Btn.Outlined) { Rg.cancel() }, w = WRAP) })
         } else {
             an.add(button(act, S(R.string.rg_analyze_new), Btn.Filled) { Rg.start(act, false) })
             val r = hbox(act)

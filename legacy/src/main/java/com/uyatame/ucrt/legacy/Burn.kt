@@ -15,6 +15,7 @@ import com.uyatame.ucrt.legacy.ui.UDialog
 import com.uyatame.ucrt.legacy.ui.add
 import com.uyatame.ucrt.legacy.ui.chip
 import com.uyatame.ucrt.legacy.ui.chipRow
+import com.uyatame.ucrt.legacy.ui.enabled
 import com.uyatame.ucrt.legacy.ui.hbox
 import com.uyatame.ucrt.legacy.ui.tap
 import com.uyatame.ucrt.legacy.ui.text
@@ -117,7 +118,15 @@ object Burn {
         val body = vbox(act)
         body.add(text(act, title, Type.TitleSmall, Pal.onSurface, lines = 2), b = 4)
         body.add(text(act, S(R.string.tracks_about_min, tracks.size, (totalSec + 59) / 60), Type.BodySmall, Pal.onSurfaceVariant), b = 8)
-        if (totalSec > 80 * 60) body.add(text(act, S(R.string.too_long_for_one_cd), Type.BodyMedium, Pal.error, lines = 0), b = 8)
+        // 曲間の長さも入れて、1 枚に入るか
+        fun fits() = totalSec + gap * tracks.size <= 80 * 60
+        val tooLong = text(act, S(R.string.too_long_for_one_cd), Type.BodyMedium, Pal.error, lines = 0)
+        body.add(tooLong, b = 8)
+        var prepare: android.widget.TextView? = null
+        fun check() {
+            tooLong.visibility = if (fits()) android.view.View.GONE else android.view.View.VISIBLE
+            prepare?.enabled(fits())
+        }
         body.add(text(act, S(R.string.gap_between_tracks), Type.LabelLarge, Pal.onSurface), b = 4)
         val radios = ArrayList<Pair<Int, RadioView>>()
         listOf(2 to S(R.string.n2_seconds_standard_for_cds), 0 to S(R.string.none_for_continuous_tracks_e)).forEach { (v, label) ->
@@ -126,13 +135,14 @@ object Burn {
             radios += v to rv
             r.add(rv, w = 48, h = 48)
             r.add(text(act, label, Type.BodyMedium, Pal.onSurface, lines = 0), w = 0, weight = 1f)
-            r.tap(8f) { gap = v; radios.forEach { (x, y) -> y.checked = x == v } }
+            r.tap(8f) { gap = v; radios.forEach { (x, y) -> y.checked = x == v }; check() }
             body.add(r)
         }
         body.add(text(act, S(R.string.tracks_are_converted_to_cd), Type.BodySmall, Pal.onSurfaceVariant, lines = 0), t = 4)
         val d = UDialog(act).title(S(R.string.write_to_cd)).view(body)
         d.button(S(R.string.cancel)) { d.dismiss() }
-        d.button(S(R.string.prepare), enabled = totalSec <= 80 * 60) { d.dismiss(); startFromTracks(title, tracks, gap) }
+        prepare = d.button(S(R.string.prepare)) { d.dismiss(); startFromTracks(title, tracks, gap) }
+        check()
         d.show()
     }
 
@@ -252,18 +262,21 @@ object Burn {
     private var speed = 8
     private var test = false
 
+    /** 画面が無くなるとき、その画面に出していたものを閉じる(次の画面で出し直す) */
+    fun leave(act: LegacyActivity) { if (shownAct === act) shown?.dismiss() }
+
     /** 書き込みの画面を出す(出ていれば中身を作り直す) */
     fun dialog() {
         val b = session
         val act = LegacyActivity.current
-        if (b == null || act == null) { shown?.dismiss(); return }
+        if (b == null || act == null || act.isFinishing) { shown?.dismiss(); return }
         val writing = Disc.busy && (Disc.busyKind == 3 || Disc.busyKind == 4)
         val d = shown?.takeIf { shownAct === act } ?: run {
             shown?.dismiss()
             shownAct = act
             UDialog(act).also { nd ->
                 nd.setCancelable(false)
-                nd.setOnDismissListener { if (shown === nd) { shown = null; unsub?.invoke(); unsub = null } }
+                nd.setOnDismissListener { if (shown === nd) { shown = null; shownAct = null; unsub?.invoke(); unsub = null } }
                 shown = nd
                 unsub = Bus.on(Bus.RIP or Bus.DISC) { refresh() }
             }

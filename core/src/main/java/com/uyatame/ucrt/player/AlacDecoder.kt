@@ -74,6 +74,7 @@ internal class AlacDecoder(private val src: RandomInput) : PcmDecoder {
         pb = stsd[cfg + 6].toInt() and 0xFF
         mb = stsd[cfg + 7].toInt() and 0xFF
         kb = stsd[cfg + 8].toInt() and 0xFF
+        if (kb > 31) throw IOException("ALAC: bad kb $kb")
         channels = stsd[cfg + 9].toInt() and 0xFF
         // cfg+10: maxRun(16)、+12: maxFrameBytes(32)、+16: avgBitRate(32)、+20: sampleRate(32)
         sampleRate = u32(stsd, cfg + 20).toInt().let { if (it > 0) it else entryRate }
@@ -219,7 +220,7 @@ internal class AlacDecoder(private val src: RandomInput) : PcmDecoder {
         var mixRes = 0
         if (escape == 0) {
             val chanBits = bitsPerSample - bytesShifted * 8 + (nch - 1)
-            if (chanBits > 32) throw IOException("ALAC: chanBits $chanBits")
+            if (chanBits !in 1..32) throw IOException("ALAC: chanBits $chanBits")
             mixBits = bits(8)
             mixRes = bits(8).toByte().toInt()
             for (c in 0 until nch) {
@@ -332,10 +333,10 @@ internal class AlacDecoder(private val src: RandomInput) : PcmDecoder {
             val nd = v + zmode
             out[c++] = (nd ushr 1) xor -(nd and 1) // 最下位のビットが符号
             mb = pbv * nd + mb - ((pbv * mb) ushr QBSHIFT)
-            if (Integer.compareUnsigned(v, N_MAX_MEAN_CLAMP) > 0) mb = N_MAX_MEAN_CLAMP
+            if (ultCompat(N_MAX_MEAN_CLAMP, v)) mb = N_MAX_MEAN_CLAMP
             zmode = 0
             // 平均が小さいときは、0 が続く数が入っている
-            if (Integer.compareUnsigned(mb shl MMULSHIFT, QB) < 0 && c < n) {
+            if (ultCompat(mb shl MMULSHIFT, QB) && c < n) {
                 zmode = 1
                 val k2 = Integer.numberOfLeadingZeros(mb) - BITOFF + ((mb + MOFF) ushr MDENSHIFT)
                 val run = agGet(((1 shl k2) - 1) and wb, k2, 16)
@@ -413,6 +414,53 @@ internal class AlacDecoder(private val src: RandomInput) : PcmDecoder {
                 }
             }
         }
+    }
+
+    // ---- 生のフレーム (AirPlay 受信など、入れ物の無い ALAC 用) ----
+
+    private var rawSamplePos = 0L
+
+    /**
+     * 入れ物を読まず、ALAC の設定を直接与えて開く。値は ALACSpecificConfig /
+     * fmtp と同じ並び (frameLength, bitDepth, pb, mb, kb, channels, sampleRate)。
+     * パケットの表は無いので seekSample は使えない。
+     */
+    fun openRaw(
+        frameLength: Int,
+        bitDepth: Int,
+        pb: Int,
+        mb: Int,
+        kb: Int,
+        channels: Int,
+        sampleRate: Int,
+    ) {
+        this.frameLength = frameLength
+        bitsPerSample = bitDepth
+        this.pb = pb
+        this.mb = mb
+        this.kb = kb
+        this.channels = channels
+        this.sampleRate = sampleRate
+        totalSamples = 0
+        samples = Array(channels) { IntArray(frameLength) }
+        predictor = Array(2) { IntArray(frameLength) }
+        mix = Array(2) { IntArray(frameLength) }
+        shiftBuf = Array(2) { IntArray(frameLength) }
+        nextPacket = 0
+        rawSamplePos = 0
+        frameSample = 0
+    }
+
+    /** 生のパケットを 1 つデコードし、そのサンプル数 (blockSize) を返す。 */
+    fun decodePacket(packet: ByteArray, offset: Int, length: Int): Int {
+        if (pk.size < length + 8) pk = ByteArray(length + 8)
+        System.arraycopy(packet, offset, pk, 0, length)
+        java.util.Arrays.fill(pk, length, length + 8, 0)
+        pkBits = length * 8
+        frameSample = rawSamplePos
+        decodeFrame()
+        rawSamplePos += blockSize
+        return blockSize
     }
 
     // ---- 途中から ----

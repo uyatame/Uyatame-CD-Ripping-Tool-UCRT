@@ -52,6 +52,8 @@ object ParamEq {
         val f = p[1].toFloatOrNull() ?: return@mapNotNull null
         val g = p[2].toFloatOrNull() ?: return@mapNotNull null
         val q = p[3].toFloatOrNull() ?: return@mapNotNull null
+        // (NaN は範囲に収める処理をすり抜けて、そのあとの音がすべて消える)
+        if (f.isNaN() || g.isNaN() || q.isNaN()) return@mapNotNull null
         EqBand(type, f.coerceIn(MIN_FREQ, MAX_FREQ), g.coerceIn(-MAX_DB, MAX_DB), q.coerceIn(MIN_Q, MAX_Q))
     }.take(MAX_BANDS)
 
@@ -191,8 +193,10 @@ internal class ParamEqualizer(private val sampleRate: Int, private val channels:
                     z2k = b2 * x - a2 * y
                     t[f] = y
                 }
-                s1[k] = z1k
-                s2[k] = z2k
+                // 壊れた値が 1 つ来ただけで、そのあとずっと無音にならないように
+                val ok = Math.abs(z1k) < 1e12 && Math.abs(z2k) < 1e12
+                s1[k] = if (ok) z1k else 0.0
+                s2[k] = if (ok) z2k else 0.0
             }
             for (f in 0 until frames) buf[f * channels + ch] = t[f].toFloat()
         }

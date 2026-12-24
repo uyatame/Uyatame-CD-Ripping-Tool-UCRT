@@ -87,6 +87,11 @@ object Spectrum {
     private var lastHead = -1L
     private var headMovedAt = 0L
     private val headLock = Any()
+    /**
+     * 再生位置がこれだけ(ミリ秒)進まなければ、止まったとみなして 0 を返す。
+     * Bluetooth など、再生位置が数十〜百数十 ms おきにしか進まない出力で、鳴っている間にメーターが途切れないように長めにする
+     */
+    private const val STILL_MS = 300L
 
     /** 今鳴っている位置までの dst.size 個の音を入れる(左右を混ぜて)。音が無い・止まっていれば 0(入れた周波数を返す) */
     fun window(dst: FloatArray): Int = read(dst, null, dst.size)
@@ -102,7 +107,7 @@ object Spectrum {
         // 再生位置が少しの間進まなければ(一時停止・停止)、音は鳴っていないので 0(バーがすっと下がる)
         val now = SystemClock.uptimeMillis()
         synchronized(headLock) {
-            if (head != lastHead) { lastHead = head; headMovedAt = now } else if (now - headMovedAt > 150) return 0
+            if (head != lastHead) { lastHead = head; headMovedAt = now } else if (now - headMovedAt > STILL_MS) return 0
         }
         synchronized(lock) {
             if (stored == 0L) return 0
@@ -148,17 +153,33 @@ class SpectrumView(ctx: Context, private val color: Int, private val refreshMs: 
         }
     }
 
+    // 音を受け取って解析するのは、画面に見えている間だけ(画面を消している間・ほかのアプリの間は止める。電池と CPU のため)
+    private var tapOn = false
+
+    private fun setActive(on: Boolean) {
+        if (on == running) return
+        running = on
+        if (on) {
+            if (!tapOn) { Spectrum.viewAttached(true); tapOn = true }
+            post(tick)
+        } else {
+            removeCallbacks(tick)
+            if (tapOn) { Spectrum.viewAttached(false); tapOn = false }
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        Spectrum.viewAttached(true)
-        running = true
-        post(tick)
+        setActive(windowVisibility == VISIBLE)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (windowToken != null) setActive(visibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
-        running = false
-        removeCallbacks(tick)
-        Spectrum.viewAttached(false)
+        setActive(false)
         super.onDetachedFromWindow()
     }
 
@@ -201,6 +222,7 @@ class SpectrumView(ctx: Context, private val color: Int, private val refreshMs: 
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
         val slot = w / bands.size
         val bw = slot * 0.62f
         val rad = bw * 0.3f
@@ -253,7 +275,7 @@ class VuMeterView(
     private val color: Int, private val textColor: Int, private val refreshMs: Int, private val onStyle: (Int) -> Unit,
 ) : View(ctx) {
     private val meter = com.uyatame.ucrt.player.VuMeter().apply { this.mode = mode; this.refDb = refDb.toFloat() }
-    private val painter = com.uyatame.ucrt.player.VuPainter(resources.displayMetrics.density)
+    private val painter = com.uyatame.ucrt.player.VuPainter(com.uyatame.ucrt.legacy.ui.Ui.density)
     private val l = FloatArray(8192)
     private val r = FloatArray(8192)
     private var running = false
@@ -277,17 +299,33 @@ class VuMeterView(
         setOnClickListener { style = if (style == 0) 1 else 0; onStyle(style); invalidate() }
     }
 
+    // 音を受け取って解析するのは、画面に見えている間だけ(画面を消している間・ほかのアプリの間は止める。電池と CPU のため)
+    private var tapOn = false
+
+    private fun setActive(on: Boolean) {
+        if (on == running) return
+        running = on
+        if (on) {
+            if (!tapOn) { Spectrum.viewAttached(true); tapOn = true }
+            post(tick)
+        } else {
+            removeCallbacks(tick)
+            if (tapOn) { Spectrum.viewAttached(false); tapOn = false }
+        }
+    }
+
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        Spectrum.viewAttached(true)
-        running = true
-        post(tick)
+        setActive(windowVisibility == VISIBLE)
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (windowToken != null) setActive(visibility == VISIBLE)
     }
 
     override fun onDetachedFromWindow() {
-        running = false
-        removeCallbacks(tick)
-        Spectrum.viewAttached(false)
+        setActive(false)
         super.onDetachedFromWindow()
     }
 
@@ -319,6 +357,7 @@ fun addMeters(parent: android.widget.LinearLayout, ctx: Context, color: Int, tex
         ) { st ->
             // タップで切り替えたら覚えておく(画面は作り直さず、高さだけ合わせる)
             sp.edit().putInt("vuStyle", st).apply()
+            (ctx as? LegacyActivity)?.syncMeterSig()
             v.layoutParams?.let { it.height = com.uyatame.ucrt.legacy.ui.dp(heightOf(st)); v.layoutParams = it }
         }
         parent.add(v, h = heightOf(sp.getInt("vuStyle", 0).coerceIn(0, 1)), t = if (show == 2) 6 else top, l = 6, r = 6)

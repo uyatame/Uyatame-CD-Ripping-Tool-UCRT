@@ -130,13 +130,47 @@ class ListPage(ctx: Context, fast: Boolean = false) : FrameLayout(ctx) {
 
     fun setRows(rows: List<Row>) { adapter.rows = rows }
 
-    /** 下の余白(帯に隠れないように) */
-    fun padBottom(dpv: Int) { list.setPadding(list.paddingLeft, list.paddingTop, list.paddingRight, dp(dpv)) }
+    // 一覧の余白と、重なる帯(ガラス)の高さ。合わせたものを一覧の余白にする
+    private var pl = 0
+    private var pt = 0
+    private var pr = 0
+    private var pb = 0
+    private var insTop = 0
+    private var insBottom = 0
+    /** Android 4.x の高速スクロールのつまみは余白を見ずに端から端まで動くので、帯の下には一覧ごと入れない */
+    private val shrink = fast && android.os.Build.VERSION.SDK_INT < 21
+
+    /** 一覧の余白(px) */
+    fun pad(l: Int, t: Int, r: Int, b: Int) { pl = l; pt = t; pr = r; pb = b; applyPad() }
+
+    /** 下の余白(選ぶ帯に隠れないように。dp) */
+    fun padBottom(dpv: Int) { pb = dp(dpv); applyPad() }
+
+    /** 上と下に重なる帯の高さ(px) */
+    fun insets(top: Int = insTop, bottom: Int = insBottom) {
+        if (top == insTop && bottom == insBottom) return
+        insTop = top; insBottom = bottom
+        applyPad()
+    }
+
+    private fun applyPad() {
+        val atTop = list.childCount > 0 && list.firstVisiblePosition == 0 && list.getChildAt(0).top >= list.paddingTop
+        val before = list.paddingTop
+        if (shrink) {
+            val lp = list.layoutParams as LayoutParams
+            if (lp.topMargin != insTop || lp.bottomMargin != insBottom) { lp.topMargin = insTop; lp.bottomMargin = insBottom; list.layoutParams = lp }
+            list.setPadding(pl, pt, pr, pb)
+        } else list.setPadding(pl, pt + insTop, pr, pb + insBottom)
+        val b = top.layoutParams as LayoutParams
+        if (b.bottomMargin != dp(16) + insBottom) { b.bottomMargin = dp(16) + insBottom; top.layoutParams = b }
+        // 先頭にいたら、上の帯の高さが変わっても先頭のまま
+        if (atTop && list.paddingTop != before) list.post { list.setSelection(0) }
+    }
 
     /** スクロールの位置(戻ってきたときに戻すため) */
     fun position(): IntArray {
         val c = list.getChildAt(0)
-        return intArrayOf(list.firstVisiblePosition, c?.top ?: 0)
+        return intArrayOf(list.firstVisiblePosition, (c?.top ?: list.paddingTop) - list.paddingTop)
     }
 
     fun restore(p: IntArray?) {

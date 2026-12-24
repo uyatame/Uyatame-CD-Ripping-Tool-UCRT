@@ -105,14 +105,15 @@ object LyricsCore {
         }
         fun le(i: Int) = (b[i].toInt() and 0xFF) or ((b[i + 1].toInt() and 0xFF) shl 8) or ((b[i + 2].toInt() and 0xFF) shl 16) or ((b[i + 3].toInt() and 0xFF) shl 24)
         if (o + 4 > b.size) return null
-        o += 4 + le(o)
-        if (o + 4 > b.size) return null
+        val vendor = le(o)
+        if (vendor < 0 || vendor > b.size - o - 8) return null
+        o += 4 + vendor
         val n = le(o); o += 4
         var found: String? = null
         for (i in 0 until n) {
             if (o + 4 > b.size) break
             val len = le(o); o += 4
-            if (len < 0 || o + len > b.size) break
+            if (len < 0 || len > b.size - o) break
             val kv = String(b, o, len, Charsets.UTF_8)
             o += len
             if ('=' !in kv) continue
@@ -158,13 +159,38 @@ object LyricsCore {
         return off
     }
 
+    private fun skipAll(ins: java.io.InputStream, n: Long): Boolean {
+        var left = n
+        val junk = ByteArray(8192)
+        while (left > 0) {
+            var sk = ins.skip(left)
+            if (sk <= 0) {
+                val r = ins.read(junk, 0, minOf(junk.size.toLong(), left).toInt())
+                if (r <= 0) return false
+                sk = r.toLong()
+            }
+            left -= sk
+        }
+        return true
+    }
+
     /** FLAC の VORBIS_COMMENT から LYRICS / UNSYNCEDLYRICS を読む */
     private fun flacLyrics(ctx: Context, uri: Uri): String? {
         val raw = ctx.contentResolver.openInputStream(uri) ?: return null
         raw.use { r0 ->
             val ins = java.io.BufferedInputStream(r0, 1 shl 16)
             val head = ByteArray(4)
-            if (readFully(ins, head) != 4 || String(head, Charsets.ISO_8859_1) != "fLaC") return null
+            if (readFully(ins, head) != 4) return null
+            // 先頭に ID3v2 が付いていれば飛ばす
+            if (String(head, 0, 3, Charsets.ISO_8859_1) == "ID3") {
+                val h = ByteArray(6)
+                if (readFully(ins, h) != 6) return null
+                val size = ((h[2].toInt() and 0x7F) shl 21) or ((h[3].toInt() and 0x7F) shl 14) or
+                    ((h[4].toInt() and 0x7F) shl 7) or (h[5].toInt() and 0x7F)
+                if (!skipAll(ins, size + (if ((h[1].toInt() and 0x10) != 0) 10L else 0L))) return null
+                if (readFully(ins, head) != 4) return null
+            }
+            if (String(head, Charsets.ISO_8859_1) != "fLaC") return null
             while (true) {
                 val bh = ByteArray(4)
                 if (readFully(ins, bh) != 4) return null
@@ -175,8 +201,9 @@ object LyricsCore {
                     val b = ByteArray(len)
                     if (readFully(ins, b) != len) return null
                     val bb = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+                    if (bb.remaining() < 8) return null
                     val vlen = bb.int
-                    if (vlen < 0 || vlen > bb.remaining()) return null
+                    if (vlen < 0 || vlen > bb.remaining() - 4) return null
                     bb.position(bb.position() + vlen)
                     val n = bb.int
                     var found: String? = null
@@ -194,17 +221,7 @@ object LyricsCore {
                     return found
                 } else {
                     // 画像などのブロックを飛ばす(skip が進まない入力では、読んで捨てる)
-                    var left = len.toLong()
-                    val junk = ByteArray(8192)
-                    while (left > 0) {
-                        var sk = ins.skip(left)
-                        if (sk <= 0) {
-                            val r = ins.read(junk, 0, minOf(junk.size.toLong(), left).toInt())
-                            if (r <= 0) return null
-                            sk = r.toLong()
-                        }
-                        left -= sk
-                    }
+                    if (!skipAll(ins, len.toLong())) return null
                 }
                 if (last) return null
             }

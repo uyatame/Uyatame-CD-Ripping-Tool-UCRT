@@ -67,10 +67,12 @@ fun prepareCoverImage(b: ByteArray): ByteArray {
         ?: throw IOException(S(R.string.cant_load_image))
     val scale = 1000f / maxOf(bmp.width, bmp.height)
     val scaled = if (scale < 1f) {
-        Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true)
+        Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt().coerceAtLeast(1), (bmp.height * scale).toInt().coerceAtLeast(1), true)
     } else bmp
     val out = ByteArrayOutputStream()
     scaled.compress(Bitmap.CompressFormat.JPEG, 90, out)
+    if (scaled !== bmp) scaled.recycle()
+    bmp.recycle()
     return out.toByteArray()
 }
 
@@ -82,6 +84,7 @@ object TagEditor {
     private fun extOf(uri: String) = Uri.decode(uri).substringAfterLast('.', "").lowercase()
 
     /** 書き換えたら true、未対応形式なら false */
+    @Synchronized // 一時ファイルの名前が決まっているので、2 つの書き換えが重ならないように
     fun edit(ctx: Context, uri: Uri, v: TagValues, newCover: ByteArray?): Boolean {
         if (!supported(uri.toString())) return false
         val ext = extOf(uri.toString())
@@ -93,7 +96,7 @@ object TagEditor {
                     WavTags.rewrite(
                         ctx, uri, o,
                         Id3Tags(v.title, v.artist, v.album, v.albumArtist, v.year, v.track, v.trackTotal, v.disc, v.discTotal),
-                        newCover?.let { coverFrom(it) },
+                        newCover?.let { coverFrom(it) }, v.extra,
                     )
                 }
                 writeBack(ctx, uri, outF, null)
@@ -107,7 +110,7 @@ object TagEditor {
             com.uyatame.ucrt.player.dsd.DsdTags.writeDsf(
                 ctx, uri,
                 com.uyatame.ucrt.rip.Id3Tags(v.title, v.artist, v.album, v.albumArtist, v.year, v.track, v.trackTotal, v.disc, v.discTotal),
-                newCover?.let { coverFrom(it) },
+                newCover?.let { coverFrom(it) }, v.extra,
             )
             return true
         }
@@ -159,6 +162,23 @@ object TagEditor {
             if (ok) return
             tmp.delete()
         }
+        // 元の控えが無いとき(WAV)は、空きがあれば、上書きの前に取っておく(途中で失敗しても、元の音を失わないように)
+        var own: File? = null
+        val old = backup ?: runCatching {
+            if (ctx.cacheDir.usableSpace < out.length() + 32L * 1024 * 1024) return@runCatching null
+            val b = File(ctx.cacheDir, "tag_backup")
+            own = b
+            ctx.contentResolver.openInputStream(uri)?.use { i -> b.outputStream().use { i.copyTo(it, 1 shl 16) } } ?: return@runCatching null
+            b
+        }.getOrNull()
+        try {
+            overwrite(ctx, uri, out, old)
+        } finally {
+            own?.delete()
+        }
+    }
+
+    private fun overwrite(ctx: Context, uri: Uri, out: File, backup: File?) {
         val os = ctx.contentResolver.openOutputStream(uri, "wt") ?: throw IOException(S(R.string.cant_write_to_file))
         try {
             os.use { o ->
@@ -307,8 +327,8 @@ internal object FlacTags {
             add("ALBUMARTIST" to v.albumArtist)
             if (v.track > 0) add("TRACKNUMBER" to v.track.toString())
             if (v.trackTotal > 0) add("TRACKTOTAL" to v.trackTotal.toString())
-            add("DISCNUMBER" to v.disc.toString())
-            add("DISCTOTAL" to v.discTotal.toString())
+            if (v.disc > 0) add("DISCNUMBER" to v.disc.toString())
+            if (v.discTotal > 0) add("DISCTOTAL" to v.discTotal.toString())
             if (v.year.isNotBlank()) add("DATE" to v.year.trim())
             addAll(v.extra.vorbisPairs())
         }.filter { it.second.isNotEmpty() }
@@ -440,10 +460,23 @@ internal object Id3Keep {
         return out
     }
 
-    /** APIC の文字コード: 2.3 に無い UTF-8 / UTF-16BE(説明だけに使う)は、説明のバイトをそのまま Latin-1 とみなす(これまでと同じ) */
+    /** APIC の文字コード: 2.3 に無い UTF-16BE と UTF-8 の説明を、BOM 付きの UTF-16 に直す */
     private fun apic23(b: ByteArray): ByteArray {
-        if (b[0].toInt() != 3) return b
-        return b.copyOf().also { it[0] = 0 }
+        val enc = b[0].toInt()
+        if (enc == 2 || enc == 3) {
+            // (UTF-16BE は 2 バイトの終わりを持つので、そのままだと画像の始まりがずれる)
+            var p = 1
+            while (p < b.size && b[p].toInt() != 0) p++
+            if (p + 2 > b.size) return b
+            val (desc, q) = str(b, p + 2, enc)
+            val o = ByteArrayOutputStream()
+            o.write(1)
+            o.write(b, 1, p + 1) // MIME・終わり・種類
+            o.write(utf16(desc))
+            o.write(b, q, b.size - q)
+            return o.toByteArray()
+        }
+        return b
     }
 
     /** 2.2 の PIC(文字コード・形式 3 文字・種類・説明・画像)→ 2.3 の APIC */

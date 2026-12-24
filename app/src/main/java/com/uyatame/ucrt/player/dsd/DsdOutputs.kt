@@ -26,6 +26,8 @@ interface DsdSink {
     val bitPerfect: Boolean
     /** 出力に書き込めなくなったか(作り直しが必要) */
     val failed: Boolean get() = false
+    /** 書き込みの終わりに、周波数の変換の中に残っている音を出し切る(PcmOut.flushTail と同じ) */
+    fun flushTail(stop: () -> Boolean) {}
 }
 
 /** ネイティブ DSD(USB DAC 直接出力のみ) */
@@ -80,6 +82,7 @@ internal class NativeDsdSink(private val fmt: DacFormat, private val channels: I
 
 /** DoP(DSD over PCM)。加工なしで出力できる PCM の出力先に、目印付きの 24bit として送る */
 internal class DopSink(private val out: AudioOutput, private val channels: Int) : DsdSink {
+    override fun flushTail(stop: () -> Boolean) = out.flushTail(stop)
     override val sampleRate: Int get() = out.sampleRate
     override val bytesPerFrame: Double = 2.0
     override val framesWritten: Long get() = out.framesWritten
@@ -122,6 +125,7 @@ internal class DopSink(private val out: AudioOutput, private val channels: Int) 
 
 /** PCM に変換して出力する */
 internal class PcmSink(private val out: AudioOutput, private val conv: DsdToPcm, private val channels: Int, dsdRate: Int) : DsdSink {
+    override fun flushTail(stop: () -> Boolean) = out.flushTail(stop)
     override val sampleRate: Int get() = out.sampleRate
     override val bytesPerFrame: Double = dsdRate / 8.0 / conv.outRate
     override val framesWritten: Long get() = out.framesWritten

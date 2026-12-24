@@ -54,6 +54,7 @@ internal class WavDecoder(private val src: RandomInput) : PcmDecoder {
             p += 8 + size + (size and 1)
         }
         val f = fmt ?: throw IOException("WAV: no fmt")
+        if (f.size < 16) throw IOException("WAV: bad fmt")
         if (dataEnd <= dataStart) throw IOException("WAV: no data")
         var tag = le16(f, 0)
         channels = le16(f, 2)
@@ -66,7 +67,7 @@ internal class WavDecoder(private val src: RandomInput) : PcmDecoder {
         if (tag != 1 && tag != 3) throw IOException("WAV: format $tag not supported")
         if (isFloat && srcBits != 32 && srcBits != 64) throw IOException("WAV: float $srcBits bit not supported")
         if (!isFloat && srcBits !in 8..32) throw IOException("WAV: $srcBits bit not supported")
-        if (channels <= 0 || sampleRate <= 0 || frameBytes < channels * ((srcBits + 7) / 8)) throw IOException("WAV: bad header")
+        if (channels !in 1..64 || sampleRate <= 0 || frameBytes < channels * ((srcBits + 7) / 8) || frameBytes > channels * 16) throw IOException("WAV: bad header")
         bitsPerSample = if (isFloat) 24 else srcBits
         totalSamples = (dataEnd - dataStart) / frameBytes
         samples = Array(channels) { IntArray(BLOCK) }

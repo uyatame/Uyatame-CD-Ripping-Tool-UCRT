@@ -83,7 +83,8 @@ object FolderPicker {
         show()
         d.button(S(R.string.cancel)) { d.dismiss() }
         d.button(S(R.string.legacy_use_this_folder)) {
-            val c = cur ?: return@button
+            // (保存場所の一覧では、まだフォルダーを選んでいない)
+            val c = cur ?: run { act.snack(S(R.string.legacy_choose_folder)); return@button }
             d.dismiss()
             onPick(c.absolutePath)
         }

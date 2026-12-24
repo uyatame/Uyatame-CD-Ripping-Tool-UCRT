@@ -96,6 +96,12 @@ internal fun bandDefs(rate: Int): List<BandDef> {
 /**
  * マルチバンド・エキサイター (1 チャンネル分、全長)。FFT は呼び出し側で使い回す。
  * origin は x[0] の絶対サンプル位置 (発振器の位相を絶対位置で引くため。チャンク分割しても位相が連続する)。
+ *
+ * 速くするための工夫 (計算の中身は原典どおり):
+ * - 帯域マスクは、0 でない範囲だけをバンドごとに 1 度だけ作って覚えておく
+ * - 実数の信号の帯域通過は結果も実数なので、2 つのバンドを実部・虚部にまとめて 1 回の逆 FFT で戻す
+ * - 倍音はすべての次数を 1 回のループで作る (足す順番は原典と同じ)
+ * - 作業用の配列は使い回す (バンドごとに作り直さない)
  */
 internal class PureExciter(private val rate: Int, private val fftSize: Int) {
     private val fft = Fft(fftSize)
@@ -104,7 +110,35 @@ internal class PureExciter(private val rate: Int, private val fftSize: Int) {
     private val workRe = FloatArray(fftSize)
     private val workIm = FloatArray(fftSize)
     private val band = FloatArray(fftSize)
+    private val enhanced = FloatArray(fftSize)
     private val content = FloatArray(fftSize)
+    private val defs = bandDefs(rate)
+    /** バンドごとの帯域マスク (0 でない範囲 k0..k1 だけ。k は 0..n/2) */
+    private val masks = arrayOfNulls<Pair<Int, FloatArray>>(defs.size)
+
+    /** バンドのマスク (k0 と、k0 からの値)。帯域が無ければ null */
+    private fun maskOf(i: Int): Pair<Int, FloatArray>? {
+        masks[i]?.let { return it }
+        val b = defs[i]
+        val n = fftSize
+        val nyq = rate / 2.0
+        val low = max(1.0, b.low)
+        val high = min(b.high, nyq - 1.0)
+        if (low >= high) return null
+        var k0 = -1
+        var k1 = -1
+        val half = n / 2
+        val vals = FloatArray(half + 1)
+        for (k in 0..half) {
+            val m = bandMask(k * rate.toDouble() / n, low, high, nyq).toFloat()
+            vals[k] = m
+            if (m != 0f) { if (k0 < 0) k0 = k; k1 = k }
+        }
+        if (k0 < 0) return null
+        val r = k0 to vals.copyOfRange(k0, k1 + 1)
+        masks[i] = r
+        return r
+    }
 
     /** x (長さ fftSize) を処理して out へ (out は x のコピーから始める)。原典 multiband_exciter_ch の移植 */
     fun process(x: FloatArray, out: FloatArray, intensity: Double, harmonicsCap: Int, origin: Long) {
@@ -115,91 +149,134 @@ internal class PureExciter(private val rate: Int, private val fftSize: Int) {
         specIm.fill(0f)
         fft.run(specRe, specIm)
         x.copyInto(out)
-        for (b in bandDefs(rate)) {
-            if (!(b.low < nyqI && b.high < nyqI && b.high > b.low)) continue
-            bandpass(b.low, b.high)
-            sanitize(band)
-            if (peakOf(band) < 1e-8f) continue
-            val center = (b.low + b.high) / 2.0
-            val harmonics = generateHarmonics(center, min(b.harmonics, harmonicsCap), b.strength * base, origin)
-            var finite = true
-            for (i in 0 until n) {
-                val s = tanh((harmonics[i] * 1.35f).toDouble()).toFloat() * 0.82f
-                val be = s * b.gain.toFloat()
-                if (!be.isFinite()) { finite = false; break }
-                harmonics[i] = be
-            }
-            if (!finite) continue
-            for (i in 0 until n) out[i] += harmonics[i] * 0.22f
+        // 使うバンド (帯域がナイキストより下にあり、マスクが空でないもの)。順番は原典と同じ
+        val use = defs.indices.filter { i ->
+            val b = defs[i]
+            b.low < nyqI && b.high < nyqI && b.high > b.low && maskOf(i) != null
+        }
+        var j = 0
+        while (j < use.size) {
+            val a = use[j]
+            val b = use.getOrNull(j + 1)
+            // 2 つのバンドを 1 回の逆 FFT で: X·mA + i·X·mB を戻すと、実部が A、虚部が B の帯域通過になる
+            workRe.fill(0f)
+            workIm.fill(0f)
+            addMask(maskOf(a)!!, real = true)
+            if (b != null) addMask(maskOf(b)!!, real = false)
+            fft.runInverse(workRe, workIm)
+            applyBand(defs[a], workRe, out, base, harmonicsCap, origin)
+            if (b != null) applyBand(defs[b], workIm, out, base, harmonicsCap, origin)
+            j += 2
         }
         sanitize(out)
     }
 
-    /** スペクトルに帯域マスクを掛けて時間領域に戻し、band へ置く。原典 bandpass_from_spec の移植 */
-    private fun bandpass(lowHz: Double, highHz: Double) {
+    /** スペクトルにマスクを掛けて work に足す。real なら X·m を、そうでなければ i·X·m を足す */
+    private fun addMask(mask: Pair<Int, FloatArray>, real: Boolean) {
         val n = fftSize
-        val nyq = rate / 2.0
-        val low = max(1.0, lowHz)
-        val high = min(highHz, nyq - 1.0)
-        if (low >= high) { band.fill(0f); return }
-        for (k in 0 until n) {
-            val fk = if (k <= n / 2) k else n - k
-            val freq = fk * rate.toDouble() / n
-            val m = bandMask(freq, low, high, nyq).toFloat()
-            workRe[k] = specRe[k] * m
-            workIm[k] = specIm[k] * m
+        val (k0, vals) = mask
+        for (t in vals.indices) {
+            val m = vals[t]
+            if (m == 0f) continue
+            val k = k0 + t
+            put(k, m, real)
+            val mirror = n - k
+            if (k != 0 && mirror != k && mirror < n) put(mirror, m, real)
         }
-        fft.runInverse(workRe, workIm)
-        workRe.copyInto(band)
+    }
+
+    private fun put(k: Int, m: Float, real: Boolean) {
+        val xr = specRe[k] * m
+        val xi = specIm[k] * m
+        if (real) { workRe[k] += xr; workIm[k] += xi } else { workRe[k] -= xi; workIm[k] += xr }
+    }
+
+    /** 帯域通過した信号 (src) から倍音を作り、整えて out へ足す */
+    private fun applyBand(b: BandDef, src: FloatArray, out: FloatArray, base: Double, harmonicsCap: Int, origin: Long) {
+        val n = fftSize
+        src.copyInto(band)
+        sanitize(band)
+        if (peakOf(band) < 1e-8f) return
+        val center = (b.low + b.high) / 2.0
+        generateHarmonics(center, min(b.harmonics, harmonicsCap), b.strength * base, origin)
+        val h = enhanced
+        val gain = b.gain.toFloat()
+        for (i in 0 until n) {
+            val s = tanh((h[i] * 1.35f).toDouble()).toFloat() * 0.82f
+            val be = s * gain
+            if (!be.isFinite()) return
+            h[i] = be
+        }
+        for (i in 0 until n) out[i] += h[i] * 0.22f
     }
 
     /**
-     * 原典 generate_harmonics の移植。band の内容を バンド中心 × h の正弦波で乗算して倍音を作る。
+     * 原典 generate_harmonics の移植。band の内容を バンド中心 × h の正弦波で乗算して倍音を作り、enhanced へ置く。
      * 発振器は 4096 サンプル毎に絶対位相で再初期化する漸化式 (原典 C++ 版と同じ方式)。
+     * すべての次数を 1 回のループで作る (サンプルごとに、原典と同じ次数の順で足す)
      */
-    private fun generateHarmonics(center: Double, numHarmonics: Int, strength: Double, origin: Long): FloatArray {
+    private fun generateHarmonics(center: Double, numHarmonics: Int, strength: Double, origin: Long) {
         sanitize(band)
-        val enhanced = band.copyOf()
         val n = fftSize
+        val incs = ArrayList<Double>()
+        val scales = ArrayList<Float>()
         for (h in 2 until numHarmonics + 2) {
             val hf = center * h
             if (!(hf < rate / 2.0)) continue
             val inc = 2.0 * PI * hf / rate
             if (!inc.isFinite()) continue
-            val scale = (strength / h).toFloat()
-            val stepS = sin(inc)
-            val stepC = cos(inc)
+            incs.add(inc)
+            scales.add((strength / h).toFloat())
+        }
+        val m = incs.size
+        if (m == 0) { band.copyInto(enhanced); sanitize(enhanced); return }
+        val inc = incs.toDoubleArray()
+        val scale = scales.toFloatArray()
+        val stepS = DoubleArray(m) { sin(inc[it]) }
+        val stepC = DoubleArray(m) { cos(inc[it]) }
+        val s = DoubleArray(m) { sin(inc[it] * origin.toDouble()) }
+        val c = DoubleArray(m) { cos(inc[it] * origin.toDouble()) }
+        // 次に絶対位相で初期化し直す位置 (4096 の倍数。Math.floorDiv は Android 7 からなので使わない)
+        var next = (origin and 4095L.inv()) + 4096L
+        var ok = true
+        var i = 0
+        while (i < n) {
+            val a = origin + i
+            if (i > 0 && a == next) {
+                for (t in 0 until m) { s[t] = sin(inc[t] * a.toDouble()); c[t] = cos(inc[t] * a.toDouble()) }
+                next += 4096L
+            }
+            val bi = band[i]
+            var acc = bi
+            for (t in 0 until m) {
+                acc += bi * s[t].toFloat() * scale[t]
+                val ns = s[t] * stepC[t] + c[t] * stepS[t]
+                c[t] = c[t] * stepC[t] - s[t] * stepS[t]
+                s[t] = ns
+            }
+            enhanced[i] = acc
+            if (!acc.isFinite()) { ok = false; break }
+            i++
+        }
+        if (!ok) generateHarmonicsSlow(inc, scale, origin)
+        sanitize(enhanced)
+    }
+
+    /** 漸化式で値が壊れたとき (ふつうは起きない): 次数ごとに直接 sin で作り直し、それでも駄目な次数は捨てる */
+    private fun generateHarmonicsSlow(inc: DoubleArray, scale: FloatArray, origin: Long) {
+        val n = fftSize
+        band.copyInto(enhanced)
+        for (t in inc.indices) {
             var ok = true
-            var s = sin(inc * origin.toDouble())
-            var c = cos(inc * origin.toDouble())
             for (i in 0 until n) {
-                val a = origin + i
-                if (i > 0 && a % 4096L == 0L) { s = sin(inc * a.toDouble()); c = cos(inc * a.toDouble()) }
-                val osc = s.toFloat()
-                if (!osc.isFinite()) { ok = false; break }
-                val v = band[i] * osc * scale
+                val osc = sin(inc[t] * (origin + i).toDouble()).toFloat()
+                val v = band[i] * osc * scale[t]
                 if (!v.isFinite()) { ok = false; break }
                 content[i] = v
-                val ns = s * stepC + c * stepS
-                c = c * stepC - s * stepS
-                s = ns
             }
-            if (!ok) {
-                // 従来どおり直接 sin で作り直し、それでも駄目なら倍音ごと捨てる
-                ok = true
-                for (i in 0 until n) {
-                    val osc = sin(inc * (origin + i).toDouble()).toFloat()
-                    if (!osc.isFinite()) { ok = false; break }
-                    val v = band[i] * osc * scale
-                    if (!v.isFinite()) { ok = false; break }
-                    content[i] = v
-                }
-                if (!ok) continue
-            }
+            if (!ok) continue
             for (i in 0 until n) enhanced[i] += content[i]
         }
-        sanitize(enhanced)
-        return enhanced
     }
 }
 

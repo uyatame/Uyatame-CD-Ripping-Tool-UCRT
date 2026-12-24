@@ -53,8 +53,10 @@ object CastManager {
     private val io = Executors.newSingleThreadExecutor()
     private val reqId = AtomicInteger(1)
 
-    private var channel: CastChannel? = null
+    @Volatile private var channel: CastChannel? = null
     @Volatile private var transportId: String? = null
+    /** つなごうとした回数(やめてすぐ同じ機器につなぎ直したとき、前の回の時間切れや失敗で、今の回を切らないように) */
+    @Volatile private var attempt = 0
     @Volatile private var mediaSessionId = -1
     /** 曲を読み込ませた番号(古い曲の「終わった」を無視するため) */
     @Volatile private var loadedFor: Long = -1
@@ -62,6 +64,8 @@ object CastManager {
     @Volatile private var posMs = 0L
     @Volatile private var posAt = 0L
     @Volatile private var finishedSent = false
+    /** 受信アプリの番号(止めるときに伝える) */
+    @Volatile private var sessionId: String? = null
 
     // ---------------- 機器を探す ----------------
 
@@ -84,7 +88,10 @@ object CastManager {
         val l = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String?) {}
             override fun onDiscoveryStopped(serviceType: String?) {}
-            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) { AudioEngine.log("cast: discovery failed ($errorCode)") }
+            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                AudioEngine.log("cast: discovery failed ($errorCode)")
+                main.post { if (listener === this) listener = null } // 次に開いたとき、探し直せるように
+            }
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
             override fun onServiceFound(info: NsdServiceInfo) { main.post { resolveQueue.addLast(info); resolveNext() } }
             override fun onServiceLost(info: NsdServiceInfo) {
@@ -134,16 +141,26 @@ object CastManager {
         if (connected?.id == d.id || connecting != null) return
         disconnect()
         connecting = d
+        val no = ++attempt
         io.execute {
             try {
-                val ch = CastChannel(d.host, d.port, ::onMessage) { main.post { lost() } }
+                var self: CastChannel? = null
+                val ch = CastChannel(d.host, d.port, { ns, src, m -> self?.let { onMessage(it, ns, src, m) } }) { main.post { lost(self) } }
+                self = ch
                 channel = ch
+                ch.start()
+                // つないでいる間にやめられた: 残さずに閉じる
+                if (connecting !== d || attempt != no) {
+                    if (channel === ch) channel = null
+                    ch.close()
+                    return@execute
+                }
                 ch.send(CastChannel.NS_CONNECTION, CastChannel.RECEIVER, JSONObject().put("type", "CONNECT"))
                 ch.send(CastChannel.NS_RECEIVER, CastChannel.RECEIVER, JSONObject().put("type", "LAUNCH").put("appId", APP_ID).put("requestId", reqId.getAndIncrement()))
                 startHeartbeat()
                 // 受信アプリが起動して RECEIVER_STATUS が届いたら、connected になる(onMessage)
                 main.postDelayed({
-                    if (connecting === d && connected == null) {
+                    if (connecting === d && attempt == no && connected == null) {
                         AudioEngine.log("cast: launch timed out")
                         disconnect()
                         onError?.invoke("timeout")
@@ -151,7 +168,11 @@ object CastManager {
                 }, 15_000)
             } catch (e: Exception) {
                 AudioEngine.log("cast: connect failed: ${e.javaClass.simpleName}: ${e.message}")
-                main.post { connecting = null; onError?.invoke("connect") }
+                main.post {
+                    if (connecting !== d || attempt != no) return@post
+                    disconnect()
+                    onError?.invoke("connect")
+                }
             }
         }
     }
@@ -162,6 +183,8 @@ object CastManager {
         val t = transportId
         channel = null
         transportId = null
+        val sid = sessionId
+        sessionId = null
         mediaSessionId = -1
         loadedFor = -1
         playing = false
@@ -172,7 +195,7 @@ object CastManager {
         CastServer.stopServer()
         if (ch != null) io.execute {
             runCatching {
-                if (t != null) ch.send(CastChannel.NS_RECEIVER, CastChannel.RECEIVER, JSONObject().put("type", "STOP").put("requestId", reqId.getAndIncrement()))
+                if (t != null) ch.send(CastChannel.NS_RECEIVER, CastChannel.RECEIVER, JSONObject().put("type", "STOP").put("requestId", reqId.getAndIncrement()).also { if (sid != null) it.put("sessionId", sid) })
                 ch.send(CastChannel.NS_CONNECTION, CastChannel.RECEIVER, JSONObject().put("type", "CLOSE"))
             }
             ch.close()
@@ -180,15 +203,23 @@ object CastManager {
         if (was) onConnectionChanged?.invoke(false)
     }
 
-    private fun lost() {
+    /** 接続が切れた。from は切れた接続(前の接続の遅れた知らせなら、今の接続には触らない) */
+    private fun lost(from: CastChannel? = null) {
         if (channel == null && connected == null) return
+        if (from != null && from !== channel) return
         AudioEngine.log("cast: connection lost")
         val was = connected != null
+        channel?.let { c -> io.execute { c.close() } }
         channel = null
         transportId = null
+        sessionId = null
+        mediaSessionId = -1
+        loadedFor = -1
         connected = null
         connecting = null
         playing = false
+        // 曲の公開もやめる(そのままだと、しばらく同じネットワークから読めてしまう)
+        CastServer.stopServer()
         if (was) onConnectionChanged?.invoke(false)
     }
 
@@ -216,8 +247,9 @@ object CastManager {
 
     // ---------------- 受け取ったメッセージ ----------------
 
-    private fun onMessage(ns: String, source: String, m: JSONObject) {
-        val ch = channel ?: return
+    private fun onMessage(ch: CastChannel, ns: String, source: String, m: JSONObject) {
+        // (前の接続に遅れて届いたものは見ない)
+        if (ch !== channel) return
         when (ns) {
             CastChannel.NS_HEARTBEAT -> if (m.optString("type") == "PING") {
                 runCatching { ch.send(CastChannel.NS_HEARTBEAT, source, JSONObject().put("type", "PONG")) }
@@ -229,16 +261,17 @@ object CastManager {
                 val app = (0 until apps.length()).map { apps.getJSONObject(it) }.firstOrNull { it.optString("appId") == APP_ID }
                 if (app == null) {
                     // ほかの送り手が別の受信アプリを起動した: こちらの接続は終わり
-                    if (transportId != null) main.post { lost() }
+                    if (transportId != null) main.post { lost(ch) }
                     return
                 }
                 val t = app.optString("transportId")
                 if (t.isNotEmpty() && t != transportId) {
                     transportId = t
+                    sessionId = app.optString("sessionId").ifEmpty { null }
                     runCatching { ch.send(CastChannel.NS_CONNECTION, t, JSONObject().put("type", "CONNECT")) }
                     main.post {
                         val d = connecting
-                        if (d != null) {
+                        if (d != null && channel === ch) {
                             connected = d
                             connecting = null
                             AudioEngine.log("cast: connected to ${d.name} (${d.model})")
@@ -298,6 +331,11 @@ object CastManager {
             } catch (e: Exception) {
                 AudioEngine.log("cast: publish failed: ${e.javaClass.simpleName}: ${e.message}")
                 main.post { onError?.invoke("publish") }
+                return@execute
+            }
+            // 用意している間に切断された: 曲を公開したままにしない
+            if (connected !== d) {
+                if (connected == null) CastServer.stopServer()
                 return@execute
             }
             val meta = JSONObject().put("metadataType", 3).put("title", item.title).put("artist", item.artist).put("albumName", item.album)

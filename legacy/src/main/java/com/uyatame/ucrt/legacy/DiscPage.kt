@@ -57,7 +57,10 @@ class DiscPage(act: LegacyActivity) : Page(act) {
     override val mask = Bus.DISC or Bus.RIP or Bus.PLAYER or Bus.SETTINGS
 
     /** 曲ごとの状態の表示(取り込み中に、そこだけ書き換える) */
-    private class TrackViews(val status: TextView, val bar: ProgressBarView, val row: View, val title: TextView, val check: CheckView)
+    private class TrackViews(val status: TextView, val bar: ProgressBarView, val row: View, val title: TextView, val check: CheckView) {
+        /** 今の見た目(再生中か)。変わったときだけ背景を替える(押したときの波紋を途中で消さない) */
+        var playing: Boolean? = null
+    }
     private val trackViews = HashMap<Int, TrackViews>()
     private var chooser: Chooser? = null
     private var sig = ""
@@ -93,6 +96,8 @@ class DiscPage(act: LegacyActivity) : Page(act) {
         chooser = null
     }
 
+    override fun onBottomInset(px: Int) { scroll.clipToPadding = false; scroll.setPadding(0, 0, 0, px) }
+
     override fun scrollState(): IntArray = intArrayOf(scroll.scrollY)
     override fun restoreScroll(p: IntArray?) { val y = p?.firstOrNull() ?: return; scroll.post { scroll.scrollTo(0, y) } }
 
@@ -105,6 +110,7 @@ class DiscPage(act: LegacyActivity) : Page(act) {
         head.add(text(act, S(R.string.disc), Type.HeadlineMedium), w = 0, weight = 1f)
         head.add(iconButton(act, Icons.Refresh, S(R.string.reload_disc), Pal.onSurfaceVariant) { Disc.refreshDisc() }.enabled(Disc.connected && !Disc.busy && !Disc.discBusy), w = 48, h = 48)
         head.add(iconButton(act, Icons.Eject, S(R.string.eject), Pal.onSurfaceVariant) { Disc.eject() }.enabled(Disc.connected && !Disc.busy), w = 48, h = 48)
+        if (com.uyatame.ucrt.legacy.ui.Glass.on) com.uyatame.ucrt.legacy.ui.Glass.header(head, edge = false)
         col.add(head, b = 8)
         val audio = Disc.audioTracks
         when {
@@ -177,17 +183,21 @@ class DiscPage(act: LegacyActivity) : Page(act) {
         btns.add(button(act, S(R.string.play), Btn.Tonal, Icons.PlayArrow) { Disc.playCd() }.enabled(!busy), w = 0, weight = 1f)
         c.add(btns, b = 14)
         // 音質・コピー・登録・編集・候補
+        // (1 行に入らない画面では、右のボタンを次の行へ送る)
+        val line = com.uyatame.ucrt.legacy.ui.Flow(act, spread = true)
+        line.add(com.uyatame.ucrt.legacy.ui.chipRow(act, listOf(
+            assist(SettingsPages.qualityLabel(), Icons.MusicNote, !busy) { qualityDialog() },
+            assist(S(R.string.copy_cd), Icons.Album, !busy && !Disc.discBusy) { Burn.startCopy(act) },
+        )), w = WRAP)
         val row = hbox(act)
-        row.add(assist(SettingsPages.qualityLabel(), Icons.MusicNote, !busy) { qualityDialog() }, w = WRAP, r = 8)
-        row.add(assist(S(R.string.copy_cd), Icons.Album, !busy && !Disc.discBusy) { Burn.startCopy(act) }, w = WRAP)
-        row.add(View(act), w = 0, weight = 1f, h = 1)
         if (Disc.meta != null && Disc.meta?.releaseId == null) {
             if (MbUpload.busy) row.add(ProgressBarView(act, -1f, 3), w = 24, r = 12)
             else row.add(iconButton(act, Icons.Upload, S(R.string.mb_upload), Pal.onSurfaceVariant) { MbUpload.disc(act) }.enabled(!busy && !Disc.metaSearching), w = 48, h = 48)
         }
         row.add(iconButton(act, Icons.Edit, S(R.string.edit_track_info), Pal.onSurfaceVariant) { editMeta() }.enabled(!busy), w = 48, h = 48)
         row.add(iconButton(act, Icons.Search, S(R.string.matches_and_search), Pal.onSurfaceVariant) { Disc.openChooser() }.enabled(!busy), w = 48, h = 48)
-        c.add(row)
+        line.add(row, w = WRAP)
+        c.add(line)
         if (p.outputDir == null) {
             val w = hbox(act)
             w.add(text(act, S(R.string.no_save_folder_set), Type.BodySmall, Pal.error, lines = 2), w = 0, weight = 1f)
@@ -200,12 +210,11 @@ class DiscPage(act: LegacyActivity) : Page(act) {
     /** 本家の AssistChip(枠つきの小さなボタン) */
     private fun assist(label: String, d: String, enabled: Boolean, onClick: () -> Unit): View {
         val b = hbox(act, Gravity.CENTER)
-        b.bgd(rounded(0, 8f, Pal.outline, 1f))
         b.setPadding(dp(8), 0, dp(16), 0)
         b.minimumHeight = dp(32)
         b.add(com.uyatame.ucrt.legacy.ui.icon(act, d, Pal.primary, 18), w = 18, h = 18, r = 8)
         b.add(text(act, label, Type.LabelLarge, Pal.onSurface), w = WRAP)
-        b.tap(8f) { onClick() }
+        b.tap(8f, rounded(0, 8f, Pal.outline, 1f)) { onClick() }
         b.enabled(enabled)
         return b
     }
@@ -255,8 +264,11 @@ class DiscPage(act: LegacyActivity) : Page(act) {
             v.status.visibility = if (!showBar && s.isNotEmpty()) View.VISIBLE else View.GONE
             v.status.text = s
             val playing = cur == "cd:$n"
-            v.row.bgd(rounded(if (playing) Pal.secondaryContainer else 0, 12f))
-            v.title.bold(playing)
+            if (v.playing != playing) {
+                v.playing = playing
+                v.row.bgd(com.uyatame.ucrt.legacy.ui.pressBg(if (playing) rounded(Pal.secondaryContainer, 12f) else null, 12f))
+                v.title.bold(playing)
+            }
         }
     }
 
@@ -315,11 +327,15 @@ class DiscPage(act: LegacyActivity) : Page(act) {
 
     private fun qualityDialog() {
         val d = UDialog(act).title(S(R.string.rip_quality))
-        val sc = ScrollView(act)
-        sc.addView(SettingsPages.qualityOptions(act))
-        d.view(sc)
+        // (ダイアログの中身は、もともとスクロールする)
+        val box = android.widget.FrameLayout(act)
+        fun fill() { box.removeAllViews(); box.addView(SettingsPages.qualityOptions(act)) }
+        fill()
+        d.view(box)
+        // 選んだら、印を付け直す
+        val unsub = Bus.on(Bus.SETTINGS) { fill() }
         d.close(S(R.string.close))
-        d.setOnDismissListener { sig = ""; refresh(0) }
+        d.setOnDismissListener { unsub(); sig = ""; refresh(0) }
         d.show()
     }
 

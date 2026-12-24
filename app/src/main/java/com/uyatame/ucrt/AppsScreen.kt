@@ -1,5 +1,9 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.glass.GlassLead
+import com.uyatame.ucrt.glass.GlassTopFrame
+import com.uyatame.ucrt.glass.topInset
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,12 +22,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,7 +52,7 @@ const val TAB_APPS = 5
 /** 「アプリ」タブ(UCRT をホーム画面として使うとき)のアプリ一覧。ランチャーに出るアプリを、名前順の格子で出す */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun AppsScreen() {
+fun AppsScreen(vm: MainViewModel, s: com.uyatame.ucrt.data.AppSettings) {
     val ctx = LocalContext.current
     // アプリの入れ替わりの番号(増えると、一覧を作り直す)
     var gen by remember { mutableStateOf(0) }
@@ -68,35 +71,52 @@ fun AppsScreen() {
         value = withContext(Dispatchers.IO) { HomeApps.list(ctx) }
     }
     var query by remember { mutableStateOf("") }
+    // ドックに入っているアプリ(長押しのメニューで、足す・外すを切り替える)
+    val dockNow by produceState<Set<android.content.ComponentName>>(emptySet(), apps, s.dockApps) {
+        value = withContext(Dispatchers.IO) { HomeDock.entries(ctx, s, apps.orEmpty()).map { it.component }.toSet() }
+    }
     val shown = remember(apps, query) {
         val q = query.trim().lowercase()
         apps?.filter { q.isEmpty() || it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q) }
     }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp)) {
-        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(
-                query, { query = it }, Modifier.weight(1f), singleLine = true,
-                label = { Text(S(R.string.apps_search)) },
-            )
-            // 端末の設定(ホーム画面にしたあとの、設定への入り口)
-            androidx.compose.material3.IconButton({
-                if (!HomeApps.openDeviceSettings(ctx)) android.widget.Toast.makeText(ctx, S(R.string.apps_cannot_open_settings), android.widget.Toast.LENGTH_SHORT).show()
-            }, Modifier.padding(start = 4.dp)) {
-                androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Settings, S(R.string.apps_device_settings))
+    GlassTopFrame({
+        Column(Modifier.padding(horizontal = 12.dp)) {
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                // サイドメニューのときの ☰(ほかの画面と同じく、ここからもメニューと設定へ行ける)
+                GlassLead { NavLeading() }
+                OutlinedTextField(
+                    query, { query = it }, Modifier.weight(1f).padding(horizontal = if (com.uyatame.ucrt.glass.LocalGlass.current.on) 8.dp else 0.dp), singleLine = true,
+                    label = { Text(S(R.string.apps_search)) },
+                )
+                // 端末の設定(ホーム画面にしたあとの、設定への入り口)
+                GlassLead {
+                com.uyatame.ucrt.fluent.IconButton({
+                    if (!HomeApps.openDeviceSettings(ctx)) android.widget.Toast.makeText(ctx, S(R.string.apps_cannot_open_settings), android.widget.Toast.LENGTH_SHORT).show()
+                }, Modifier.padding(start = 4.dp)) {
+                    com.uyatame.ucrt.fluent.Icon(AppIcons.Smartphone, S(R.string.apps_device_settings))
+                }
+                NavTrailing()
+                }
             }
         }
+    }) {
         if (shown == null) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(S(R.string.apps_loading)) }
+            EmptyArea(center = true) { Text(S(R.string.apps_loading)) }
         } else if (shown.isEmpty()) {
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text(S(R.string.apps_none)) }
+            EmptyArea(center = true) { Text(S(R.string.apps_none)) }
         } else {
             LazyVerticalGrid(
-                GridCells.Adaptive(76.dp), Modifier.fillMaxSize(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp + barInset()),
+                // 4 列の格子(幅の広い画面では、幅で決める)
+                if (isLandscape() || LocalTablet.current) GridCells.Adaptive(76.dp) else GridCells.Fixed(4), Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = topInset(), bottom = 16.dp + barInset()),
                 verticalArrangement = Arrangement.spacedBy(8.dp), horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(shown, key = { it.component.flattenToShortString() }) { e ->
-                    AppCell(e) { ok -> if (!ok) android.widget.Toast.makeText(ctx, S(R.string.apps_cannot_launch), android.widget.Toast.LENGTH_SHORT).show() }
+                    AppCell(e, inDock = e.component in dockNow, onDock = {
+                        val v = HomeDock.toggled(ctx, s, apps.orEmpty(), e)
+                        if (v == null) android.widget.Toast.makeText(ctx, S(R.string.dock_full), android.widget.Toast.LENGTH_SHORT).show()
+                        else vm.set(com.uyatame.ucrt.data.Keys.dockApps, v)
+                    }) { ok -> if (!ok) android.widget.Toast.makeText(ctx, S(R.string.apps_cannot_launch), android.widget.Toast.LENGTH_SHORT).show() }
                 }
             }
         }
@@ -106,7 +126,7 @@ fun AppsScreen() {
 /** 1 つのアプリ(アイコンと名前)。タップで起動、長押しでアプリの情報 */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun AppCell(e: HomeApps.Entry, onLaunched: (Boolean) -> Unit) {
+private fun AppCell(e: HomeApps.Entry, inDock: Boolean, onDock: () -> Unit, onLaunched: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     val px = with(androidx.compose.ui.platform.LocalDensity.current) { 52.dp.roundToPx() }
@@ -125,11 +145,12 @@ private fun AppCell(e: HomeApps.Entry, onLaunched: (Boolean) -> Unit) {
                 icon?.let { Image(it.asImageBitmap(), e.label, Modifier.size(52.dp)) }
             }
             Text(
-                e.label, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.labelSmall,
+                e.label, Modifier.padding(top = 4.dp), style = FluentTheme.typography.caption2,
                 maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
             )
         }
         DropdownMenu(menu, { menu = false }) {
+            DropdownMenuItem(text = { Text(if (inDock) S(R.string.dock_remove) else S(R.string.dock_add)) }, onClick = { menu = false; onDock() })
             DropdownMenuItem(text = { Text(S(R.string.apps_info)) }, onClick = { menu = false; HomeApps.openInfo(ctx, e) })
         }
     }

@@ -23,8 +23,10 @@ class ArtView(ctx: Context, var cornerDp: Float = 8f) : View(ctx) {
     private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
     private val shade = Paint(Paint.ANTI_ALIAS_FLAG)
     private val m = Matrix()
+    /** 枠全体(描くたびに作らない) */
+    private val full = RectF()
     private val r = RectF()
-    private var want: ArtRef? = null
+    @Volatile private var want: ArtRef? = null
     private var wantGen = -1
     /** 再生中の印(暗くして棒のアイコンを出す) */
     var playing = false
@@ -45,7 +47,8 @@ class ArtView(ctx: Context, var cornerDp: Float = 8f) : View(ctx) {
     override fun onMeasure(w: Int, h: Int) {
         if (square && MeasureSpec.getMode(w) == MeasureSpec.EXACTLY && MeasureSpec.getMode(h) != MeasureSpec.EXACTLY) {
             val s = MeasureSpec.getSize(w)
-            setMeasuredDimension(s, s)
+            // (高さの上限があれば守る)
+            setMeasuredDimension(s, if (MeasureSpec.getMode(h) == MeasureSpec.AT_MOST) minOf(s, MeasureSpec.getSize(h)) else s)
         } else super.onMeasure(w, h)
     }
 
@@ -68,7 +71,7 @@ class ArtView(ctx: Context, var cornerDp: Float = 8f) : View(ctx) {
         bmp = cached
         updateShader()
         invalidate()
-        Art.load(context, ref, size) { b ->
+        Art.load(context, ref, size, wanted = { want === ref }) { b ->
             if (want !== ref) return@load
             if (b != null) { bmp = b; updateShader(); invalidate() }
         }
@@ -84,8 +87,9 @@ class ArtView(ctx: Context, var cornerDp: Float = 8f) : View(ctx) {
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
         val rad = dpf(cornerDp)
-        val b = bmp
+        val b = bmp?.takeIf { !it.isRecycled && it.width > 0 }
         if (b == null) {
             bg.color = Pal.surfaceVariant
             // ジャケットが無いときは正方形(再生画面の縦長・横長の枠でも、真ん中の正方形に出す)
@@ -113,7 +117,8 @@ class ArtView(ctx: Context, var cornerDp: Float = 8f) : View(ctx) {
                 // 枠を塗らずにジャケットの形のまま(角を丸めて)出す
                 if (square) {
                     bg.color = Pal.surfaceVariant
-                    c.drawRoundRect(RectF(0f, 0f, w, h), rad, rad, bg)
+                    full.set(0f, 0f, w, h)
+                    c.drawRoundRect(full, rad, rad, bg)
                 }
             }
             m.setScale(sc, sc)

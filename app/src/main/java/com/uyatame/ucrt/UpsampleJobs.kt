@@ -66,7 +66,7 @@ object UpsampleJobs {
         val app = ctx.applicationContext
         Thread({
             for (u in uris) {
-                if (items.any { it.uri == u }) continue
+                if (items.toList().any { it.uri == u }) continue
                 val name = nameOf(app, u)
                 val info = runCatching {
                     val i = Converter(app).probe(u, name)
@@ -105,6 +105,16 @@ object UpsampleJobs {
 
     fun stop() { cancel = true }
 
+    /** 前面サービスを始められなかった: 変換は始まらないので、「変換中」の表示を元に戻す */
+    internal fun notStarted() {
+        cancel = true
+        main.post {
+            for (x in items) if (x.state == State.WAITING) x.state = State.CANCELLED
+            running = false
+            current = -1
+        }
+    }
+
     /** ConvertService のスレッドから: 並びを順に変換する */
     internal fun runAll(svc: ConvertService) {
         val s = spec ?: return
@@ -116,7 +126,7 @@ object UpsampleJobs {
             while (!cancel) {
                 // 曲そのものを 1 度の走査で取り出す(番号を求めてから items[idx] で取り出すと、そのあいだに待機中の曲を
                 // 消されたとき、範囲の外になって変換のスレッドが落ちる)。表示する番号は、画面のスレッドで求める
-                val it = items.firstOrNull { x -> x.state == State.WAITING && x !in tried } ?: break
+                val it = items.toList().firstOrNull { x -> x.state == State.WAITING && x !in tried } ?: break
                 tried.add(it)
                 main.post { current = items.indexOf(it) }
                 convertOne(svc, conv, it, s, tree)
@@ -169,7 +179,7 @@ object UpsampleJobs {
         } catch (e: Throwable) {
             runCatching { outDoc?.delete() }
             log("upsample: failed ${item.name}: ${e.javaClass.simpleName}: ${e.message}")
-            set(item) { it.state = State.FAILED; it.message = e.message ?: e.javaClass.simpleName }
+            set(item) { it.state = State.FAILED; it.message = errorText(e) }
         }
     }
 
@@ -177,9 +187,10 @@ object UpsampleJobs {
 
     /** 通知の文 */
     internal fun notifyText(): Pair<String, Int> {
-        val done = items.count { it.state == State.DONE }
-        val total = items.size
-        val cur = items.getOrNull(current)
+        val now = items.toList()
+        val done = now.count { it.state == State.DONE }
+        val total = now.size
+        val cur = now.getOrNull(current)
         val pct = ((cur?.progress ?: 0f) * 100).toInt()
         return S(R.string.up_notif_title, (done + 1).coerceAtMost(total), total) + (cur?.let { " · " + it.name } ?: "") to pct
     }
@@ -190,6 +201,7 @@ class ConvertService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var wake: PowerManager.WakeLock? = null
     @Volatile private var started = false
+    private var lastStartId = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -198,6 +210,7 @@ class ConvertService : Service() {
             UpsampleJobs.stop()
             return START_NOT_STICKY
         }
+        lastStartId = startId
         val n = build()
         val ok = runCatching {
             when {
@@ -207,7 +220,8 @@ class ConvertService : Service() {
             }
         }.isSuccess
         if (!ok) {
-            UpsampleJobs.stop()
+            // (もう変換のスレッドが動いているときは、そちらが終わりの始末をする)
+            if (started) UpsampleJobs.stop() else UpsampleJobs.notStarted()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -247,7 +261,9 @@ class ConvertService : Service() {
         wake = null
         @Suppress("DEPRECATION")
         runCatching { stopForeground(true) }
-        stopSelf()
+        // (終わった直後に、もう一度始められていることがある。その知らせが届いたら、また動き始められるように)
+        started = false
+        stopSelf(lastStartId)
     }
 
     /** Android 15 から: 前面サービスで処理できる時間(1 日 6 時間)を使い切ったら止める */

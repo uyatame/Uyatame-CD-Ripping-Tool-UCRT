@@ -27,7 +27,7 @@ object ListQueue {
 
     fun artistTracks(name: String): List<LibTrack> {
         val albums = app.lib.albums
-        val main = albums.filter { it.artist == name }.sortedByDescending { it.year }
+        val main = albums.filter { it.artist == name }.sortedWith(com.uyatame.ucrt.library.albumYearOrder(app.prefs.sp.getBoolean("albumYearAsc", false)))
         val guest = albums.filter { a -> a.artist != name && a.tracks.any { it.artist == name } }
         return main.flatMap { it.tracks } + guest.flatMap { a -> a.tracks.filter { it.artist == name } }
     }
@@ -70,7 +70,7 @@ object ListQueue {
                 val t = genreTracks(g)
                 if (t.isNotEmpty()) return Triple(Src(GENRE, g), g.ifEmpty { S(R.string.unknown_genre) }, t)
             }
-            YEAR -> for (y in after(albums.map { it.year }.distinct().sortedWith(compareBy<String> { it.isEmpty() }.thenByDescending { it }), src.key, back)) {
+            YEAR -> for (y in after(albums.map { it.year }.distinct().sortedWith(compareBy<String> { it.isEmpty() }.then(if (LegacyApp.app.prefs.sp.getBoolean("albumYearAsc", false)) compareBy { it } else compareByDescending { it })), src.key, back)) {
                 val t = albums.filter { it.year == y }.flatMap { it.tracks }
                 if (t.isNotEmpty()) return Triple(Src(YEAR, y), y.ifEmpty { S(R.string.unknown_year) }, t)
             }

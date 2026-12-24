@@ -29,11 +29,22 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /** USB DAC に送る形式 */
-internal class DacFormat(val rate: Int, val channels: Int, val subslot: Int, val bits: Int, val dsd: Boolean = false) {
+internal class DacFormat(
+    val rate: Int,
+    val channels: Int,
+    val subslot: Int,
+    val bits: Int,
+    val dsd: Boolean = false,
+    /** DoP(PCM の形で DSD を送る)か。DAC の中では DSD として鳴るので、PCM との切り替えはネイティブ DSD と同じに扱う */
+    val dop: Boolean = false,
+) {
     val frameBytes get() = channels * subslot
-    /** データが足りないときに埋める値(ネイティブ DSD は無音パターン 0x69) */
+    /** DAC の中で DSD として鳴るか(ネイティブ DSD・DoP) */
+    val dsdFamily: Boolean get() = dsd || dop
+    /** データが足りないときに埋める値(ネイティブ DSD は無音パターン 0x69。DoP は目印付きの無音を別に作る) */
     val fill: Byte get() = if (dsd) 0x69 else 0
-    fun same(o: DacFormat?) = o != null && o.rate == rate && o.channels == channels && o.subslot == subslot && o.bits == bits && o.dsd == dsd
+    fun same(o: DacFormat?) = o != null && o.rate == rate && o.channels == channels && o.subslot == subslot && o.bits == bits &&
+        o.dsd == dsd && o.dop == dop
 }
 
 /**
@@ -66,8 +77,8 @@ object UsbDac {
      * 取りこぼしが続いたために下げた、アップサンプリングの上限の周波数(この値未満にする)。
      * DAC ごとに覚え、別の DAC をつないだら使わない。アプリを起動し直すと元に戻る
      */
-    private var capRate = 0
-    private var capKey: String? = null
+    @Volatile private var capRate = 0
+    @Volatile private var capKey: String? = null
     /** 最後に準備したときの音源の周波数(下げられるか=アップサンプリングしているかの判断用) */
     @Volatile private var lastSrcRate = 0
 
@@ -80,16 +91,17 @@ object UsbDac {
     @Volatile var ignoreNoisyUntil = 0L
         private set
 
-    private var device: UsbDevice? = null
+    @Volatile private var device: UsbDevice? = null
     private var conn: UsbDeviceConnection? = null
-    private var info: UacInfo? = null
+    @Volatile private var info: UacInfo? = null
     private var claimed = ArrayList<UsbInterface>()
-    private var rates: List<Int> = emptyList()
+    @Volatile private var rates: List<Int> = emptyList()
     private var speed = 0
     /** 許可を求めた機器(受信のスレッドと再生のスレッドの両方から触るので、同時に使える集合にする) */
-    private val asked: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    // (ConcurrentHashMap.newKeySet は Android 7.0 からなので、Android 6.0 でも動く作り方にする)
+    private val asked: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<String, Boolean>())
 
-    private var format: DacFormat? = null
+    @Volatile private var format: DacFormat? = null
     private var curAlt: UacAlt? = null
     /** 再生のスレッドからも読むので @Volatile */
     @Volatile private var stream: StreamThread? = null
@@ -113,6 +125,33 @@ object UsbDac {
     @Volatile private var volumeRestored = false
     /** 再生を始めた直後の、音を出さない時刻(SystemClock.elapsedRealtime)。DAC が音量を初期値に戻してしまうことがあるので、送り直し終えるまで待つ */
     @Volatile private var startMuteUntil = 0L
+    /** 調査用(テスト版の設定): 転送を始めてから音を送り始めるまで、少なくともこれだけ無音を送る(ミリ秒。0 = いつもどおり) */
+    @Volatile var debugSettleMs = 0L
+    /**
+     * PCM と DSD(ネイティブ DSD・DoP)をまたいで切り替えたとき、音を送り始めるまでに無音(DSD は無音パターン)を送る時間の標準(ミリ秒)。
+     * DAC ごとに変えたいときは settleByDac に入れる(設定の「DSD と PCM の切り替えの待ち時間」)
+     */
+    private const val FAMILY_SETTLE_MS = DacSwitch.DEFAULT_SETTLE_MS
+    /** DAC ごとの切り替えの待ち時間(キーは "vid:pid"。無ければ標準) */
+    @Volatile var settleByDac: Map<String, Long> = emptyMap()
+    /** 前の転送が DSD の仲間(ネイティブ DSD・DoP)だったか(null = DAC を開いてからまだ転送していない) */
+    @Volatile private var lastWasDsd: Boolean? = null
+    /** 前の転送が DoP だったか(ログ用) */
+    @Volatile private var lastWasDop = false
+
+    /** 今の DAC の切り替えの待ち時間(ミリ秒)と、DAC ごとに設定した値か */
+    private fun familySettle(): Pair<Long, Boolean> {
+        val k = devKey()
+        val v = if (k != null) settleByDac[k] else null
+        return (v ?: FAMILY_SETTLE_MS) to (v != null)
+    }
+
+    /** 設定の画面用: 使っている(最後に使った)DAC の "vid:pid"(まだ開いていなければ null) */
+    fun dacKey(): String? = devKey() ?: lastKey
+    @Volatile private var lastKey: String? = null
+    /** 設定の画面用: 使っている(最後に使った)DAC の名前 */
+    fun dacName(): String? = deviceName() ?: lastName
+    @Volatile private var lastName: String? = null
 
     /** 今、音を出さずにおくべきか(保存してある音量をまだ受け取っていない・再生を始めた直後) */
     fun muted(): Boolean = !volumeRestored || SystemClock.elapsedRealtime() < startMuteUntil
@@ -128,7 +167,7 @@ object UsbDac {
     /** USB DAC がつながった時刻(SystemClock.elapsedRealtime。つないだ直後は Android の準備が終わるまで待ってから確保する) */
     @Volatile private var attachedAt = 0L
     /** 取りこぼしが続いたために、開き直したことのある DAC(1 回だけ開き直す) */
-    private var reopenedKey: String? = null
+    @Volatile private var reopenedKey: String? = null
 
     fun init(ctx: Context) {
         if (inited) return
@@ -249,6 +288,41 @@ object UsbDac {
         runCatching { volExec.execute { synchronized(lock) { applyVolume() } } }
     }
 
+    /** 初めてつなぐ DAC の音量(いきなり大きな音で鳴らさないように) */
+    const val FIRST_DAC_VOLUME = 10
+
+    /** 最後に開いた DAC(閉じている間に音量キーで変えた音量も、この DAC の音量として覚える) */
+    @Volatile private var lastDacKey: String? = null
+
+    private fun dacKey(d: UsbDevice) = "vol_%04x_%04x".format(d.vendorId, d.productId)
+
+    private fun volumePrefs() = if (inited) app.getSharedPreferences("usb_dac_volume", Context.MODE_PRIVATE) else null
+
+    /**
+     * DAC ごとに覚えている音量にする。初めての DAC は FIRST_DAC_VOLUME から始める
+     * (前の DAC の音量のまま鳴らすと、感度の高い DAC ・イヤホンでいきなり大きな音になるため)。設定にも保存する
+     */
+    private fun pickVolumeFor(dev: UsbDevice) {
+        val p = volumePrefs() ?: return
+        val k = dacKey(dev)
+        lastDacKey = k
+        val v = (if (p.contains(k)) p.getInt(k, FIRST_DAC_VOLUME) else FIRST_DAC_VOLUME.also {
+            p.edit().putInt(k, it).apply()
+            AudioEngine.log("usb dac: first connection, volume set to $it")
+        }).coerceIn(0, 100)
+        if (v == volumePercent && volumeRestored) return
+        volumePercent = v
+        volumeRestored = true
+        AudioEngine.onUsbVolume?.invoke(v)
+    }
+
+    /** 使っている(最後に開いた) DAC の音量として覚える(画面や音量キーで変えたとき) */
+    fun rememberVolume(percent: Int) {
+        if (percent < 0) return
+        val k = lastDacKey ?: device?.let { dacKey(it) } ?: return
+        runCatching { volumePrefs()?.edit()?.putInt(k, percent.coerceIn(0, 100))?.apply() }
+    }
+
     /** 今の音量(自動のときは実際に使っている値) */
     fun volume(): Int = if (volumePercent < 0) (if (hwVolume) 50 else 100) else volumePercent
 
@@ -283,9 +357,13 @@ object UsbDac {
      * PCM 用に準備する。使えなければ null(呼び出し側は通常の出力に切り替える)。exact なら周波数の変換もソフトウェア音量も使わない(DoP 用)。
      * darMaxRate が 0 より大きければ(DAR の PCM アップサンプリング)、その周波数までで DAC が対応するいちばん高い整数倍に上げる。
      */
-    internal fun prepare(srcRate: Int, srcCh: Int, srcBits: Int, exact: Boolean = false, darMaxRate: Int = 0): DacFormat? {
+    /**
+     * processed: 送る前に音を計算する(イコライザー・ReplayGain・ソフトウェアの音量)。そのときは、音源のビット数に合わせず、
+     * DAC が対応するいちばん細かい形式で送る(16 bit の音源でも、計算で細かくなった音を 16 bit へ丸め直さないように)
+     */
+    internal fun prepare(srcRate: Int, srcCh: Int, srcBits: Int, exact: Boolean = false, darMaxRate: Int = 0, processed: Boolean = false): DacFormat? {
         noGainNow = exact
-        return synchronized(lock) { prepareLocked(srcRate, srcCh, srcBits, exact, darMaxRate) }
+        return synchronized(lock) { prepareLocked(srcRate, srcCh, srcBits, exact, darMaxRate, processed) }
     }
 
     /** ネイティブ DSD 用に準備する。DAC が対応していなければ null。softGain: 送る前に音量を掛けている(DAR の DSD 変換) */
@@ -312,7 +390,7 @@ object UsbDac {
             }
             val fmt = DacFormat(rate, alt.channels, alt.subslot, alt.subslot * 8, dsd = true)
             if (!fmt.same(format) || curAlt !== alt || stream?.isAlive != true) {
-                stopStream()
+                stopStream(fmt)
                 if (!startStream(alt, fmt)) return@synchronized null
             }
             format
@@ -397,7 +475,7 @@ object UsbDac {
         }
     }
 
-    private fun prepareLocked(srcRate: Int, srcCh: Int, srcBits: Int, exact: Boolean, darMaxRate: Int): DacFormat? {
+    private fun prepareLocked(srcRate: Int, srcCh: Int, srcBits: Int, exact: Boolean, darMaxRate: Int, processed: Boolean = false): DacFormat? {
         if (!ensureOpen()) return null
         val inf = info ?: return null
         lastSrcRate = srcRate
@@ -424,8 +502,8 @@ object UsbDac {
             val cands = chOk.filter { supports(it, r) }
             if (cands.isNotEmpty()) {
                 rate = r
-                // アップサンプリングするときは計算で細かい値が出るので、いちばん細かいビット数で送る
-                alt = (if (mul > 1) null else cands.filter { it.bits >= wantBits }.minByOrNull { it.subslot * 100 + it.bits })
+                // アップサンプリング・イコライザーなどで計算するときは細かい値が出るので、いちばん細かいビット数で送る
+                alt = (if (mul > 1 || (processed && !exact)) null else cands.filter { it.bits >= wantBits }.minByOrNull { it.subslot * 100 + it.bits })
                     ?: cands.maxByOrNull { it.bits * 10 + it.subslot }
                 break
             }
@@ -442,9 +520,10 @@ object UsbDac {
             AudioEngine.log("usb dac: no ${wantBits}bit format for exact output")
             return null
         }
-        val fmt = DacFormat(rate, alt.channels, alt.subslot, alt.bits)
+        // exact は DoP のときだけ使う(DAC の中では DSD として鳴るので、PCM との切り替えで待つ)
+        val fmt = DacFormat(rate, alt.channels, alt.subslot, alt.bits, dop = exact)
         if (!fmt.same(format) || curAlt !== alt || stream?.isAlive != true) {
-            stopStream()
+            stopStream(fmt)
             if (!startStream(alt, fmt)) {
                 close(reattach = true)
                 return null
@@ -543,6 +622,7 @@ object UsbDac {
         }
         conn = c
         device = dev
+        pickVolumeFor(dev)
         val raw = c.rawDescriptors
         val inf = raw?.let { UacDescriptors.parse(it) }
         if (inf == null) {
@@ -773,7 +853,25 @@ object UsbDac {
                 synchronized(lock) { if (conn != null) applyVolume() }
             }
         }
-        val st = StreamThread(c.fileDescriptor, alt, fmt, speed)
+        // PCM と DSD(ネイティブ DSD・DoP)をまたいで切り替えたときは、DAC が中の回路を切り替え終えるまで長めに無音を送る
+        // (送り始めが早いと、DAC がまだ前の形式のつもりで受け取って、数秒間ザーッという雑音になることがある)。
+        // DoP も DAC の中では DSD なので仲間に入れる(以前は DoP を PCM と同じに見ていて、PCM → DoP では待っていなかった)。
+        // DAC を開いたばかりで前が分からないときは、それまで Android が PCM で使っていたとみなし、DSD の仲間を送るときだけ待つ
+        val prev = lastWasDsd
+        val prevDop = lastWasDop
+        val (settle, custom) = familySettle()
+        val wait = DacSwitch.settleMs(prev, fmt.dsdFamily, settle)
+        lastWasDsd = fmt.dsdFamily
+        lastWasDop = fmt.dop
+        lastKey = devKey()
+        deviceName()?.let { lastName = it }
+        val st = StreamThread(c.fileDescriptor, alt, fmt, speed, wait)
+        if (wait > 0 || (prev != null && prevDop != fmt.dop)) {
+            AudioEngine.log(
+                "usb dac: switching ${DacSwitch.familyName(prev, prevDop)} -> ${DacSwitch.familyName(fmt.dsdFamily, fmt.dop)}, " +
+                    "settle ${wait}ms (${if (custom) "set for this DAC" else "default"}, DAC ${devKey() ?: "?"})",
+            )
+        }
         stream = st
         format = fmt
         curAlt = alt
@@ -783,13 +881,15 @@ object UsbDac {
         return true
     }
 
-    private fun stopStream() {
+    private fun stopStream(next: DacFormat? = null) {
         UsbStabilizer.stop()
         stream?.let {
             // いきなり止めると DAC から雑音が出ることがあるので、少しのあいだ無音を送ってから止める
+            // (PCM と DSD をまたいで切り替えるときは、DAC が黙りきるまで長めに)
             if (it.isAlive) {
                 it.silenceOnly = true
-                runCatching { Thread.sleep(80) }
+                val cross = next != null && next.dsdFamily != it.fmt.dsdFamily
+                runCatching { Thread.sleep(if (cross) 250 else 80) }
             }
             it.halt()
             runCatching { it.join(1500) }
@@ -857,6 +957,8 @@ object UsbDac {
         // 音切れ対策の無音を、Android の経路から確実に下ろしてから止める(返すとき)
         if (reattach && c != null && Looper.myLooper() != Looper.getMainLooper()) UsbStabilizer.stopAndAwait()
         stopStream()
+        // (手放したあとは DAC の状態が分からないので、次の転送は切り替えとみなさない)
+        lastWasDsd = null
         if (c != null) {
             suppressNoisy()
             val fd = c.fileDescriptor
@@ -971,6 +1073,11 @@ object UsbDac {
 
         fun level(): Int = synchronized(lk) { count / frameBytes }
 
+        /** 次に取り出すデータの rel バイト目(取り出せるフレームが無い・止めているときは -1)。DoP の目印を見るため */
+        fun peekByte(rel: Int): Int = synchronized(lk) {
+            if (paused || count < frameBytes || rel !in 0 until count) -1 else buf[(r + rel) % buf.size].toInt() and 0xFF
+        }
+
         fun reset(): Long = synchronized(lk) {
             r = 0; w = 0; count = 0; played = 0L
             epoch++
@@ -1029,7 +1136,7 @@ object UsbDac {
     /** 速さの報告の桁を探す順(毎回配列を作らないように) */
     private val FB_SHIFTS = intArrayOf(0, -1, 1, -2, 2, -3, 3, -4, 4)
 
-    private class StreamThread(val fd: Int, val alt: UacAlt, val fmt: DacFormat, speed: Int) : Thread("usb-dac") {
+    private class StreamThread(val fd: Int, val alt: UacAlt, val fmt: DacFormat, speed: Int, val settleMs: Long = 0L) : Thread("usb-dac") {
         /** 何本目の転送か(切り替えの前後を記録で見分けるため) */
         val id = nextStreamId.incrementAndGet()
         init { name = "usb-dac-$id" }
@@ -1050,6 +1157,15 @@ object UsbDac {
         /** 1 バス周期あたりの公称フレーム数(16.16 固定小数) */
         private val freqn: Long = ((fmt.rate.toLong() shl 16) + busRate / 2) / busRate
         @Volatile private var freqm: Long = freqn
+        /**
+         * 速さの報告をならした値(16.24 固定小数)。DAC の報告は 1 回ごとに細かく揺れることがあり、そのまま使うと
+         * パケットの大きさが不規則に変わる(送る量の揺れ = ジッターの元)。4ms ごとの報告を 1/4 ずつ追いかけて(時定数 約 16ms)なめらかにする。
+         * 周波数の切り替え直後など大きく変わったときは、すぐに合わせる
+         */
+        private var freqFine: Long = freqn shl 8
+        /** 記録用: この区間に受けた報告の最小・最大(揺れの大きさを見る) */
+        private var fbMin = Long.MAX_VALUE
+        private var fbMax = Long.MIN_VALUE
         private var freqShift = Int.MIN_VALUE
         private var fbCount = 0
         private var fbRejected = 0
@@ -1099,6 +1215,7 @@ object UsbDac {
         private val startedAt = SystemClock.elapsedRealtime()
         /** DAC から正しい速度の報告を受け取った回数 */
         @Volatile private var fbAccepted = 0
+        private var firstAudioLogged = false
         /** 止める前に無音だけを送る(切り替え時の雑音を防ぐ) */
         @Volatile var silenceOnly = false
 
@@ -1106,7 +1223,7 @@ object UsbDac {
         private fun warmedUp(): Boolean {
             if (silenceOnly) return false
             val t = SystemClock.elapsedRealtime() - startedAt
-            if (t < 150) return false
+            if (t < 150 || t < debugSettleMs || t < settleMs) return false
             val needFb = alt.syncType == 1 && alt.epFb >= 0
             // 速度の報告が正しい値になるまで待つ(最大 1 秒)
             return !needFb || fbAccepted >= 4 || t > 1000
@@ -1124,11 +1241,66 @@ object UsbDac {
             // 保存してある音量をまだ受け取っていない・再生を始めた直後(DAC の音量が整うまで)は、無音を送る(聴覚の保護)。
             // リングからは取り出さない(音は捨てずに、整ってから頭から鳴らす。書き込む側で 0 にすると、
             // その間に書いた約 1 秒分のリングが無音で埋まり、鳴り出すまで数秒遅れていたため)
+            if (fmt.dop) {
+                fillDop(u, total)
+                u.prepare(lengths)
+                return
+            }
             val got = if (warmedUp() && !muted()) ring.read(u.buf, 0L, total) else 0
+            // (記録: 始めてから初めて音を送った時刻。切り替えのときの雑音を調べるため)
+            if (got > 0 && !firstAudioLogged) {
+                firstAudioLogged = true
+                AudioEngine.log("usb dac: stream #$id first audio at ${SystemClock.elapsedRealtime() - startedAt}ms (feedback accepted $fbAccepted, rejected $fbRejected, settle ${maxOf(debugSettleMs, settleMs)}ms)")
+            }
             if (got < total) u.buf.setMemory(got.toLong(), (total - got).toLong(), fmt.fill)
             u.dataFrames = got / fmt.frameBytes
             u.epoch = ring.epoch
             u.prepare(lengths)
+        }
+
+        /** DoP で最後に送った目印(無音と音の境目でも、目印が交互に続くように) */
+        private var dopLast = DacSwitch.DOP_MARK_B
+        private var dopTmp = ByteArray(0)
+        private var dopFixes = 0
+
+        /**
+         * DoP の転送を埋める。足りない分は 0 ではなく DoP の無音(目印付き)で埋める。
+         * 0 で埋めると、DAC が DoP の目印を見失って PCM に戻り、音が来たときにまた DSD へ切り替えることになり、
+         * 待ち時間が効かず(待っている間 DAC は PCM のまま)、切り替えの雑音やプチッという音が出るため
+         */
+        private fun fillDop(u: IsoUrb, total: Int) {
+            val fb = fmt.frameBytes
+            val markAt = fmt.subslot - 1
+            var pos = 0
+            var got = 0
+            if (warmedUp() && !muted()) {
+                // 次の音の目印が、前に送った目印と同じなら(並びがとぎれる)、無音を 1 フレームはさんで合わせる
+                val first = ring.peekByte(markAt)
+                if (first >= 0 && DacSwitch.isMark(first) && first == dopLast && total >= 2 * fb) {
+                    if (dopTmp.size < fb) dopTmp = ByteArray(fb)
+                    dopLast = DacSwitch.writeDopSilence(dopTmp, 0, 1, fmt.channels, fmt.subslot, dopLast)
+                    u.buf.write(0L, dopTmp, 0, fb)
+                    pos = fb
+                    if (++dopFixes == 1 || dopFixes % 100 == 0) AudioEngine.log("usb dac: DoP marker realigned (x$dopFixes)")
+                }
+                got = ring.read(u.buf, pos.toLong(), total - pos)
+                if (got > 0) {
+                    val m = u.buf.getByte((pos + got - fb + markAt).toLong()).toInt() and 0xFF
+                    if (DacSwitch.isMark(m)) dopLast = m
+                    if (!firstAudioLogged) {
+                        firstAudioLogged = true
+                        AudioEngine.log("usb dac: stream #$id first DoP audio at ${SystemClock.elapsedRealtime() - startedAt}ms (feedback accepted $fbAccepted, rejected $fbRejected, settle ${maxOf(debugSettleMs, settleMs)}ms)")
+                    }
+                }
+            }
+            val rest = total - pos - got
+            if (rest > 0) {
+                if (dopTmp.size < rest) dopTmp = ByteArray(rest)
+                dopLast = DacSwitch.writeDopSilence(dopTmp, 0, rest / fb, fmt.channels, fmt.subslot, dopLast)
+                u.buf.write((pos + got).toLong(), dopTmp, 0, rest / fb * fb)
+            }
+            u.dataFrames = got / fb
+            u.epoch = ring.epoch
         }
 
         private fun submit(u: IsoUrb): Boolean {
@@ -1182,8 +1354,32 @@ object UsbDac {
                 freqShift = shiftUsed
                 AudioEngine.log("usb dac: feedback ${"%.4f".format(picked / 65536.0)} frames/interval (shift $shiftUsed, nominal ${"%.4f".format(freqn / 65536.0)})")
             }
-            freqm = picked
+            // (記録: 正しい速さの報告を初めて受けた時刻と、その後に値が大きく変わったとき)
+            if (fbAccepted == 0) {
+                AudioEngine.log("usb dac: stream #$id first feedback ${"%.4f".format(picked / 65536.0)} at ${SystemClock.elapsedRealtime() - startedAt}ms")
+            } else if (kotlin.math.abs(picked - freqm) > freqn / 200 && fbAccepted < 2000) {
+                AudioEngine.log("usb dac: stream #$id feedback ${"%.4f".format(freqm / 65536.0)} -> ${"%.4f".format(picked / 65536.0)} at ${SystemClock.elapsedRealtime() - startedAt}ms")
+            }
+            if (picked < fbMin) fbMin = picked
+            if (picked > fbMax) fbMax = picked
+            freqm = smoothFeedback(picked)
             fbAccepted++
+        }
+
+        /** 報告をならす(最初と、0.5% を超えて変わったときはそのまま使う) */
+        private fun smoothFeedback(picked: Long): Long {
+            val target = picked shl 8
+            freqFine = if (fbAccepted == 0 || kotlin.math.abs(picked - freqm) > freqn / 200) target
+            else freqFine + ((target - freqFine) shr 2)
+            return (freqFine + 128) shr 8
+        }
+
+        /** 記録用: この区間の報告の揺れ(ppm)。報告が無ければ空 */
+        private fun takeFbJitter(): String {
+            if (fbMin > fbMax) return ""
+            val ppm = (fbMax - fbMin) * 1_000_000 / freqn
+            fbMin = Long.MAX_VALUE; fbMax = Long.MIN_VALUE
+            return " fbjitter=${ppm}ppm"
         }
 
         override fun run() {
@@ -1265,6 +1461,9 @@ object UsbDac {
             var missBad = 0
             var missReported = false
             var kicked = false
+            val waiter = Usbfs.CompletionWaiter(fd)
+            var spurious = 0
+            AudioEngine.log("usb dac: waiting for transfers with ${if (waiter.usable) "poll" else "a 2ms timer"}")
             while (urbs.any { it.inFlight }) {
                 val r = Usbfs.ioctl(fd, Usbfs.REAPURBNDELAY, ptr)
                 val now = SystemClock.elapsedRealtime()
@@ -1281,13 +1480,20 @@ object UsbDac {
                             lastReap = now
                             lastOutReap = now
                         }
-                        // URB は 12 個(約 48ms 分)送ってあるので、2ms ごとに見れば十分(1ms ごとだと、待つだけで CPU が休めない)
-                        Thread.sleep(2)
+                        // 次の転送が終わるまで眠って待つ(poll)。使えない端末では 2ms ごとに見に行く
+                        // (URB は 12 個(約 48ms 分)送ってあるので、2ms ごとでも間に合う。1ms ごとだと、待つだけで CPU が休めない)
+                        when (waiter.await(20)) {
+                            null -> Thread.sleep(2)
+                            // 知らせがあったのに受け取れないことが続いたら(機器が外れかけているときなど)、空回りしないよう少し休む
+                            true -> if (++spurious >= 4) { spurious = 0; Thread.sleep(2) }
+                            false -> spurious = 0
+                        }
                         continue
                     }
                     AudioEngine.log("usb dac: reap failed errno=$e")
                     break
                 }
+                spurious = 0
                 if (now - lastReap > stMaxGap) stMaxGap = now - lastReap
                 lastReap = now
                 val u = urbAt(reapedAddress(ptr))
@@ -1362,7 +1568,7 @@ object UsbDac {
                 if (span >= (if (now - t0 < 10_000) 2000 else 10_000)) {
                     AudioEngine.log(
                         "usb dac: stat ${span}ms urbs=$stUrbs packets/s=${stPackets * 1000 / span} frames/s=${stFrames * 1000 / span} " +
-                            "data/s=${stData * 1000 / span} underrun=$stShortPk fb=$stFb fbval=${"%.4f".format(freqm / 65536.0)} " +
+                            "data/s=${stData * 1000 / span} underrun=$stShortPk fb=$stFb fbval=${"%.4f".format(freqm / 65536.0)}${takeFbJitter()} " +
                             "ring=${ring.level()} paused=${ring.paused} stalls=$stalls err=$stErr short=$stShortTx gap=${stMaxGap}ms audible=$stAudible vol=${volume()}${if (hwVolume) "(usb)" else "(soft)"}",
                     )
                     lastStat = now
@@ -1378,13 +1584,17 @@ object UsbDac {
         private fun drain() {
             for (u in urbs) if (u.inFlight) runCatching { Usbfs.ioctl(fd, Usbfs.DISCARDURB, u.urb) }
             val ptr = Memory(Usbfs.PS.toLong())
-            var guard = 0
             var reaped = 0
             var foreign = 0
-            while (urbs.any { it.inFlight } && guard++ < 64) {
-                if (Usbfs.ioctl(fd, Usbfs.REAPURB, ptr) < 0) {
-                    if (Usbfs.errno() == 4) continue // EINTR: やり直す
-                    break
+            // 待ち続ける版(REAPURB)は、返ってこないものがあるとここで固まるので、待たない版で 1 秒まで回収する
+            val until = System.nanoTime() + 1_000_000_000L
+            while (urbs.any { it.inFlight } && System.nanoTime() < until) {
+                if (Usbfs.ioctl(fd, Usbfs.REAPURBNDELAY, ptr) < 0) {
+                    val e = Usbfs.errno()
+                    if (e == 4) continue // EINTR: やり直す
+                    if (e != 11) break // EAGAIN(まだ返っていない)のほかは、機器が外れたなど
+                    try { Thread.sleep(2) } catch (_: InterruptedException) { }
+                    continue
                 }
                 val x = urbAt(reapedAddress(ptr))
                 if (x != null) { x.inFlight = false; reaped++ } else foreign++

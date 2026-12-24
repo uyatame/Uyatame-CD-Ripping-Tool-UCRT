@@ -35,19 +35,34 @@ class SftpFs(private val src: NetSource, private val onHostKey: (String) -> Unit
             }
             override fun findExistingAlgorithms(hostname: String, port: Int): List<String> = emptyList()
         })
-        c.connectTimeout = 15000
-        c.timeout = 30000
-        c.connect(src.host, src.effectivePort)
-        c.authPassword(src.user, src.password)
-        ssh = c
-        val s = c.newSFTPClient()
-        sftp = s
-        return s
+        try {
+            c.connectTimeout = 15000
+            c.timeout = 30000
+            c.connect(src.host, src.effectivePort)
+            c.authPassword(src.user, src.password)
+            ssh = c
+            val s = c.newSFTPClient()
+            sftp = s
+            return s
+        } catch (t: Throwable) {
+            runCatching { c.disconnect() }
+            closeQuietly()
+            throw t
+        }
     }
 
+    @Synchronized
     private fun closeQuietly() {
         runCatching { sftp?.close() }; runCatching { ssh?.disconnect() }
         sftp = null; ssh = null
+    }
+
+    /** 失敗したとき。サーバーが断っただけなら接続は残し、それ以外はつなぎ直せるように閉じる */
+    private fun failed(e: IOException): IOException {
+        val c = (e as? net.schmizz.sshj.sftp.SFTPException)?.statusCode?.name
+        if (c in REFUSED) return NetRefused(e.message, e)
+        closeQuietly()
+        return e
     }
 
     override fun list(path: String): List<NetEntry> {
@@ -55,11 +70,11 @@ class SftpFs(private val src: NetSource, private val onHostKey: (String) -> Unit
         val dir = NetPaths.norm(path)
         return try {
             s.ls(full(dir)).filter { it.name != "." && it.name != ".." }.map {
-                val isDir = it.attributes.type == FileMode.Type.DIRECTORY ||
-                    (it.attributes.type == FileMode.Type.SYMLINK && runCatching { s.stat(it.path).type == FileMode.Type.DIRECTORY }.getOrDefault(false))
-                NetEntry(NetPaths.join(dir, it.name), it.name, isDir, it.attributes.size, it.attributes.mtime * 1000L)
+                // シンボリックリンクは、リンク先の種類・大きさを使う(リンクそのものの大きさは数十バイトなので、曲が途中で切れる)
+                val a = if (it.attributes.type == FileMode.Type.SYMLINK) runCatching { s.stat(it.path) }.getOrDefault(it.attributes) else it.attributes
+                NetEntry(NetPaths.join(dir, it.name), it.name, a.type == FileMode.Type.DIRECTORY, a.size, a.mtime * 1000L)
             }
-        } catch (e: IOException) { closeQuietly(); throw e }
+        } catch (e: IOException) { throw failed(e) }
     }
 
     override fun stat(path: String): NetEntry? {
@@ -68,13 +83,13 @@ class SftpFs(private val src: NetSource, private val onHostKey: (String) -> Unit
         return try {
             val a = s.statExistence(full(p)) ?: return null
             NetEntry(p, NetPaths.nameOf(p).ifEmpty { src.name }, a.type == FileMode.Type.DIRECTORY, a.size, a.mtime * 1000L)
-        } catch (e: IOException) { closeQuietly(); throw e }
+        } catch (e: IOException) { throw failed(e) }
     }
 
     override fun open(path: String): NetFile {
         val s = ensure()
-        val rf = s.open(full(path))
-        val size = rf.length()
+        val rf = try { s.open(full(path)) } catch (e: IOException) { throw failed(e) }
+        val size = try { rf.length() } catch (e: IOException) { runCatching { rf.close() }; throw failed(e) }
         val raw = object : NetFile {
             override val size: Long = size
             override fun read(pos: Long, buf: ByteArray, off: Int, len: Int): Int {
@@ -89,6 +104,10 @@ class SftpFs(private val src: NetSource, private val onHostKey: (String) -> Unit
 
     @Synchronized
     override fun close() = closeQuietly()
+
+    private companion object {
+        val REFUSED = setOf("NO_SUCH_FILE", "NO_SUCH_PATH", "PERMISSION_DENIED", "INVALID_FILENAME", "NOT_A_DIRECTORY")
+    }
 }
 
 /** Android 標準の BouncyCastle は機能が削られているので、sshj が使う完全版に差し替える(1 回だけ) */
@@ -99,8 +118,12 @@ internal object BcSetup {
         if (done) return
         done = true
         runCatching {
+            // 端末の BC があった順番に入れる(先頭に入れると、TLS やキーストアなど、ほかの暗号の処理まで BC に回ってしまう。
+            // sshj は "BC" を名前で選ぶので、順番は先頭でなくてよい)
+            val at = java.security.Security.getProviders().indexOfFirst { it.name == "BC" }
             java.security.Security.removeProvider("BC")
-            java.security.Security.insertProviderAt(org.bouncycastle.jce.provider.BouncyCastleProvider(), 1)
+            val bc = org.bouncycastle.jce.provider.BouncyCastleProvider()
+            if (at >= 0) java.security.Security.insertProviderAt(bc, at + 1) else java.security.Security.addProvider(bc)
         }
     }
 }

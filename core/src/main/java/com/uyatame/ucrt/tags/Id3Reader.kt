@@ -194,7 +194,7 @@ object Id3Reader {
         if (body.size < 5) return false
         return when (body[0].toInt()) {
             1 -> (body.size >= 6 && body[4].toInt() == 0 && body[5].toInt() == 0) ||
-                (body.size >= 8 && body[6].toInt() == 0 && body[7].toInt() == 0)
+                (body.size >= 8 && ((body[4].toInt() and 0xFF) + (body[5].toInt() and 0xFF)) == 0x1FD && body[6].toInt() == 0 && body[7].toInt() == 0)
             2 -> body.size >= 6 && body[4].toInt() == 0 && body[5].toInt() == 0
             else -> body[4].toInt() == 0
         }

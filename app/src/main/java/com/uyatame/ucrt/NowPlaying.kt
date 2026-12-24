@@ -1,7 +1,10 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.glass.backdropSource
+import androidx.compose.foundation.layout.asPaddingValues
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.basicMarquee
@@ -61,42 +64,27 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.ui.composed
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.automirrored.filled.ExitToApp
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.material3.OutlinedIconButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.FilterChipDefaults
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LocalContentColor
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.ModalBottomSheet
+import com.uyatame.ucrt.fluent.rememberModalBottomSheetState
+import com.uyatame.ucrt.fluent.OutlinedIconButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Slider
+import com.uyatame.ucrt.fluent.SliderDefaults
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -116,6 +104,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -162,7 +151,7 @@ import kotlin.math.sin
 
 /** 再生中の曲のジャケット画像 */
 @Composable
-private fun rememberArt(vm: MainViewModel, item: PlayItem): ImageBitmap? {
+internal fun rememberArt(vm: MainViewModel, item: PlayItem): ImageBitmap? {
     if (item.cdTrack != null) return vm.cdCover
     val ctx = LocalContext.current
     val gen = ArtLoader.generation
@@ -177,11 +166,29 @@ private fun rememberArt(vm: MainViewModel, item: PlayItem): ImageBitmap? {
     return img
 }
 
+/** 再生中の曲のジャケットの小さな画像(和紙の背景など、ぼかして薄く敷くだけのもの) */
+@Composable
+internal fun rememberSmallItemArt(vm: MainViewModel, item: PlayItem): ImageBitmap? {
+    if (item.cdTrack != null) return vm.cdCover
+    val ctx = LocalContext.current
+    val gen = ArtLoader.generation
+    val img by produceState<ImageBitmap?>(ArtLoader.peek(item.artKey, 96), item.artKey, gen) {
+        val k = item.artKey
+        value = ArtLoader.peek(k, 96)
+        if (k != null && value == null) {
+            value = kotlinx.coroutines.runInterruptible(Dispatchers.IO) { ArtLoader.load(ctx, k, item.artTrackUri, item.artCoverUri, 96, item.artFallbackUri) }
+        }
+    }
+    return img
+}
+
 /**
  * ジャケットの代表色。鮮やかな色を重く数えて平均し、背景に使いやすい明るさにそろえる。
  */
 internal fun dominantColor(img: ImageBitmap): Color {
-    val src = img.asAndroidBitmap()
+    val raw = img.asAndroidBitmap()
+    // (描画用の画像は画素を読めないので、読める形に写す)
+    val src = if (android.os.Build.VERSION.SDK_INT >= 26 && raw.config == Bitmap.Config.HARDWARE) raw.copy(Bitmap.Config.ARGB_8888, false) ?: return Color(0xFF2A2A2A) else raw
     val small = Bitmap.createScaledBitmap(src, 24, 24, true)
     val hsv = FloatArray(3)
     var r = 0.0
@@ -207,7 +214,7 @@ internal fun dominantColor(img: ImageBitmap): Color {
 }
 
 /** 再生画面の文字色など */
-private class PlayerColors(val content: Color, val sub: Color, val accent: Color, val ambient: Boolean, val panel: Color)
+internal class PlayerColors(val content: Color, val sub: Color, val accent: Color, val ambient: Boolean, val panel: Color)
 
 /** 再生画面の色。テーマに差し色があれば、アンビエントモード(暗い背景)のときだけその色を使う */
 @Composable
@@ -221,15 +228,15 @@ private fun playerColorsBase(ambient: Boolean): PlayerColors = if (ambient) {
     PlayerColors(Color.White, Color.White.copy(alpha = 0.75f), Color(0xFFF3D58C), true, Color.White.copy(alpha = 0.12f))
 } else {
     PlayerColors(
-        MaterialTheme.colorScheme.onSurface, MaterialTheme.colorScheme.onSurfaceVariant,
-        MaterialTheme.colorScheme.tertiary, false, MaterialTheme.colorScheme.secondaryContainer,
+        FluentTheme.colors.foreground1, FluentTheme.colors.foreground2,
+        FluentTheme.colors.paletteForeground, false, FluentTheme.colors.brandBackgroundTint,
     )
 }
 
 /** 再生画面の背景が暗いときは、状態バーの文字を白にする(右に出したままの再生画面では変えない) */
 @Composable
 private fun PlayerStatusBar(ambient: Boolean, inPane: Boolean) {
-    val dark = ambient || MaterialTheme.colorScheme.background.let { (it.red + it.green + it.blue) / 3 < 0.5f }
+    val dark = ambient || FluentTheme.colors.background1.let { (it.red + it.green + it.blue) / 3 < 0.5f }
     val view = LocalView.current
     DisposableEffect(dark, inPane) {
         if (inPane) return@DisposableEffect onDispose {}
@@ -243,7 +250,7 @@ private fun PlayerStatusBar(ambient: Boolean, inPane: Boolean) {
 
 /** ジャケットの代表色(背景の色付けに使う。色が変わるときはゆっくり変える) */
 @Composable
-private fun rememberTint(art: ImageBitmap?): Color {
+internal fun rememberTint(art: ImageBitmap?): Color {
     val base by produceState(Color(0xFF2A2A2A), art) {
         val a = art
         value = if (a == null) Color(0xFF2A2A2A) else withContext(Dispatchers.Default) { runCatching { dominantColor(a) }.getOrNull() } ?: Color(0xFF2A2A2A)
@@ -273,6 +280,8 @@ private fun PlayerBackground(ambient: Boolean, blur: Boolean, blurLevel: Int, ar
             ),
         )
         Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)))
+        // Fluent のアクリルの手ざわり(細かいノイズ)
+        Box(Modifier.fillMaxSize().drawBehind { drawRect(noiseBrush, alpha = 0.04f) })
     } else {
         Box(
             Modifier.fillMaxSize().background(
@@ -317,7 +326,6 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
         }
     }
     val ctx = LocalContext.current
-    val ambient = s.ambientPlayer
     val art = rememberArt(vm, cur)
     val tint = rememberTint(art)
     val dim by animateFloatAsState(if (p.isPlaying) 0f else 0.4f, tween(500), label = "dim")
@@ -334,6 +342,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     var showOutput by remember { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
+    var showSpeed by remember { mutableStateOf(false) }
     var showGuide by remember { mutableStateOf(false) }
     var savingQueue by remember { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
@@ -341,11 +350,22 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     if (showSound) AudioSettingsSheet(vm, s) { showSound = false }
     if (showOutput) OutputDeviceSheet(vm, s) { showOutput = false }
     if (showVolume) VolumeSheet(vm, { showVolume = false })
-    if (showTimer) SleepTimerDialog(p) { showTimer = false }
+    if (showTimer) SleepTimerDialog(p, s.sleepFade, { vm.set(com.uyatame.ucrt.data.Keys.sleepFade, it) }) { showTimer = false }
+    if (showSpeed) SpeedDialog(vm, s) { showSpeed = false }
     if (showGuide) GuideDialog { showGuide = false }
     if (savingQueue) SaveQueueDialog(vm) { savingQueue = false }
 
-    val pager = rememberPagerState(initialPage = 1) { 3 }
+    // サイドメニューの「再生リスト」から開いたときは、再生リストのページから
+    val startPage = remember { vm.playerStartPage }
+    val pager = rememberPagerState(initialPage = startPage) { 3 }
+    // (タブレットモードで右に出したままのときも、そのページへ移る)
+    LaunchedEffect(vm.playerStartPage) {
+        val to = vm.playerStartPage
+        if (to != 1) {
+            if (pager.currentPage != to) pager.animateScrollToPage(to)
+            vm.playerStartPage = 1
+        }
+    }
     val scope = rememberCoroutineScope()
     // タブレットモードの右の再生画面は閉じない(戻るは左の画面に任せる)
     val inPane = LocalInPane.current
@@ -354,178 +374,69 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     // 左右のページを表示中は、戻るで再生中のページへ
     BackHandler(enabled = pager.currentPage != 1) { scope.launch { pager.animateScrollToPage(1) } }
 
-    PlayerStatusBar(ambient, inPane)
-    val ut = LocalUiTheme.current
-    val col = playerColors(ambient, ut.accent)
+    // Calm の再生画面(ZX900 型。CalmPlayer.kt)。文字の色は背景の設定とテーマの明暗で決まる
+    // Liquid Glass でも、背景は設定どおり。操作のガラスには、背景を小さくぼかした静止画(曲ごとに 1 回だけ作る)を切り取って映す
+    val glass = com.uyatame.ucrt.glass.LocalGlass.current
+    val pal = calmPalFor(s.playerBg)
+    var pageSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
+    // シートとメニューの後ろに映す写し
+    val cover = com.uyatame.ucrt.glass.rememberBackdrop(measure = false)
+    if (glass.blur && !inPane) com.uyatame.ucrt.glass.RegisterFrame(cover, cover = true)
+    PlayerStatusBar(pal.dark, inPane)
+    CompositionLocalProvider(LocalCalmPal provides pal) {
+    val col = calmPlayerColors()
+    // 一時停止の黒寄せ(今の見た目と同じ 0.5 秒)
+    val pausedDim by animateFloatAsState(if (p.isPlaying) 0f else 1f, tween(500), label = "glassDim")
+    val artBd = if (glass.on) rememberGlassPage(s.playerBg, tint, art, pageSize, pausedDim) else null
 
     // 下にある画面へタッチが抜けないよう、空の pointerInput で受け止める
-    Box(Modifier.fillMaxSize().playerBackdrop(ambient).pointerInput(Unit) {}) {
-        PlayerBackground(ambient, s.ambientBlur, if (ut.blurLevel > 0) ut.blurLevel else s.ambientBlurLevel, art, tint, dim)
-        CompositionLocalProvider(LocalContentColor provides col.content) {
+    Box(Modifier.fillMaxSize().onSizeChanged { pageSize = it }.backdropSource(cover, glass.blur && !inPane).background(if (pal.dark) Color.Black else FluentTheme.colors.background1).pointerInput(Unit) {}) {
+        if (glass.on) GlassPageBackground(s.playerBg, tint, art, p.isPlaying, artBd, pausedDim)
+        else CalmBackground(s.playerBg, tint, art, p.isPlaying)
+        CompositionLocalProvider(
+            LocalContentColor provides col.content,
+            com.uyatame.ucrt.glass.LocalArtBackdrop provides artBd,
+            // 再生画面の中では、アプリの一覧を透ける元にしない
+            com.uyatame.ucrt.glass.LocalBackdrop provides null,
+        ) {
             // 横向きでは、カメラの切り欠きが左右に来るので、そこも避ける
             val bars = when {
                 inPane -> Modifier.windowInsetsPadding(
                     WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top + WindowInsetsSides.Bottom + WindowInsetsSides.End),
                 )
                 isLandscape() -> Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
-                else -> Modifier.systemBarsPadding()
+                // (ロック画面では状態バーを隠すので、切り欠きの分も見る)
+                else -> Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Vertical))
             }
             Column(Modifier.fillMaxSize().then(bars)) {
                 // ---- 上の帯: 閉じる・ページの切り替え・メニュー ----
-                var menu by remember { mutableStateOf(false) }
-                // ロック画面では、上の帯は出さない(操作できないため。場所はそのまま空けて、並びを変えない)
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp).alpha(if (lock) 0f else 1f),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (inPane) Spacer(Modifier.size(48.dp))
-                    else IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, S(R.string.close), tint = col.content) }
-                    // ページの切り替え(リキッドグラスではガラスのカプセルの中に並べる)
-                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { GlassIf(RoundedCornerShape(22.dp)) { Row(horizontalArrangement = Arrangement.Center) {
-                        listOf(S(R.string.favorites), S(R.string.playing), S(R.string.queue)).forEachIndexed { i, l ->
-                            val sel = pager.currentPage == i
-                            // テーマ: underline(下線)/ pill(選んでいるものに丸い面)/ segmented(枠で区切り、選んでいるものを塗る)
-                            val base = LocalContentColor.current
-                            val tabShape = RoundedCornerShape(when (ut.tabs) { "segmented" -> 6.dp; "pill" -> 16.dp; else -> 8.dp })
-                            val tabBg = when {
-                                !sel -> Color.Transparent
-                                ut.tabs == "pill" -> base.copy(alpha = 0.16f)
-                                ut.tabs == "segmented" -> base.copy(alpha = 0.9f)
-                                else -> Color.Transparent
-                            }
-                            val tabFg = when {
-                                sel && ut.tabs == "segmented" -> if (base.luminance() > 0.5f) Color(0xFF0A1A30) else Color.White
-                                sel -> base
-                                else -> base.copy(alpha = 0.55f)
-                            }
-                            val underline = ut.tabs == "underline"
-                            Column(
-                                Modifier.padding(horizontal = if (underline) 0.dp else 2.dp).clip(tabShape).background(tabBg)
-                                    .then(if (ut.tabs == "segmented") Modifier.border(1.dp, base.copy(alpha = 0.3f), tabShape) else Modifier)
-                                    .clickable { scope.launch { pager.animateScrollToPage(i) } }
-                                    .padding(horizontal = if (underline) 8.dp else 12.dp, vertical = if (underline) 4.dp else 7.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Text(
-                                    l, style = MaterialTheme.typography.labelLarge, maxLines = 1,
-                                    // (ガラスの中では、ガラスに合わせた読みやすい色)
-                                    color = tabFg,
-                                    fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                                )
-                                if (underline) {
-                                    Box(
-                                        Modifier.padding(top = 3.dp).size(width = 16.dp, height = 3.dp).clip(CircleShape)
-                                            .background(if (sel) col.accent else Color.Transparent),
-                                    )
-                                }
-                            }
-                        }
-                    } } }
-                    // キャスト(Chromecast)・メニューは、ロック画面では出さない(出力先を変えたり、ライブラリへ移ったり、再生を止めたりできてしまうため)
-                    run {
-                    val castTo = com.uyatame.ucrt.player.cast.CastManager.connected
-                    IconButton({ showCast = true }) {
-                        Icon(
-                            if (castTo != null) AppIcons.CastConnected else AppIcons.Cast, S(R.string.cast_title),
-                            tint = if (castTo != null) col.accent else col.content,
-                        )
-                    }
-                    Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu), tint = col.content) }
-                        DropdownMenu(menu, { menu = false }) {
-                            val lib = vm.libTrackOf(cur)
-                            DropdownMenuItem(
-                                text = { Text(if (showLyrics) S(R.string.hide_lyrics) else S(R.string.show_lyrics)) },
-                                leadingIcon = { Icon(AppIcons.Lyrics, null) },
-                                onClick = { menu = false; showLyrics = !showLyrics; scope.launch { pager.animateScrollToPage(1) } },
-                            )
-                            // 歌詞を編集(ライブラリの曲だけ。CUE シートで分けた曲は、元のファイルの時刻と合わないので除く)
-                            if (lib != null && !com.uyatame.ucrt.library.Cue.isCue(lib.uri)) {
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.lyrics_edit)) },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
-                                    onClick = { menu = false; vm.lyricsEditItem = cur },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.sleep_timer)) },
-                                leadingIcon = { Icon(AppIcons.Timer, null) },
-                                onClick = { menu = false; showTimer = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.song_details)) },
-                                leadingIcon = { Icon(Icons.Filled.Info, null) },
-                                onClick = { menu = false; vm.infoItem = cur },
-                            )
-                            if (lib != null) {
-                                vm.albumKeyOf(lib.uri)?.let { k ->
-                                    DropdownMenuItem(
-                                        text = { Text(S(R.string.go_to_album)) },
-                                        leadingIcon = { Icon(AppIcons.Album, null) },
-                                        onClick = { menu = false; vm.openRoute("album:$k") },
-                                    )
-                                }
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.go_to_artist)) },
-                                    leadingIcon = { Icon(Icons.Filled.Person, null) },
-                                    onClick = { menu = false; vm.openRoute("artist:" + artistOf(lib)) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.add_to_playlist_2)) },
-                                    leadingIcon = { Icon(AppIcons.PlaylistAdd, null) },
-                                    onClick = { menu = false; vm.playlistPick = listOf(lib.uri) },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.select_multiple_add_to_playlist)) },
-                                    leadingIcon = { Icon(Icons.Filled.CheckCircle, null) },
-                                    onClick = { menu = false; vm.startSelection(lib.uri) },
-                                )
-                                val check = vm.store.isCheck(lib.uri)
-                                DropdownMenuItem(
-                                    text = { Text(if (check) S(R.string.remove_from_sound_check) else S(R.string.add_to_sound_check)) },
-                                    leadingIcon = { Icon(AppIcons.Headphones, null) },
-                                    onClick = { menu = false; vm.toggleCheck(lib.uri) },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.sound_settings)) },
-                                leadingIcon = { Icon(AppIcons.Tune, null) },
-                                onClick = { menu = false; showSound = true },
-                            )
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.gesture_guide)) },
-                                leadingIcon = { Icon(Icons.Filled.Info, null) },
-                                onClick = { menu = false; showGuide = true },
-                            )
-                            HorizontalDivider()
-                            if (vm.usbDacPresent) {
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.disconnect_usb_dac)) },
-                                    leadingIcon = { Icon(AppIcons.Usb, null) },
-                                    onClick = { menu = false; vm.disconnectUsbDac() },
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.stop_playback)) },
-                                leadingIcon = { Icon(Icons.Filled.Close, null) },
-                                onClick = { menu = false; p.stop(); onClose() },
-                            )
-                        }
-                    }
-                    }
+                CalmTopBar(
+                    detail, s, lock, inPane,
+                    onSound = { showSound = true }, onOutput = { showOutput = true }, onVolume = { showVolume = true }, onClose = onClose,
+                ) { close ->
+                    CalmMenuItems(
+                        vm, s, cur, close,
+                        onTimer = { showTimer = true }, onSpeed = { showSpeed = true }, onGuide = { showGuide = true },
+                        onCast = { showCast = true }, onStop = { p.stop(); onClose() },
+                        onSound = { showSound = true },
+                    )
                 }
+                // (Liquid Glass のロック画面では大きい時計と重なり、ページも替えられないので、点は場所だけ残す)
+                // (ロック画面ではページをめくれず、時計とも重なるので、場所だけ空けて出さない)
+                if (lock) Box(Modifier.alpha(0f)) { CalmPageDots(pager.currentPage) {} }
+                else CalmPageDots(pager.currentPage) { scope.launch { pager.animateScrollToPage(it) } }
                 HorizontalPager(pager, Modifier.weight(1f).fillMaxWidth(), userScrollEnabled = !lock) { page ->
                     when (page) {
                         0 -> FavoritesPanel(vm, col)
-                        1 -> PlayerPage(
-                            vm, s, cur, art, detail, lyrics, showLyrics, col,
+                        1 -> CalmPlayerPage(
+                            vm, s, cur, art, lyrics, showLyrics, col,
                             onToggleLyrics = { showLyrics = !showLyrics },
                             onClose = onClose,
                             onSound = { showSound = true },
-                            onOutput = { showOutput = true },
-                            onVolume = { showVolume = true },
                             onTimer = { showTimer = true },
                             onQueue = { scope.launch { pager.animateScrollToPage(2) } },
+                            onSpeed = { showSpeed = true },
+                            onCast = if (s.featureOn(Features.CAST)) ({ showCast = true }) else null,
                         )
                         else -> QueuePanel(vm, col) { savingQueue = true }
                     }
@@ -533,361 +444,14 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
             }
         }
     }
+    }
 }
 
 // =====================================================================
 // 再生中のページ
 // =====================================================================
 
-@Composable
-private fun PlayerPage(
-    vm: MainViewModel,
-    s: AppSettings,
-    cur: PlayItem,
-    art: ImageBitmap?,
-    detail: AudioInfo.Detail?,
-    lyrics: Lyrics?,
-    showLyrics: Boolean,
-    col: PlayerColors,
-    onToggleLyrics: () -> Unit,
-    onClose: () -> Unit,
-    onSound: () -> Unit,
-    onOutput: () -> Unit,
-    onVolume: () -> Unit,
-    onTimer: () -> Unit,
-    onQueue: () -> Unit,
-) {
-    val p = vm.player
-    val ut = LocalUiTheme.current
-    val lockMode = LocalLockMode.current
-    val closeNow by rememberUpdatedState(onClose)
-    val soundNow by rememberUpdatedState(onSound)
-    var drag by remember { mutableStateOf(0f) }
-    BoxWithConstraints(
-        // ロック画面では、この縦スワイプ(閉じる・音質設定)を受けない(解除のスワイプと重なるため)
-        Modifier.fillMaxSize().pointerInput(lockMode) {
-            if (lockMode) return@pointerInput
-            // 下へスワイプで閉じる、上へスワイプで音質設定
-            detectVerticalDragGestures(
-                onDragEnd = {
-                    if (drag > 220f) closeNow() else if (drag < -220f) soundNow()
-                    drag = 0f
-                },
-                onDragCancel = { drag = 0f },
-            ) { _, d -> drag += d }
-        },
-    ) {
-        // 画面の小さい端末(高さが足りない・幅が狭い)では、文字やボタンを小さくし、余白を詰める
-        val compact = maxHeight < 640.dp || maxWidth < 340.dp
-        val tiny = maxHeight < 540.dp
-        // 横向きの電話(高さ 360dp 前後)では、再生ボタンをもう一回り小さくして縦に収める
-        val land = isLandscape()
-        val tight = land && maxHeight < 420.dp
-        val pageH = maxHeight
-        val playSize = if (tight) 56.dp else if (compact) 64.dp else 80.dp
-        val skipSize = if (tight) 44.dp else if (compact) 50.dp else 60.dp
-        var seeking by remember(cur.id) { mutableStateOf<Float?>(null) }
-        val dur = p.durationMs.coerceAtLeast(1)
-        // 再生位置(0.25 秒ごとに変わる)は、ここでは読まない。読むのは SeekBar と歌詞の中だけにして、
-        // 再生画面の全体が 0.25 秒ごとに描き直されないようにする(性能の低い端末向け)
-        val lib = vm.libTrackOf(cur)
-
-        // スペクトラムと VU メーター(設定で、どちらか・両方)。h はスペクトラムの高さ(針の VU は 1.5 倍、バーは 0.75 倍)
-        val spectrum: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { h ->
-            val meterColor = if (s.spectrumColor == 0) col.accent else Color(s.spectrumColor)
-            val vu: @Composable () -> Unit = {
-                VuMeterView(
-                    s.vuStyle, s.vuMode, s.vuRefDb, s.vuRedDb, s.vuHold, s.spectrumRefreshMs, s.spectrumDelayMs,
-                    meterColor, col.sub, if (s.vuStyle == 1) h * 0.75f else h * 1.5f,
-                    onStyle = { vm.set(com.uyatame.ucrt.data.Keys.vuStyle, it) },
-                    face = s.vuFace,
-                )
-            }
-            val sp: @Composable () -> Unit = {
-                SpectrumView(
-                    s.spectrumStyle, s.spectrumVocal, s.spectrumRefreshMs, s.spectrumDelayMs, meterColor, h,
-                    onStyle = { vm.set(com.uyatame.ucrt.data.Keys.spectrumStyle, it) },
-                )
-            }
-            when (s.meterShow) {
-                MeterShow.VU -> vu()
-                MeterShow.BOTH -> Column { sp(); Spacer(Modifier.height(6.dp)); vu() }
-                else -> sp()
-            }
-        }
-
-        // ---- ジャケット(または歌詞) ----
-        val artPane: @Composable (Modifier) -> Unit = { m ->
-            Box(m, contentAlignment = Alignment.Center) {
-                if (showLyrics) {
-                    if (lyrics != null) {
-                        LyricsView(lyrics, { p.positionMs }, col, Modifier.fillMaxSize()) { p.seek(it) }
-                    } else {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
-                            Icon(AppIcons.Lyrics, null, Modifier.size(40.dp), tint = col.sub)
-                            Spacer(Modifier.height(12.dp))
-                            Text(S(R.string.no_lyrics_found), style = MaterialTheme.typography.titleMedium, color = col.content)
-                            Spacer(Modifier.height(6.dp))
-                            Text(
-                                S(R.string.add_lrc_file_with_same),
-                                style = MaterialTheme.typography.bodySmall, color = col.sub, textAlign = TextAlign.Center,
-                            )
-                            TextButton(onToggleLyrics) { Text(S(R.string.back_to_artwork), color = col.accent) }
-                        }
-                    }
-                } else {
-                    SwipeCover(
-                        art, compact,
-                        overlay = seeking?.let { fmtMs((it * dur).toLong()) },
-                        onPrev = { p.prev(fromSwipe = true) }, onNext = { p.next() }, onTap = onToggleLyrics,
-                        corner = ut.artCorner.dp, frame = ut.artFrame, glow = if (ut.artGlow) col.accent else null,
-                    )
-                    // ロック画面: ジャケットの上に鍵のマーク(設定の向きにスワイプすると解除)
-                    if (lockMode) {
-                        Box(
-                            Modifier.size(64.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.45f)),
-                            contentAlignment = Alignment.Center,
-                        ) { Icon(Icons.Filled.Lock, S(R.string.lock_locked), Modifier.size(32.dp), tint = Color.White) }
-                    }
-                }
-            }
-        }
-        // ---- 曲の情報と操作(縦向きではジャケットの下、横向きでは右) ----
-        val controls: @Composable ColumnScope.() -> Unit = {
-            // ---- 音質・出力先・EQ・DAR(テーマが panel なら 1 枚の表示窓にまとめる) ----
-            val infoBlock: @Composable () -> Unit = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (detail?.hiRes == true) {
-                    QualityBadge("Hi-Res", QualityClass.HiRes)
-                    Spacer(Modifier.width(8.dp))
-                }
-                Text(
-                    detail?.text ?: " ", style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.titleSmall,
-                    color = col.accent, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 2000),
-                )
-            }
-            Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
-            // ---- 出力先・ビットパーフェクト・EQ・DAR ----
-            SoundStatus(s, col, compact, onOutput, onSound, ut.info)
-            }
-            if (ut.info == "panel") {
-                val panelShape = RoundedCornerShape(10.dp)
-                Column(
-                    Modifier.fillMaxWidth().clip(panelShape)
-                        .background(if (col.ambient) Color.Black.copy(alpha = 0.4f) else col.panel)
-                        .border(1.dp, col.content.copy(alpha = 0.14f), panelShape)
-                        .padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 8.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) { infoBlock() }
-            } else infoBlock()
-            Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
-            // ---- 曲名(タップでアルバム・アーティストへ)とお気に入り ----
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                val fav = lib != null && vm.store.isFav(lib.uri)
-                // 音質チェックに入れる・外す(お気に入りと同じように 1 回押すだけ)
-                val check = lib != null && vm.store.isCheck(lib.uri)
-                val marks: @Composable () -> Unit = {
-                    IconButton({ lib?.let { vm.toggleFav(it.uri) } }, enabled = lib != null) {
-                        Icon(
-                            if (fav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
-                            if (fav) S(R.string.remove_from_favorites) else S(R.string.add_to_favorites),
-                            tint = when { lib == null -> col.sub.copy(alpha = 0.3f); fav -> col.accent; else -> col.sub },
-                        )
-                    }
-                    IconButton({ lib?.let { vm.toggleCheck(it.uri) } }, enabled = lib != null) {
-                        Icon(
-                            AppIcons.Headphones,
-                            if (check) S(R.string.remove_from_sound_check) else S(R.string.add_to_sound_check),
-                            tint = when { lib == null -> col.sub.copy(alpha = 0.3f); check -> col.accent; else -> col.sub },
-                        )
-                    }
-                }
-                // 曲名が真ん中に来るように、左右のボタンの幅をそろえる:
-                // 通常はお気に入りと音質チェックを縦に重ねる(右の歌詞ボタンと同じ幅)。
-                // 高さに余裕がない画面では横に並べ、右にも同じ幅の空きを作る
-                // (ロック画面では出さない。操作できないため。場所は空けて、曲名を真ん中のままにする)
-                val hideInLock = Modifier.alpha(if (lockMode) 0f else 1f)
-                if (compact) Row(hideInLock) { marks() } else Column(hideInLock) { marks() }
-                var related by remember { mutableStateOf(false) }
-                Box(Modifier.weight(1f)) {
-                    Column(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable(enabled = lib != null && !lockMode) { related = true }
-                            .padding(vertical = 2.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        // 長い曲名・狭い画面では、1 行に収めて流す
-                        MarqueeText(
-                            cur.title, if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
-                            LocalContentColor.current, FontWeight(ut.titleWeight),
-                        )
-                        MarqueeText(cur.artist, if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium, col.sub)
-                        if (cur.album.isNotEmpty() && !tiny) MarqueeText(cur.album, MaterialTheme.typography.bodyMedium, col.sub)
-                    }
-                    if (lib != null) {
-                        DropdownMenu(related, { related = false }) {
-                            vm.albumKeyOf(lib.uri)?.let { k ->
-                                DropdownMenuItem(
-                                    text = { Text(S(R.string.go_to_album_2, lib.album)) },
-                                    leadingIcon = { Icon(AppIcons.Album, null) },
-                                    onClick = { related = false; vm.openRoute("album:$k") },
-                                )
-                            }
-                            val ar = artistOf(lib)
-                            DropdownMenuItem(
-                                text = { Text(S(R.string.go_to_artist_2, ar)) },
-                                leadingIcon = { Icon(Icons.Filled.Person, null) },
-                                onClick = { related = false; vm.openRoute("artist:$ar") },
-                            )
-                        }
-                    }
-                }
-                if (compact) Spacer(Modifier.width(48.dp))
-                IconButton(onToggleLyrics, hideInLock) {
-                    Icon(
-                        AppIcons.Lyrics, if (showLyrics) S(R.string.hide_lyrics) else S(R.string.show_lyrics),
-                        tint = when { showLyrics -> col.accent; lyrics != null -> col.content; else -> col.sub.copy(alpha = 0.4f) },
-                    )
-                }
-            }
-            Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
-            // ---- スペクトラムアナライザー(設定でオンにしたとき。とても狭い画面では出さない。横向きはジャケットの下に出す) ----
-            if (s.spectrum && !tiny && !land) {
-                spectrum(if (compact) 40.dp else 56.dp)
-                Spacer(Modifier.height(if (compact) 4.dp else 8.dp))
-            }
-            // ---- 再生位置 ----
-            // (再生バーは、バーと時間の表示を縦に並べる。包むのは縦に並べる入れ物にする。重ねる入れ物だと、時間がバーに重なる)
-            Column(Modifier.fillMaxWidth().lockHotspot("seek")) {
-                SeekBar(p, dur, seeking, col, { seeking = it }, ut.seek) {
-                    seeking?.let { p.seek((it * dur).toLong()) }
-                    seeking = null
-                }
-            }
-            Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
-            // ---- 再生操作 ----
-            // ボタンの並びは設定で変えられる(R: リピート、P: 前、X: 再生、N: 次、S: シャッフル)
-            // テーマ: outline(丸い枠)/ solid(前・次は枠なし、再生は塗り)/ capsule(前・再生・次を 1 本の帯に)/ square(角丸の四角)
-            val ctl = ut.controls
-            val skipButton: @Composable (Boolean) -> Unit = { prev ->
-                TransportSkip(prev, true, skipSize, col, ctl, Modifier.lockHotspot(if (prev) "prev" else "next")) { if (prev) p.prev() else p.next() }
-            }
-            val playButton: @Composable () -> Unit = {
-                TransportPlay(p.isPlaying, playSize, col, ctl, Modifier.lockHotspot("play")) { p.toggle() }
-            }
-            val button: @Composable (Char) -> Unit = { c ->
-                when (c) {
-                    'R' -> IconButton({ p.cycleRepeat() }, Modifier.alpha(if (lockMode) 0f else 1f)) {
-                        Icon(
-                            if (p.repeatMode == 2) AppIcons.RepeatOne else AppIcons.Repeat,
-                            when (p.repeatMode) { 1 -> S(R.string.repeat_all); 2 -> S(R.string.repeat_one); else -> S(R.string.repeat_off) },
-                            tint = if (p.repeatMode != 0) col.accent else col.sub,
-                        )
-                    }
-                    'P' -> skipButton(true)
-                    'X' -> playButton()
-                    'N' -> skipButton(false)
-                    'S' -> IconButton({ p.toggleShuffle() }, Modifier.alpha(if (lockMode) 0f else 1f)) {
-                        Icon(AppIcons.Shuffle, S(R.string.shuffle_2), tint = if (p.shuffle) col.accent else col.sub)
-                    }
-                    else -> {}
-                }
-            }
-            // capsule では、並んでいる前・再生・次を 1 つの帯にまとめる(並びは設定のまま)
-            val groups = remember(s.controlOrder, ctl) {
-                val g = mutableListOf<String>()
-                for (c in controlOrder(s.controlOrder)) {
-                    val transport = c == 'P' || c == 'X' || c == 'N'
-                    if (ctl == "capsule" && transport && g.isNotEmpty() && g.last().last().let { it == 'P' || it == 'X' || it == 'N' }) {
-                        g[g.size - 1] = g.last() + c
-                    } else g.add(c.toString())
-                }
-                g.toList()
-            }
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                for (g in groups) {
-                    if (ctl == "capsule" && g.any { it == 'P' || it == 'X' || it == 'N' }) {
-                        Row(
-                            Modifier.clip(CircleShape).background(if (col.ambient) Color.Black.copy(alpha = 0.32f) else col.panel)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) { for (c in g) button(c) }
-                    } else button(g[0])
-                }
-            }
-            Spacer(Modifier.height(if (compact) 0.dp else 6.dp))
-            // ---- 下の帯: 音量・タイマー・曲番号・再生リスト(ロック画面では出さない。場所は空ける) ----
-            Row(Modifier.fillMaxWidth().alpha(if (lockMode) 0f else 1f), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onVolume) { Icon(AppIcons.Volume, S(R.string.volume), tint = col.sub) }
-                // 残りの分は、時計に合わせて自分で更新する(画面の全体は再生位置では描き直さないので)
-                val sleepAt = p.sleepAtMs
-                fun leftNow() = if (sleepAt > 0) ((sleepAt - SystemClock.elapsedRealtime()) / 60_000L + 1).coerceAtLeast(1) else 0L
-                val sleepLeft by produceState(leftNow(), sleepAt) {
-                    while (sleepAt > 0) {
-                        value = leftNow()
-                        delay(1000)
-                    }
-                    value = 0L
-                }
-                if (sleepLeft > 0 || p.stopAfterTrack) {
-                    TextButton(onTimer) {
-                        Icon(AppIcons.Timer, null, Modifier.size(18.dp), tint = col.accent)
-                        Spacer(Modifier.width(4.dp))
-                        Text(
-                            if (p.stopAfterTrack) S(R.string.end_of_song) else S(R.string.min, sleepLeft),
-                            color = col.accent, style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
-                } else {
-                    IconButton(onTimer) { Icon(AppIcons.Timer, S(R.string.sleep_timer), tint = col.sub) }
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    S(R.string.label_3, p.index + 1, p.queue.size),
-                    style = MaterialTheme.typography.labelMedium, color = col.sub,
-                )
-                Spacer(Modifier.weight(1f))
-                IconButton(onQueue) { Icon(AppIcons.Queue, S(R.string.queue), tint = col.sub) }
-            }
-            Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
-        }
-        if (land) {
-            // 横向き: 左にジャケット、右に情報と操作。高さが足りなければ右側だけスクロールする
-            // (収まるときはスクロールを切り、下へのスワイプで閉じる操作を右側でも使えるようにする)
-            Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (s.spectrum) {
-                    // スペクトラムはジャケットの下に(右の操作の列は高さが足りないことが多いので)。ジャケットはその分だけ小さくなる
-                    Column(Modifier.weight(0.42f).fillMaxHeight().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        artPane(Modifier.weight(1f).fillMaxWidth())
-                        Spacer(Modifier.height(6.dp))
-                        spectrum(if (tight) 32.dp else 48.dp)
-                    }
-                } else artPane(Modifier.weight(0.42f).fillMaxHeight().padding(vertical = 8.dp))
-                Spacer(Modifier.width(20.dp))
-                val st = rememberScrollState()
-                Column(Modifier.weight(0.58f).fillMaxHeight().verticalScroll(st, enabled = st.maxValue > 0)) {
-                    Column(
-                        Modifier.fillMaxWidth().heightIn(min = pageH).padding(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        content = controls,
-                    )
-                }
-            }
-        } else {
-            Column(
-                Modifier.fillMaxSize().padding(horizontal = if (compact) 16.dp else 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                artPane(Modifier.weight(1f).fillMaxWidth().padding(vertical = if (compact) 6.dp else 14.dp))
-                controls()
-            }
-        }
-    }
-}
-
-/** 前・次のボタン(形はテーマで変わる: outline 丸い枠 / solid・capsule 枠なし / square 角丸の四角) */
+/** 前・次のボタン(形はテーマで変わる: outline・solid・capsule アイコンだけ / square 角丸の四角) */
 @Composable
 private fun TransportSkip(prev: Boolean, enabled: Boolean, size: Dp, col: PlayerColors, ctl: String, modifier: Modifier, onClick: () -> Unit) {
     val tint = if (enabled) col.content else col.sub.copy(alpha = 0.3f)
@@ -896,22 +460,23 @@ private fun TransportSkip(prev: Boolean, enabled: Boolean, size: Dp, col: Player
         Icon(
             if (prev) AppIcons.SkipPrevious else AppIcons.SkipNext,
             if (prev) S(R.string.previous_track) else S(R.string.next_track),
-            Modifier.size(size * (if (ctl == "solid" || ctl == "capsule") 0.55f else 0.47f)), tint = tint,
+            Modifier.size(size * (if (ctl == "square") 0.47f else 0.55f)), tint = tint,
         )
     }
     when (ctl) {
         "solid", "capsule" -> IconButton(onClick, m, enabled = enabled) { icon() }
         "square" -> OutlinedIconButton(
-            onClick, m, enabled = enabled, shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, tint.copy(alpha = 0.45f)),
-            colors = androidx.compose.material3.IconButtonDefaults.outlinedIconButtonColors(
+            onClick, m, enabled = enabled, shape = RoundedCornerShape(FluentTheme.corners.popover), border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+            colors = com.uyatame.ucrt.fluent.IconButtonDefaults.outlinedIconButtonColors(
                 containerColor = if (col.ambient) Color.Black.copy(alpha = 0.25f) else col.panel,
             ),
         ) { icon() }
-        else -> OutlinedIconButton(onClick, m, enabled = enabled, border = BorderStroke(2.dp, tint)) { icon() }
+        // 標準: 輪を付けず、アイコンだけ(Fluent の Subtle のボタン。押すと薄い面が出る)
+        else -> IconButton(onClick, m, enabled = enabled) { icon() }
     }
 }
 
-/** 再生・一時停止のボタン(outline 丸い枠 / solid 文字の色で塗る / capsule・square 差し色で塗る) */
+/** 再生・一時停止のボタン(outline アイコンだけ / solid 文字の色で塗る / capsule・square 差し色で塗る) */
 @Composable
 private fun TransportPlay(playing: Boolean, size: Dp, col: PlayerColors, ctl: String, modifier: Modifier, onClick: () -> Unit) {
     val onAccent = if (col.accent.luminance() > 0.5f) Color(0xFF101418) else Color.White
@@ -919,21 +484,62 @@ private fun TransportPlay(playing: Boolean, size: Dp, col: PlayerColors, ctl: St
     val fg = when (ctl) { "solid" -> onContent; "capsule", "square" -> onAccent; else -> col.content }
     val icon: @Composable () -> Unit = {
         Icon(
-            if (playing) AppIcons.Pause else Icons.Filled.PlayArrow,
+            if (playing) AppIcons.Pause else FluentIcons.Play,
             if (playing) S(R.string.pause) else S(R.string.play),
-            Modifier.size(size * 0.52f), tint = fg,
+            // (輪のない標準では、アイコンを大きめに)
+            Modifier.size(size * (if (ctl == "outline") 0.62f else 0.52f)), tint = fg,
         )
     }
     when (ctl) {
-        "solid", "capsule", "square" -> androidx.compose.material3.FilledIconButton(
+        "solid", "capsule", "square" -> com.uyatame.ucrt.fluent.FilledIconButton(
             onClick, modifier.size(if (ctl == "capsule") size * 0.86f else size),
-            shape = if (ctl == "square") RoundedCornerShape(16.dp) else CircleShape,
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+            shape = if (ctl == "square") RoundedCornerShape(FluentTheme.corners.surface) else CircleShape,
+            colors = com.uyatame.ucrt.fluent.IconButtonDefaults.filledIconButtonColors(
                 containerColor = if (ctl == "solid") col.content else col.accent, contentColor = fg,
             ),
         ) { icon() }
-        else -> OutlinedIconButton(onClick, modifier.size(size), shape = CircleShape, border = BorderStroke(2.5.dp, col.content)) { icon() }
+        // 標準: 輪を付けず、大きなアイコンだけ
+        else -> IconButton(onClick, modifier.size(size)) { icon() }
     }
+}
+
+/** 再生の速さの表示(1.25× など) */
+internal fun speedLabel(pct: Int): String =
+    S(R.string.speed_x, java.math.BigDecimal(pct).movePointLeft(2).stripTrailingZeros().let { if (it.scale() < 1) it.setScale(1) else it }.toPlainString())
+
+/** 再生速度(0.5〜2 倍。音程は変えない)。動かすとすぐに効く */
+@Composable
+private fun SpeedDialog(vm: MainViewModel, s: AppSettings, onDismiss: () -> Unit) {
+    var v by remember { mutableStateOf(s.playSpeed.toFloat()) }
+    fun apply(pct: Int) { v = pct.toFloat(); vm.set(com.uyatame.ucrt.data.Keys.playSpeed, pct) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(FluentIcons.Speed, null) },
+        title = { Text(S(R.string.play_speed)) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(S(R.string.play_speed_desc), style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2)
+                Text(
+                    speedLabel((v / 5f).roundToInt() * 5), style = FluentTheme.typography.largeTitle,
+                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                )
+                Slider(
+                    value = v, onValueChange = { v = it }, valueRange = 50f..200f, steps = 29,
+                    onValueChangeFinished = { apply((v / 5f).roundToInt() * 5) },
+                )
+                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (pct in listOf(75, 100, 125, 150, 200)) {
+                        FilterChip(selected = (v / 5f).roundToInt() * 5 == pct, onClick = { apply(pct) }, label = { Text(speedLabel(pct)) })
+                    }
+                }
+                if (AudioEngine.wantUsbDirect || AudioEngine.bitPerfectActive) {
+                    Text(S(R.string.play_speed_unavailable), style = FluentTheme.typography.caption1, color = FluentTheme.colors.warningForeground1)
+                }
+            }
+        },
+        dismissButton = { TextButton({ apply(100) }) { Text(S(R.string.reset)) } },
+        confirmButton = { TextButton(onDismiss) { Text(S(R.string.close)) } },
+    )
 }
 
 /** 前・再生・次をまとめる帯(テーマが capsule のときだけ面を付ける) */
@@ -947,154 +553,9 @@ private fun TransportGroup(col: PlayerColors, ctl: String, content: @Composable 
     ) { content() }
 }
 
-/**
- * 出力先・ビットパーフェクト・イコライザーのチップと、DAR の中身・注意の表示。
- * 再生画面と、ほかのアプリの音を UCRT で鳴らしているときの画面で使う
- */
-@Composable
-private fun SoundStatus(
-    s: AppSettings, col: PlayerColors, compact: Boolean, onOutput: () -> Unit, onSound: () -> Unit, style: String = "outline",
-) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        // ---- 出力先・ビットパーフェクト・EQ ----
-        // テーマ: outline(枠線)/ filled(半透明の塗り)/ dark(暗い塗り)/ panel(表示窓の中。控えめな塗り)
-        val outlined = style == "outline"
-        val fill = when (style) {
-            "filled" -> col.content.copy(alpha = 0.14f)
-            "dark" -> if (col.ambient) Color.Black.copy(alpha = 0.3f) else MaterialTheme.colorScheme.surfaceContainerHigh
-            "panel" -> col.content.copy(alpha = 0.08f)
-            else -> Color.Transparent
-        }
-        val chipShape = when (style) {
-            "filled" -> CircleShape
-            "dark" -> RoundedCornerShape(10.dp)
-            "panel" -> RoundedCornerShape(6.dp)
-            else -> FilterChipDefaults.shape
-        }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val chipColors = if (col.ambient) {
-                FilterChipDefaults.filterChipColors(
-                    containerColor = fill, labelColor = if (outlined) col.sub else col.content,
-                    selectedLabelColor = Color.Black, selectedContainerColor = col.accent,
-                )
-            } else if (outlined) FilterChipDefaults.filterChipColors() else FilterChipDefaults.filterChipColors(containerColor = fill)
-            val outDev = AudioEngine.output
-            val castTo = com.uyatame.ucrt.player.cast.CastManager.connected
-            FilterChip(
-                selected = false,
-                onClick = onOutput,
-                label = { Text(castTo?.name ?: outDev?.name ?: S(R.string.output), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = {
-                    Icon(
-                        if (castTo != null) AppIcons.CastConnected else outputIcon(outDev?.kind ?: OutputKind.Auto), null,
-                        Modifier.size(18.dp), tint = if (col.ambient) col.sub else MaterialTheme.colorScheme.primary,
-                    )
-                },
-                colors = chipColors,
-                shape = chipShape,
-                border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
-                modifier = Modifier.widthIn(max = 180.dp),
-            )
-            val border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = true)
-            // 状態の表示は、実際にその状態のときだけ出す
-            val perfect = AudioEngine.bitPerfectActive
-            if (perfect) {
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_bit_perfect)) }, colors = chipColors, shape = chipShape, border = border)
-            } else if (s.sourceDirect) {
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_source_direct)) }, colors = chipColors, shape = chipShape, border = border)
-            }
-            if (!perfect && !s.sourceDirect && s.eqEnabled) {
-                val name = eqPresetName(s) ?: S(R.string.custom)
-                FilterChip(selected = true, onClick = onSound, label = { Text(S(R.string.chip_eq, name)) }, colors = chipColors, shape = chipShape, border = border)
-            }
-            // 音質設定を開く(いつでも開けるように、アイコンだけのボタン)
-            FilterChip(
-                selected = false,
-                onClick = onSound,
-                label = { Icon(AppIcons.Tune, S(R.string.sound_settings), Modifier.size(18.dp)) },
-                colors = chipColors,
-                shape = chipShape,
-                border = if (!outlined) null else if (col.ambient) BorderStroke(1.dp, col.sub) else FilterChipDefaults.filterChipBorder(enabled = true, selected = false),
-            )
-        }
-        // ---- DAR が効いているときの中身(変換の方法と、実際に送っている周波数・ビットレート) ----
-        AudioEngine.darInfo.takeIf { it.isNotEmpty() }?.let { dar ->
-            Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
-            Text(
-                dar, style = MaterialTheme.typography.labelMedium, color = col.accent,
-                maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSound).padding(horizontal = 8.dp, vertical = 2.dp),
-            )
-        }
-        // 設定どおりにできなかったとき(整数倍だけの設定で、出力先に合わせて整数倍でない変換をしているなど)や、
-        // DSD を最大音量で出しているときの注意
-        AudioEngine.darWarn.takeIf { it.isNotEmpty() }?.let { w ->
-            Text(
-                w, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.error,
-                maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp),
-            )
-        }
-    }
-}
-
-/** 再生位置のバーと時刻。再生位置を読むのはここだけ(0.25 秒ごとに描き直すのを、この部分だけにする) */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun SeekBar(
-    p: PlayerController,
-    dur: Long,
-    seeking: Float?,
-    col: PlayerColors,
-    onSeeking: (Float) -> Unit,
-    style: String = "default",
-    onDone: () -> Unit,
-) {
-    val frac = seeking ?: (p.positionMs.toFloat() / dur).coerceIn(0f, 1f)
-    val colors = if (col.ambient) {
-        SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color.White.copy(alpha = 0.28f))
-    } else SliderDefaults.colors()
-    // テーマ: default / thin(小さな丸いつまみ)/ ticks(目盛り付き。つまみは差し色の細い棒)
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        if (style == "ticks") {
-            val tickColor = col.sub.copy(alpha = 0.5f)
-            Canvas(Modifier.matchParentSize().padding(horizontal = 10.dp)) {
-                val h = 10.dp.toPx()
-                val cy = size.height / 2
-                for (i in 0..10) {
-                    val x = size.width * i / 10f
-                    drawLine(tickColor, Offset(x, cy - h / 2), Offset(x, cy + h / 2), 1.dp.toPx())
-                }
-            }
-        }
-        if (style == "default") {
-            Slider(value = frac, onValueChange = onSeeking, onValueChangeFinished = onDone, colors = colors)
-        } else {
-            val src = remember { MutableInteractionSource() }
-            val thumbColor = if (style == "ticks") col.accent else if (col.ambient) Color.White else MaterialTheme.colorScheme.primary
-            Slider(
-                value = frac,
-                onValueChange = onSeeking,
-                onValueChangeFinished = onDone,
-                colors = colors,
-                interactionSource = src,
-                thumb = {
-                    if (style == "ticks") Box(Modifier.size(width = 4.dp, height = 22.dp).clip(RoundedCornerShape(2.dp)).background(thumbColor))
-                    else Box(Modifier.size(16.dp).clip(CircleShape).background(thumbColor))
-                },
-            )
-        }
-    }
-    Row(Modifier.fillMaxWidth()) {
-        Text(fmtMs((frac * dur).toLong()), style = MaterialTheme.typography.labelMedium, color = col.sub)
-        Spacer(Modifier.weight(1f))
-        Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium, color = col.sub)
-    }
-}
-
 /** ジャケット。左右にスワイプすると前後の曲へ、タップで歌詞 */
 @Composable
-private fun SwipeCover(
+internal fun SwipeCover(
     art: ImageBitmap?,
     compact: Boolean,
     overlay: String?,
@@ -1104,6 +565,10 @@ private fun SwipeCover(
     corner: Dp = 12.dp,
     frame: Boolean = false,
     glow: Color? = null,
+    /** ジャケットの上に重ねるもの(Calm のメーターの「重ねる」) */
+    extra: (@Composable androidx.compose.foundation.layout.BoxScope.() -> Unit)? = null,
+    /** ジャケットを描かない(設定「ジャケットを隠す」。左右へのスワイプ・タップはそのまま使える) */
+    hidden: Boolean = false,
 ) {
     val scope = rememberCoroutineScope()
     val shift = remember { Animatable(0f) }
@@ -1154,21 +619,26 @@ private fun SwipeCover(
             }
             // テーマ: 額縁(細い線で囲む)・光(影をテーマの差し色にする)
             .then(
-                if (frame) Modifier.border(1.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(corner + 3.dp)).padding(3.dp)
+                if (frame && !hidden) Modifier.border(1.dp, LocalContentColor.current.copy(alpha = 0.4f), RoundedCornerShape(corner + 3.dp)).padding(3.dp)
                 else Modifier,
             )
             .then(
-                if (glow != null) Modifier.shadow(if (compact) 18.dp else 32.dp, shape, ambientColor = glow, spotColor = glow)
+                if (hidden) Modifier
+                else if (glow != null) Modifier.shadow(if (compact) 18.dp else 32.dp, shape, ambientColor = glow, spotColor = glow)
+                // Calm: 影は使わない
+                else if (com.uyatame.ucrt.fluent.FluentFlat.on) Modifier
                 else Modifier.shadow(if (compact) 12.dp else 24.dp, shape),
             )
             .clip(shape)
             .clickable(remember { MutableInteractionSource() }, null, onClick = onTap),
     ) {
-        CoverBox(art, Modifier.fillMaxSize(), corner, themed = false)
+        if (!hidden) CoverBox(art, Modifier.fillMaxSize(), corner, themed = false)
+        extra?.invoke(this)
         if (overlay != null) {
             // 再生位置をドラッグしている間は、ジャケットの上に大きく時刻を出す
             Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
-                Text(overlay, color = Color.White, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                val big = with(androidx.compose.ui.platform.LocalDensity.current) { minOf(44.sp.toPx(), width / 4.6f).toSp() }
+                Text(overlay, color = Color.White, fontSize = big, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -1176,7 +646,7 @@ private fun SwipeCover(
 
 /** 歌詞。時刻付きなら今の行を強調して追いかけ、行をタップするとその位置へ */
 @Composable
-private fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier: Modifier, onSeek: (Long) -> Unit) {
+internal fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier: Modifier, onSeek: (Long) -> Unit) {
     val st = rememberLazyListState()
     // 今の行が変わったときだけ描き直す(再生位置が変わるたびには描き直さない)
     val now by remember(l) { derivedStateOf { if (l.synced) l.lines.indexOfLast { it.timeMs <= posMs() + 250 } else -1 } }
@@ -1188,7 +658,7 @@ private fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier
             val active = i == now
             Text(
                 line.text.ifEmpty { if (l.synced) "♪" else "" },
-                style = if (l.synced) MaterialTheme.typography.titleLarge else MaterialTheme.typography.bodyLarge,
+                style = if (l.synced) FluentTheme.typography.title2 else FluentTheme.typography.body1,
                 fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
                 color = when {
                     !l.synced -> col.content
@@ -1238,12 +708,12 @@ private fun PanelRow(
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                item.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal, color = col.content,
             )
-            Text(item.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, color = col.sub)
+            Text(item.artist, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis, color = col.sub)
         }
-        Text(fmtMs(item.durationMs), style = MaterialTheme.typography.labelMedium, color = col.sub, modifier = Modifier.padding(horizontal = 6.dp))
+        Text(fmtMs(item.durationMs), style = FluentTheme.typography.caption1Strong, color = col.sub, modifier = Modifier.padding(horizontal = 6.dp))
         trailing?.invoke()
     }
 }
@@ -1259,34 +729,34 @@ private fun FavoritesPanel(vm: MainViewModel, col: PlayerColors) {
             Modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
-            Icon(Icons.Filled.FavoriteBorder, null, Modifier.size(48.dp), tint = col.sub)
+            Icon(FluentIcons.HeartOutline, null, Modifier.size(48.dp), tint = col.sub)
             Spacer(Modifier.height(12.dp))
-            Text(S(R.string.no_favorite_songs_yet), style = MaterialTheme.typography.titleMedium, color = col.content)
+            Text(S(R.string.no_favorite_songs_yet), style = FluentTheme.typography.body1Strong, color = col.content)
             Spacer(Modifier.height(6.dp))
             Text(
                 S(R.string.tap_heart_in_player_to),
-                style = MaterialTheme.typography.bodySmall, color = col.sub, textAlign = TextAlign.Center,
+                style = FluentTheme.typography.caption1, color = col.sub, textAlign = TextAlign.Center,
             )
         }
         return
     }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp)) {
-        item(key = "head") {
+        item(key = "\u0000head") {
             Row(Modifier.fillMaxWidth().padding(start = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(S(R.string.favorite_songs), style = MaterialTheme.typography.titleMedium, color = col.content)
-                    Text(S(R.string.songs_4, songs.size), style = MaterialTheme.typography.bodySmall, color = col.sub)
+                    Text(S(R.string.favorite_songs), style = FluentTheme.typography.body1Strong, color = col.content)
+                    Text(S(R.string.songs_4, songs.size), style = FluentTheme.typography.caption1, color = col.sub)
                 }
                 IconButton({ vm.playTracks(songs, 0, shuffle = true) }) { Icon(AppIcons.Shuffle, S(R.string.shuffle_2), tint = col.content) }
-                IconButton({ vm.playTracks(songs, 0) }) { Icon(Icons.Filled.PlayArrow, S(R.string.play), tint = col.content) }
+                IconButton({ vm.playTracks(songs, 0) }) { Icon(FluentIcons.Play, S(R.string.play), tint = col.content) }
             }
         }
-        itemsIndexed(items, key = { _, it -> "f:" + it.artTrackUri }) { i, it ->
+        itemsIndexed(items, key = { i, _ -> "f:" + songs[i].uri }) { i, it ->
             PanelRow(
                 vm, it, it.artTrackUri == playingUri, col, { vm.playTracks(songs, i) },
                 trailing = {
                     IconButton({ vm.toggleFav(songs[i].uri) }) {
-                        Icon(Icons.Filled.Favorite, S(R.string.remove_from_favorites), tint = col.accent)
+                        Icon(FluentIcons.Heart, S(R.string.remove_from_favorites), tint = col.accent)
                     }
                 },
             )
@@ -1311,22 +781,25 @@ private fun QueuePanel(vm: MainViewModel, col: PlayerColors, onSave: () -> Unit)
     }
     // 後ろの曲の合計は、再生リストが変わったときだけ数える(再生位置は見出しの中で読む)
     val after = remember(q, p.index) { q.drop(p.index + 1).sumOf { it.durationMs } }
+    // 保存できる曲があるか(再生位置が進むたびに全曲を調べ直さない)
+    val savable = remember(q) { q.any { it.uri != null } }
+    // 残り時間は秒が変わったときだけ描き直す(0.25 秒ごとの再生位置の更新を、毎回の描き直しにしない)
+    val left by remember(after) { derivedStateOf { (after + (p.durationMs - p.positionMs).coerceAtLeast(0)) / 1000 * 1000 } }
     LazyColumn(state = st, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 8.dp, end = 8.dp, bottom = 24.dp)) {
-        item(key = "head") {
+        item(key = "\u0000head") {
             Row(Modifier.fillMaxWidth().padding(start = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    val left = after + (p.durationMs - p.positionMs).coerceAtLeast(0)
-                    Text(S(R.string.queue), style = MaterialTheme.typography.titleMedium, color = col.content)
+                    Text(S(R.string.queue), style = FluentTheme.typography.body1Strong, color = col.content)
                     Text(
                         S(R.string.of_left, p.index + 1, q.size, fmtMs(left)),
-                        style = MaterialTheme.typography.bodySmall, color = col.sub,
+                        style = FluentTheme.typography.caption1, color = col.sub,
                     )
                 }
-                if (q.any { it.uri != null }) {
+                if (savable) {
                     IconButton(onSave) { Icon(AppIcons.PlaylistAdd, S(R.string.save_as_playlist), tint = col.content) }
                 }
                 if (p.index < q.lastIndex) {
-                    IconButton({ confirmClear = true }) { Icon(Icons.Filled.Delete, S(R.string.clear_upcoming), tint = col.content) }
+                    IconButton({ confirmClear = true }) { Icon(FluentIcons.Delete, S(R.string.clear_upcoming), tint = col.content) }
                 }
             }
         }
@@ -1336,12 +809,12 @@ private fun QueuePanel(vm: MainViewModel, col: PlayerColors, onSave: () -> Unit)
                 vm, it, i == p.index, col, { p.jumpTo(i) },
                 modifier = Modifier.reorderItem(reorder, i).then(
                     if (dragging) Modifier.clip(RoundedCornerShape(12.dp)).background(
-                        if (col.ambient) Color.Black.copy(alpha = 0.7f) else MaterialTheme.colorScheme.surfaceContainerHighest,
+                        if (col.ambient) Color.Black.copy(alpha = 0.7f) else FluentTheme.colors.background5,
                     ) else Modifier,
                 ),
                 leading = { DragHandle(reorder, i, col.sub) },
                 trailing = {
-                    IconButton({ p.removeAt(i) }) { Icon(Icons.Filled.Close, S(R.string.remove_from_queue), tint = col.sub) }
+                    IconButton({ vm.removeFromQueue(i) }) { Icon(FluentIcons.Dismiss, S(R.string.remove_from_queue), tint = col.sub) }
                 },
             )
         }
@@ -1354,13 +827,14 @@ private fun SaveQueueDialog(vm: MainViewModel, onDismiss: () -> Unit) {
         mutableStateOf(java.text.SimpleDateFormat("yyyy/MM/dd HH:mm", java.util.Locale.getDefault()).format(java.util.Date()))
     }
     AlertDialog(
+        scroll = true,
         onDismissRequest = onDismiss,
         title = { Text(S(R.string.save_as_playlist)) },
         text = {
             Column {
                 Text(
                     S(R.string.saves_songs_in_queue_except),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 Spacer(Modifier.height(8.dp))
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text(S(R.string.name)) })
@@ -1396,6 +870,8 @@ private fun VolumeSheet(vm: MainViewModel, onDismiss: () -> Unit, system: Boolea
     LaunchedEffect(usb) {
         while (true) {
             delay(400)
+            // 画面が見えていない間は、ここで待つ(音量を何度も問い合わせない)
+            androidx.compose.runtime.withFrameNanos { }
             if (!touching) v = read()
         }
     }
@@ -1410,11 +886,11 @@ private fun VolumeSheet(vm: MainViewModel, onDismiss: () -> Unit, system: Boolea
     }
     val land = isLandscape()
     val title: @Composable () -> Unit = {
-        Text(S(R.string.volume), style = MaterialTheme.typography.titleLarge)
+        Text(S(R.string.volume), style = FluentTheme.typography.title2)
         Text(
             (AudioEngine.output?.name ?: S(R.string.output)) + (if (usb) S(R.string.dac_volume_2) else "") +
                 (if (fine) S(R.string.fine_volume_now, "%.1f".format((v - 200) * 0.5f)) else ""),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
         )
     }
     val buttons: @Composable () -> Unit = {
@@ -1425,7 +901,7 @@ private fun VolumeSheet(vm: MainViewModel, onDismiss: () -> Unit, system: Boolea
         }
         Text(
             S(R.string.trace_around_dial_for_larger),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
             modifier = Modifier.padding(top = 12.dp),
         )
     }
@@ -1473,8 +949,8 @@ private fun VolumeDial(value: Int, max: Int, onTouch: (Boolean) -> Unit, onChang
     val change by rememberUpdatedState(onChange)
     val done by rememberUpdatedState(onDone)
     val touch by rememberUpdatedState(onTouch)
-    val track = MaterialTheme.colorScheme.surfaceVariant
-    val active = MaterialTheme.colorScheme.primary
+    val track = FluentTheme.colors.background5
+    val active = FluentTheme.colors.brandForeground1
     Box(
         Modifier.size(dialSize).pointerInput(max) {
             var acc = 0f
@@ -1505,7 +981,7 @@ private fun VolumeDial(value: Int, max: Int, onTouch: (Boolean) -> Unit, onChang
             val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke, size.height - stroke)
             val tl = Offset(inset, inset)
             drawArc(track, startAngle, sweep, false, tl, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
-            val f = value.toFloat() / max
+            val f = (value.toFloat() / max).coerceIn(0f, 1f)
             drawArc(active, startAngle, sweep * f, false, tl, arcSize, style = Stroke(stroke, cap = StrokeCap.Round))
             val ang = Math.toRadians((startAngle + sweep * f).toDouble())
             val rad = (size.width - stroke) / 2f
@@ -1514,14 +990,15 @@ private fun VolumeDial(value: Int, max: Int, onTouch: (Boolean) -> Unit, onChang
             drawCircle(active, stroke * 0.75f, c, style = Stroke(3.dp.toPx()))
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("$value", fontSize = 56.sp, fontWeight = FontWeight.Bold)
-            Text("/ $max", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // (文字の大きさの設定が大きくても、ダイヤルの輪に重ならないように、ダイヤルの大きさから決める)
+            Text("$value", fontSize = with(androidx.compose.ui.platform.LocalDensity.current) { (dialSize * 0.233f).toSp() }, fontWeight = FontWeight.Bold, maxLines = 1)
+            Text("/ $max", style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
         }
     }
 }
 
 @Composable
-private fun SleepTimerDialog(p: PlayerController, onDismiss: () -> Unit) {
+private fun SleepTimerDialog(p: PlayerController, fade: Boolean, onFade: (Boolean) -> Unit, onDismiss: () -> Unit) {
     val left = if (p.sleepAtMs > 0) ((p.sleepAtMs - SystemClock.elapsedRealtime()) / 60_000L + 1).coerceAtLeast(1) else 0L
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1535,7 +1012,7 @@ private fun SleepTimerDialog(p: PlayerController, onDismiss: () -> Unit) {
                         left > 0 -> S(R.string.stops_in_about_min, left)
                         else -> S(R.string.pauses_playback_after_selected_time)
                     },
-                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary,
+                    style = FluentTheme.typography.body2, color = FluentTheme.colors.brandForeground1,
                     modifier = Modifier.padding(bottom = 8.dp),
                 )
                 listOf(15, 30, 45, 60, 90, 120).forEach { m ->
@@ -1543,15 +1020,16 @@ private fun SleepTimerDialog(p: PlayerController, onDismiss: () -> Unit) {
                         S(R.string.min_2, m),
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { p.setSleep(m); onDismiss() }
                             .padding(horizontal = 8.dp, vertical = 12.dp),
-                        style = MaterialTheme.typography.bodyLarge,
+                        style = FluentTheme.typography.body1,
                     )
                 }
                 Text(
                     S(R.string.at_end_of_this_song),
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { p.stopAtTrackEnd(true); onDismiss() }
                         .padding(horizontal = 8.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.bodyLarge,
+                    style = FluentTheme.typography.body1,
                 )
+                SwitchRow(S(R.string.sleep_fade), S(R.string.sleep_fade_desc), fade, onFade)
             }
         },
         confirmButton = {
@@ -1583,8 +1061,8 @@ private fun GuideDialog(onDismiss: () -> Unit) {
             LazyColumn {
                 itemsIndexed(rows) { _, (k, v) ->
                     Column(Modifier.padding(vertical = 6.dp)) {
-                        Text(k, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-                        Text(v, style = MaterialTheme.typography.bodyMedium)
+                        Text(k, style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.brandForeground1)
+                        Text(v, style = FluentTheme.typography.body2)
                     }
                 }
             }
@@ -1606,7 +1084,8 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
     val ext = com.uyatame.ucrt.player.ExternalMedia
     val n = ext.now ?: return
     val ctx = LocalContext.current
-    val ambient = s.ambientPlayer
+    // 背景の設定: 0 = アンビエント(ジャケットをぼかす)、1 = 和紙、2 = ジャケット、3 = なし。和紙と「なし」は、テーマの明暗の上に出す
+    val ambient = s.playerBg == 0 || s.playerBg == 2
     val art = n.art
     val tint = rememberTint(art)
     val dim by animateFloatAsState(if (n.playing) 0f else 0.4f, tween(500), label = "dim")
@@ -1629,26 +1108,31 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
     var seeking by remember(n.title) { mutableStateOf<Float?>(null) }
     val dur = n.durationMs.coerceAtLeast(1)
 
-    Box(Modifier.fillMaxSize().playerBackdrop(ambient).pointerInput(Unit) {}) {
-        PlayerBackground(ambient, s.ambientBlur, if (ut.blurLevel > 0) ut.blurLevel else s.ambientBlurLevel, art, tint, dim)
+    // シートとメニューの後ろに映す写し(Liquid Glass)
+    val blurOn = com.uyatame.ucrt.glass.LocalGlass.current.blur
+    val cover = com.uyatame.ucrt.glass.rememberBackdrop(measure = false)
+    if (blurOn) com.uyatame.ucrt.glass.RegisterFrame(cover, cover = true)
+    Box(Modifier.fillMaxSize().backdropSource(cover, blurOn).playerBackdrop(ambient).pointerInput(Unit) {}) {
+        if (s.playerBg == 1) CalmBackground(1, tint, art, n.playing)
+        else PlayerBackground(ambient, s.playerBg == 0, 5, art, tint, dim)
         CompositionLocalProvider(LocalContentColor provides col.content) {
             val bars = if (isLandscape()) Modifier.windowInsetsPadding(WindowInsets.systemBars.union(WindowInsets.displayCutout))
             else Modifier.systemBarsPadding()
             Column(Modifier.fillMaxSize().then(bars)) {
                 // ---- 上の帯: 閉じる・どのアプリで再生中か・アプリを開く ----
                 Row(Modifier.fillMaxWidth().padding(top = 4.dp, start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClose) { Icon(Icons.Filled.KeyboardArrowDown, S(R.string.close), tint = col.content) }
+                    IconButton(onClose) { Icon(FluentIcons.ChevronDown, S(R.string.close), tint = col.content) }
                     Text(
-                        S(R.string.playing_in_app, n.appName), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                        S(R.string.playing_in_app, n.appName), style = FluentTheme.typography.body2Strong, fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
                     var menu by remember { mutableStateOf(false) }
                     Box {
-                        IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.menu), tint = col.content) }
+                        IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.menu), tint = col.content) }
                         DropdownMenu(menu, { menu = false }) {
                             DropdownMenuItem(
                                 text = { Text(S(R.string.open_app, n.appName)) },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.ExitToApp, null) },
+                                leadingIcon = { Icon(FluentIcons.SignOut, null) },
                                 onClick = { menu = false; ext.openApp(ctx) },
                             )
                         }
@@ -1660,7 +1144,7 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                         // 下へスワイプで閉じる(いつもの再生画面と同じ)
                         detectVerticalDragGestures(
                             onDragEnd = {
-                                if (drag > 220f) onClose()
+                                if (drag > 80.dp.toPx()) onClose()
                                 drag = 0f
                             },
                             onDragCancel = { drag = 0f },
@@ -1681,6 +1165,7 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 overlay = seeking?.let { fmtMs((it * dur).toLong()) },
                                 onPrev = { if (n.canPrev) ext.previous() }, onNext = { if (n.canNext) ext.next() }, onTap = {},
                                 corner = ut.artCorner.dp, frame = ut.artFrame, glow = if (ut.artGlow) col.accent else null,
+                                hidden = s.playerHideArt,
                             )
                         }
                     }
@@ -1697,7 +1182,7 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 leadingIcon = {
                                     Icon(
                                         AppIcons.MusicNote, null, Modifier.size(18.dp),
-                                        tint = if (col.ambient) col.sub else MaterialTheme.colorScheme.primary,
+                                        tint = if (col.ambient) col.sub else FluentTheme.colors.brandForeground1,
                                     )
                                 },
                                 colors = chipColors,
@@ -1708,13 +1193,13 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                         Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
                         // ---- 曲名 ----
                         MarqueeText(
-                            n.title, if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
+                            n.title, if (compact) FluentTheme.typography.title2 else FluentTheme.typography.title2,
                             LocalContentColor.current, FontWeight.Bold,
                         )
                         if (n.artist.isNotEmpty()) {
-                            MarqueeText(n.artist, if (compact) MaterialTheme.typography.bodyLarge else MaterialTheme.typography.titleMedium, col.sub)
+                            MarqueeText(n.artist, if (compact) FluentTheme.typography.body1 else FluentTheme.typography.body1Strong, col.sub)
                         }
-                        if (n.album.isNotEmpty() && !tiny) MarqueeText(n.album, MaterialTheme.typography.bodyMedium, col.sub)
+                        if (n.album.isNotEmpty() && !tiny) MarqueeText(n.album, FluentTheme.typography.body2, col.sub)
                         Spacer(Modifier.height(if (compact) 4.dp else 12.dp))
                         // ---- 再生位置(長さが分からない曲・シークできないアプリでは操作できない) ----
                         if (n.durationMs > 0) {
@@ -1736,9 +1221,9 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 } else SliderDefaults.colors(),
                             )
                             Row(Modifier.fillMaxWidth()) {
-                                Text(fmtMs((frac * dur).toLong()), style = MaterialTheme.typography.labelMedium, color = col.sub)
+                                Text(fmtMs((frac * dur).toLong()), style = FluentTheme.typography.caption1Strong, color = col.sub)
                                 Spacer(Modifier.weight(1f))
-                                Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = MaterialTheme.typography.labelMedium, color = col.sub)
+                                Text("-" + fmtMs(((1f - frac) * dur).toLong().coerceAtLeast(0)), style = FluentTheme.typography.caption1Strong, color = col.sub)
                             }
                         }
                         Spacer(Modifier.height(if (compact) 2.dp else 10.dp))
@@ -1752,12 +1237,12 @@ fun ExternalPlayerScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit)
                                 TransportSkip(false, n.canNext, skipSize, col, ut.controls, Modifier) { ext.next() }
                             }
                             IconButton({ ext.openApp(ctx) }) {
-                                Icon(Icons.AutoMirrored.Filled.ExitToApp, S(R.string.open_app, n.appName), tint = col.sub)
+                                Icon(FluentIcons.SignOut, S(R.string.open_app, n.appName), tint = col.sub)
                             }
                         }
                         Spacer(Modifier.height(if (compact) 2.dp else 8.dp))
                         Text(
-                            S(R.string.external_audio_note), style = MaterialTheme.typography.labelSmall, color = col.sub,
+                            S(R.string.external_audio_note), style = FluentTheme.typography.caption2, color = col.sub,
                             textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 8.dp),
                         )
                         Spacer(Modifier.height(if (compact) 2.dp else 6.dp))
@@ -1807,14 +1292,13 @@ fun MarqueeText(text: String, style: androidx.compose.ui.text.TextStyle, color: 
 }
 
 
-/** 再生画面の背景(リキッドグラスでアンビエントモードでなければ、にじむ色の壁紙) */
+/** 再生画面の下地(アンビエントモードなら黒) */
 @Composable
 private fun Modifier.playerBackdrop(ambient: Boolean): Modifier {
-    val sch = MaterialTheme.colorScheme
-    return if (LocalGlass.current && !ambient) glassWallpaper(sch.primary, sch.tertiary, sch.secondary, sch.surface, sch.surface.luminance() < 0.5f)
-    else background(if (ambient) Color.Black else sch.surface)
+    val sch = FluentTheme.colors
+    return background(if (ambient) Color.Black else sch.background1)
 }
 
 
 /** 再生操作のボタンの並び(壊れた値なら初めの並び) */
-fun controlOrder(v: String): String = if (v.length == 5 && v.toSet() == "RPXNS".toSet()) v else "RPXNS"
+fun controlOrder(v: String): String = if (v.length == 5 && v.toSet() == "RPXNS".toSet()) v else "SPXNR"

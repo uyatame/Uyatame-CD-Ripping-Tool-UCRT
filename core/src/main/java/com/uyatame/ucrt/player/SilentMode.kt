@@ -103,6 +103,7 @@ class SilentMode(context: Context, private val log: (String) -> Unit = {}) {
 }
 
 /** おやすみモード(Android 6.0 から)。古い Android でクラスの検証に失敗しないよう、呼ぶ所を分けておく */
+@android.annotation.TargetApi(23) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 private object DndApi {
     fun granted(nm: NotificationManager): Boolean = nm.isNotificationPolicyAccessGranted
     fun current(nm: NotificationManager): Int = nm.currentInterruptionFilter

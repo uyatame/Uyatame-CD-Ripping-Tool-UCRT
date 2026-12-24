@@ -113,6 +113,18 @@ class FfmpegSink(
     override fun finish() {
         if (finished) return
         finished = true
+        try {
+            finishInner()
+        } catch (e: Throwable) {
+            // 失敗したときも、FFmpeg と一時ファイルを残さない
+            writer.interrupt()
+            runCatching { proc.destroy() }
+            tmp.delete()
+            throw e
+        }
+    }
+
+    private fun finishInner() {
         if (writer.isAlive) offerOrFail(ByteArray(0))
         // 変換が長引いても、締め切りを付ける(超えたら FFmpeg を止める)
         writer.join(WAIT_MS)

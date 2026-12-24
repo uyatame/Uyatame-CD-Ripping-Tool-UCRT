@@ -60,6 +60,43 @@ internal object Usbfs {
 
     fun errno(): Int = Native.getLastError()
 
+    private val pollFn by lazy { runCatching { NativeLibrary.getInstance("c").getFunction("poll") }.getOrNull() }
+
+    /**
+     * 転送が終わるまで眠って待つ(poll)。usbfs は、終わった転送があると「書き込める」と知らせる。
+     * 待つ間は CPU を使わず、終わったらすぐ起きる(決まった間隔で見に行くより、起きる回数が少なく、次の転送の準備も遅れない)。
+     * 使えない端末では null を返すので、呼ぶ側は間隔を空けて見に行く方法に戻す
+     */
+    class CompletionWaiter(private val fd: Int) {
+        private val pfd = Memory(8)
+        var usable = pollFn != null
+            private set
+
+        /** 終わった転送があれば true、時間切れなら false、poll を使えなければ null */
+        fun await(timeoutMs: Int): Boolean? {
+            val f = pollFn
+            if (f == null || !usable) return null
+            pfd.setInt(0, fd)
+            pfd.setShort(4, (POLLOUT or POLLWRNORM).toShort())
+            pfd.setShort(6, 0)
+            val r = try {
+                f.invokeInt(arrayOf<Any?>(pfd, com.sun.jna.NativeLong(1), timeoutMs))
+            } catch (t: Throwable) {
+                usable = false
+                return null
+            }
+            if (r < 0) {
+                if (errno() == 4) return false // EINTR
+                usable = false
+                return null
+            }
+            return r > 0
+        }
+    }
+
+    private const val POLLOUT = 0x4
+    private const val POLLWRNORM = 0x100
+
     /** 1: low, 2: full, 3: high, 5 以上: super。取得できなければ 0 */
     fun speed(fd: Int): Int = runCatching { ioctl(fd, GET_SPEED, null) }.getOrDefault(0).coerceAtLeast(0)
 
@@ -88,7 +125,7 @@ internal class IsoUrb(val endpoint: Int, val packets: Int, val maxBytes: Int, va
     /** このURBに入れた「本物の音声」のフレーム数(無音の埋め草は含まない) */
     var dataFrames = 0
     var epoch = 0
-    var inFlight = false
+    @Volatile var inFlight = false
 
     /** パケットの記述(長さ・送れた長さ・状態 × パケット数)。まとめて書き込み・読み出しする */
     private val desc = IntArray(packets * 3)

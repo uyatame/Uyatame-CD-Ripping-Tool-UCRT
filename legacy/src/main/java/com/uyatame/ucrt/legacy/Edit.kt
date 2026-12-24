@@ -45,7 +45,7 @@ fun candidateRow(act: LegacyActivity, c: ReleaseCandidate, cdTracks: Int, enable
     col.setPadding(dp(16), dp(10), dp(16), dp(10))
     if (inUse) col.bgd(rounded(Pal.secondaryContainer, 12f))
     val over = hbox(act)
-    over.add(text(act, "MusicBrainz", Type.LabelSmall, Pal.onSurfaceVariant), w = WRAP, r = 6)
+    over.add(text(act, c.source, Type.LabelSmall, Pal.onSurfaceVariant), w = WRAP, r = 6)
     if (inUse) over.add(text(act, S(R.string.in_use), Type.LabelSmall, Pal.secondary).bold(), w = WRAP, r = 6)
     if (c.exact) over.add(text(act, S(R.string.disc_match), Type.LabelSmall, Pal.primary).bold(), w = WRAP)
     col.add(over)
@@ -53,7 +53,7 @@ fun candidateRow(act: LegacyActivity, c: ReleaseCandidate, cdTracks: Int, enable
     col.add(text(act, c.meta.artist, Type.BodyMedium, Pal.onSurfaceVariant))
     col.add(text(act, c.summary, Type.BodySmall, Pal.onSurfaceVariant, lines = 2))
     if (c.trackCount != cdTracks && c.trackCount > 0) col.add(text(act, S(R.string.track_count_differs_cd_has, cdTracks), Type.LabelSmall, Pal.error))
-    if (enabled) col.tap(12f) { onClick() } else col.alpha = 0.6f
+    if (enabled) col.tap(12f, if (inUse) rounded(Pal.secondaryContainer, 12f) else null) { onClick() } else col.alpha = 0.6f
     return col
 }
 
@@ -136,7 +136,8 @@ object Edit {
     // ================= 編集の画面 =================
 
     /** onSaved: 保存し終えたあと(設定の「ファイルのタグを編集」で、読み直すため) */
-    fun editAlbum(act: LegacyActivity, a: LibAlbum, onSaved: (() -> Unit)? = null) {
+    /** [focusUri] を渡すと、その曲のところまでスクロールして開く(曲のメニュー・再生画面から開いたとき) */
+    fun editAlbum(act: LegacyActivity, a: LibAlbum, focusUri: String? = null, onSaved: (() -> Unit)? = null) {
         if (saving) return
         fun num(v: Int) = if (v > 0) v.toString() else ""
         val form = TagForm(
@@ -195,6 +196,7 @@ object Edit {
             },
             note = if (unsupported > 0) S(R.string.songs_cant_be_edited_because, unsupported) else null,
             cover = coverRow,
+            focus = if (focusUri == null) -1 else a.tracks.indexOfFirst { it.uri == focusUri },
         )
         ed.loading = true
         act.openOverlay(ed.view) { act.closeOverlay(ed.view) }
@@ -245,6 +247,7 @@ object Edit {
                 LibAlbum("file:" + sorted.first().uri, k.first, k.second, sorted)
             }
             main.post {
+                if (act.isFinishing) return@post
                 when {
                     albums.isEmpty() -> act.snack(S(R.string.cannot_read_file))
                     albums.size == 1 -> editAlbum(act, albums[0])

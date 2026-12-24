@@ -51,13 +51,17 @@ object LockGuard {
         AppLog.log("lock screen: $s")
     }
 
+    /** 画面がついたあとの待ちの目印(取り消すため) */
+    private val screenOn = Any()
+
     fun register(ctx: Context) {
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context, i: Intent) {
                 runCatching {
                     when (i.action) {
-                        Intent.ACTION_SCREEN_OFF -> onScreenOff(c)
-                        Intent.ACTION_SCREEN_ON -> main.postDelayed({ runCatching { onScreenOn(c) } }, 350)
+                        Intent.ACTION_SCREEN_OFF -> { main.removeCallbacksAndMessages(screenOn); onScreenOff(c) }
+                        // (すぐ消したら取り消す)
+                        Intent.ACTION_SCREEN_ON -> main.postAtTime({ runCatching { onScreenOn(c) } }, screenOn, SystemClock.uptimeMillis() + 350)
                     }
                 }
             }
@@ -140,7 +144,8 @@ object LockGuard {
             com.uyatame.ucrt.legacy.compat.Api26.highChannel(nm, CHANNEL, S(R.string.lock_screen_channel))
             com.uyatame.ucrt.legacy.compat.Api26.builder(ctx, CHANNEL)
         } else @Suppress("DEPRECATION") Notification.Builder(ctx)
-        b.setSmallIcon(R.drawable.ic_stat_ucrt).setContentTitle(S(R.string.lock_screen_channel)).setAutoCancel(true).setFullScreenIntent(pi, true)
+        b.setSmallIcon(R.drawable.ic_stat_ucrt).setContentTitle(S(R.string.lock_screen_channel)).setAutoCancel(true)
+            .setContentIntent(pi).setFullScreenIntent(pi, true)
         // 種類を「アラーム」にする(Android 5.0 から。フルスクリーンで開いてもらいやすい。本家と同じ)
         if (Build.VERSION.SDK_INT >= 21) com.uyatame.ucrt.legacy.compat.Api21.alarmCategory(b)
         // 優先度と組み立ては Android 4.1 から(古い Android でクラスの検証に失敗しないよう、compat に分けてある)

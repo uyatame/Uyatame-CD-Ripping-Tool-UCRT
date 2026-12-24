@@ -243,8 +243,9 @@ class Mp3Decoder {
     private fun isFreeFormat(b: ByteArray, h: Int) = (u(b, h + 2) and 0xF0) == 0
     private fun isMpeg1(b: ByteArray, h: Int) = (u(b, h + 1) and 0x8) != 0
     private fun notMpeg25(b: ByteArray, h: Int) = (u(b, h + 1) and 0x10) != 0
-    private fun iStereo(b: ByteArray, h: Int) = (u(b, h + 3) and 0x10) != 0
-    private fun msStereoFlag(b: ByteArray, h: Int) = (u(b, h + 3) and 0x20) != 0
+    /** インテンシティステレオ(拡張のビットは、ジョイントステレオのときだけ意味を持つ) */
+    private fun iStereo(b: ByteArray, h: Int) = (u(b, h + 3) and 0xD0) == 0x50
+    private fun msStereoFlag(b: ByteArray, h: Int) = (u(b, h + 3) and 0xE0) == 0x60
     private fun stereoMode(b: ByteArray, h: Int) = (u(b, h + 3) shr 6) and 3
     private fun stereoModeExt(b: ByteArray, h: Int) = (u(b, h + 3) shr 4) and 3
     private fun layerOf(b: ByteArray, h: Int) = (u(b, h + 1) shr 1) and 3

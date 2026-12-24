@@ -46,7 +46,7 @@ object Volume {
         fun read(): Int = if (usb) UsbAudio.volume else if (fine) p.sp.getInt("appVolumeStep", 200) else am.getStreamVolume(AudioManager.STREAM_MUSIC)
         val s = Sheet(act)
         val col = vbox(act, Gravity.CENTER_HORIZONTAL)
-        col.setPadding(0, 0, 0, dp(32))
+        col.setPadding(dp(24), 0, dp(24), dp(32))
         col.add(text(act, S(R.string.volume), Type.TitleLarge), w = WRAP)
         col.add(text(act, Output.name(act) + if (usb) S(R.string.dac_volume_2) else "", Type.BodySmall, Pal.onSurfaceVariant), w = WRAP, b = 16)
         lateinit var dial: Dial
@@ -74,7 +74,7 @@ object Volume {
         plus.tap(26f, rounded(0, 26f, Pal.outline, 1f)) { setVol(dial.value + 1, true) }
         btns.add(plus, w = 52, h = 52)
         col.add(btns, w = WRAP)
-        col.add(text(act, S(R.string.trace_around_dial_for_larger), Type.BodySmall, Pal.onSurfaceVariant, lines = 2), w = WRAP, t = 12)
+        col.add(text(act, S(R.string.trace_around_dial_for_larger), Type.BodySmall, Pal.onSurfaceVariant, lines = 3).also { it.gravity = Gravity.CENTER }, w = WRAP, t = 12)
         s.add(col)
         // 本体の音量ボタンで変えたときも表示を合わせる
         val h = Handler(Looper.getMainLooper())
@@ -115,7 +115,10 @@ object Volume {
         override fun onDraw(cv: Canvas) {
             val stroke = dpf(18)
             val pad = dpf(16) + stroke / 2
-            r.set(pad, pad, width - pad, height - pad)
+            // 正方形でない枠でも、真ん中の円に描く
+            val rr = minOf(width, height) / 2f - pad
+            if (rr <= 0f) return
+            r.set(width / 2f - rr, height / 2f - rr, width / 2f + rr, height / 2f + rr)
             p.style = Paint.Style.STROKE
             p.strokeWidth = stroke
             p.strokeCap = Paint.Cap.ROUND

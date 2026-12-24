@@ -9,8 +9,32 @@ import java.io.File
  * - 作業の一時ファイル(取り込み・タグの書き換え・CD の書き込み): 作業中でなければ消す
  */
 object CacheCleaner {
-    /** NAS の曲の一時コピーの上限(約 500 MB) */
+    /** NAS の曲の一時コピーの上限の標準(約 500 MB) */
     const val NET_LIMIT = 500L shl 20
+    /** 設定で選べる上限(MB) */
+    val NET_LIMIT_CHOICES_MB = intArrayOf(200, 500, 1000, 2000, 4000, 8000)
+
+    /**
+     * NAS の曲の一時コピーの上限(設定。バイト)。NAS の再生(コンテンツプロバイダー)は、画面より先に動くことがあるので、
+     * 設定は小さな SharedPreferences に置き、起動したときに読む(loadNetLimit)
+     */
+    @Volatile var netLimit: Long = NET_LIMIT
+        private set
+    private const val NET_PREFS = "net_cache"
+
+    /** 保存した上限を読む(NAS の再生の準備のとき・アプリの起動のとき) */
+    fun loadNetLimit(ctx: android.content.Context) {
+        val mb = ctx.getSharedPreferences(NET_PREFS, android.content.Context.MODE_PRIVATE).getInt("limitMb", (NET_LIMIT shr 20).toInt())
+        netLimit = mb.coerceIn(100, 16000).toLong() shl 20
+    }
+
+    /** 上限を変えて保存する(MB)。小さくしたときは、超えた分を古いものから消す */
+    fun setNetLimitMb(ctx: android.content.Context, mb: Int) {
+        val v = mb.coerceIn(100, 16000)
+        ctx.getSharedPreferences(NET_PREFS, android.content.Context.MODE_PRIVATE).edit().putInt("limitMb", v).apply()
+        netLimit = v.toLong() shl 20
+        Thread({ runCatching { trimNet(ctx.cacheDir) } }, "net-cache-trim").start()
+    }
     /** NAS の曲の一時コピーを、使わなければ消すまでの期間(7 日) */
     const val NET_MAX_AGE_MS = 7L * 24 * 60 * 60_000
     /** ジャケットの縮小版の上限(約 200 MB) */
@@ -44,7 +68,7 @@ object CacheCleaner {
     }
 
     /** NAS の曲の一時コピーの片付け(10 分以内に使ったもの(取り込み中・再生中かもしれない)は消さない) */
-    fun trimNet(cacheDir: File, now: Long = System.currentTimeMillis(), limit: Long = NET_LIMIT): Long =
+    fun trimNet(cacheDir: File, now: Long = System.currentTimeMillis(), limit: Long = netLimit): Long =
         trim(File(cacheDir, NET_DIR), limit, NET_MAX_AGE_MS, now) { now - it.lastModified() < 10 * 60_000L }
 
     fun trimArt(cacheDir: File, now: Long = System.currentTimeMillis()): Long =

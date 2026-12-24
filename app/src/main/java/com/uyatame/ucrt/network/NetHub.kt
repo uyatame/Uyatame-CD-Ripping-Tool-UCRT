@@ -33,8 +33,13 @@ object NetHub {
         }
     }
 
+    /** 接続を捨てた回数。一覧の保存を、接続先を直す前のものと区別するため */
+    @Volatile var epoch = 0
+        private set
+
     @Synchronized
     fun invalidate(id: String) {
+        epoch++
         conns.remove(id)?.let { f -> Thread { runCatching { f.close() } }.start() }
     }
 

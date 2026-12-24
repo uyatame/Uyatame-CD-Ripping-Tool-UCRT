@@ -13,6 +13,18 @@ data class ReleaseInfo(
     val notes: String,
     /** リリースのページ(APK と変更点が載っている) */
     val pageUrl: String,
+    /** アプリの中で更新するための APK(リリースに置いてあれば) */
+    val apk: ApkAsset? = null,
+)
+
+/** リリースに置いてある APK */
+data class ApkAsset(
+    val name: String,
+    val url: String,
+    /** バイト数 */
+    val size: Long,
+    /** SHA-256(16 進の小文字)。GitHub が出していなければ null */
+    val sha256: String?,
 )
 
 /**
@@ -42,6 +54,7 @@ object UpdateCheck {
                 title = j.optString("name").ifBlank { tag },
                 notes = j.optString("body").trim(),
                 pageUrl = j.optString("html_url").ifBlank { RELEASES_PAGE },
+                apk = apkAsset(j, legacy = false),
             )
         } finally {
             c.disconnect()
@@ -88,10 +101,36 @@ object UpdateCheck {
                     title = j.optString("name").ifBlank { tag },
                     notes = j.optString("body").trim(),
                     pageUrl = j.optString("html_url").ifBlank { "https://github.com/$REPO/releases" },
+                    apk = apkAsset(j, legacy = true),
                 )
             }
         }
         return best
+    }
+
+    /**
+     * リリース(GitHub の API の JSON)に置いてある APK のうち、本家(UCRT_v….apk)か Legacy(UCRT_Legacy_….apk)のもの。
+     * 古い Legacy だけのリリース(legacy-v)の APK は、名前が UCRT_Legacy_ で始まらなくても Legacy として扱う
+     */
+    fun apkAsset(j: JSONObject, legacy: Boolean): ApkAsset? {
+        val assets = j.optJSONArray("assets") ?: return null
+        val legacyOnly = j.optString("tag_name").startsWith("legacy-v")
+        for (i in 0 until assets.length()) {
+            val a = assets.optJSONObject(i) ?: continue
+            val n = a.optString("name")
+            if (!n.endsWith(".apk", ignoreCase = true)) continue
+            val isLegacy = n.startsWith("UCRT_Legacy_", ignoreCase = true) || legacyOnly
+            if (isLegacy != legacy) continue
+            if (!legacy && !n.startsWith("UCRT_v", ignoreCase = true)) continue
+            val url = a.optString("browser_download_url")
+            // https 以外のアドレスは使わない
+            if (!url.startsWith("https://")) continue
+            val digest = a.optString("digest", "")
+            val sha = if (digest.startsWith("sha256:")) digest.removePrefix("sha256:").lowercase()
+                .takeIf { it.length == 64 && it.all { c -> c in '0'..'9' || c in 'a'..'f' } } else null
+            return ApkAsset(n, url, a.optLong("size", -1L), sha)
+        }
+        return null
     }
 
     private fun hasLegacyApk(j: JSONObject): Boolean {
@@ -105,13 +144,13 @@ object UpdateCheck {
 
     /**
      * release が、いま使っている版 current より新しいか。
-     * テスト用のビルド("0.5.0.test0.0.2")は、同じ番号のリリース("0.5.0")より古いものとして扱う
+     * テスト用のビルド("0.9.0.test0.10.75")は、リリースした "0.9.0" のあとに作ったもの(次のリリースの前)として扱う。
+     * 同じ番号のリリースは新しくない(以前は古いと見なして、テスト版で毎回「更新があります」と出し、入れると前の版に戻っていた)
      */
     fun isNewer(release: String, current: String): Boolean {
         val i = current.indexOf(".test")
         val base = if (i >= 0) current.substring(0, i) else current
-        val c = compare(release, base)
-        return c > 0 || (c == 0 && i >= 0)
+        return compare(release, base) > 0
     }
 
     /** "1.2.3" どうしを数字で比べる(足りない桁は 0) */

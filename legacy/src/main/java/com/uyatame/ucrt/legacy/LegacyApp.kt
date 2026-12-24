@@ -14,6 +14,9 @@ class LegacyApp : Application() {
     lateinit var prefs: Prefs; private set
     lateinit var store: Store; private set
     lateinit var lib: Lib; private set
+    /** 最後に再生履歴へ記録した曲(再生リストの 1 曲の id。同じ再生を 2 度数えないため) */
+    private var lastRecordedId = -1L
+    private var lastRecordedSerial = -1L
     lateinit var player: LegacyPlayer; private set
     lateinit var dsp: SoundDsp; private set
     private val main = Handler(Looper.getMainLooper())
@@ -27,6 +30,8 @@ class LegacyApp : Application() {
         Ui.init(this)
         Art.init(this)
         com.uyatame.ucrt.legacy.compat.Tls.install(this)
+        // 前にダウンロードした更新の APK は消す(入れ終わった・やめたもの)
+        com.uyatame.ucrt.update.ApkUpdate.cleanup(this)
         prefs = Prefs(this)
         store = Store(this)
         lib = Lib(this, prefs)
@@ -38,8 +43,19 @@ class LegacyApp : Application() {
         // ロック画面(画面の点灯・消灯を、アプリが動いている間ずっと受け取る)
         LockGuard.register(this)
         applySound()
-        Thread({ com.uyatame.ucrt.player.RgStore.load(this) }, "ucrt-rg").start()
-        player.onTrackStart = { item -> store.recordPlay(item.uri) }
+        Thread({
+            com.uyatame.ucrt.player.RgStore.load(this)
+            com.uyatame.ucrt.library.FeatureStore.load(this)
+        }, "ucrt-rg").start()
+        // 再生履歴・再生回数は、1 回の再生(再生リストの 1 曲)につき 1 度だけ数える
+        // (以前はシーク・出力の作り直しのたびに数え直していて、シークしただけで「よく聴く」の回数が増えていた。本家と同じ)
+        player.onTrackStart = { item ->
+            val serial = player.playSerial
+            if (item.id != lastRecordedId || serial != lastRecordedSerial) {
+                lastRecordedId = item.id; lastRecordedSerial = serial
+                store.recordPlay(item.uri)
+            }
+        }
         Thread({ store.load() }, "ucrt-store").start()
         lib.start()
         // 再生の状態が変わったら、前回の状態として保存する(続けて変わったときは 1 回にまとめる)
@@ -62,6 +78,7 @@ class LegacyApp : Application() {
     private fun applySound() {
         val p = prefs
         player.gapless = p.gapless
+        player.sleepFade = p.sleepFade
         dsp.apply(p)
         player.onQueueEnd = { ListQueue.onQueueEnd() }
         player.onSkipPastEnd = { ListQueue.skipToNextList() }

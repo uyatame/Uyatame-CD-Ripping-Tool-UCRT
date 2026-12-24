@@ -150,7 +150,8 @@ fun SpectrumView(
     delayMs: Int,
     color: Color,
     height: Dp,
-    onStyle: (Int) -> Unit,
+    /** タップで見せ方を切り替えたとき(null なら押しても何もせず、下にある物(ジャケットなど)が押される) */
+    onStyle: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     DisposableEffect(Unit) {
@@ -170,17 +171,20 @@ fun SpectrumView(
             if (still) {
                 // 止まっている間(一時停止・無音)は、画面の描き直しを頼まずに間隔をあけて音を確かめるだけにする
                 kotlinx.coroutines.delay(refresh.toLong().coerceAtLeast(50L))
+                // 画面が見えていない間(画面を消している・ほかのアプリ)は、ここで待つ(描画のコマが止まるので、戻るまで進まない)
+                withFrameNanos { }
                 val before = analyzer.bands.copyOf()
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { analyzer.update(delay) }
                 if (!analyzer.bands.contentEquals(before)) { still = false; lastCalc = 0L }
                 continue
             }
             val now = withFrameNanos { it }
-            if (now - lastCalc >= refresh * 1_000_000L) {
-                lastCalc = now
-                // 周波数の計算(FFT)は、画面のスレッドの外で行う
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { analyzer.update(delay) }
-            }
+            // 設定の「更新の間隔」ごとに 1 回だけ計算して描く(間隔の途中は待つ。以前は毎コマ描いていて、間隔を変えても見た目も電池も変わらなかった)
+            val wait = refresh * 1_000_000L - (now - lastCalc)
+            if (lastCalc != 0L && wait > 2_000_000L) { kotlinx.coroutines.delay(wait / 1_000_000L); continue }
+            lastCalc = now
+            // 周波数の計算(FFT)は、画面のスレッドの外で行う
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { analyzer.update(delay) }
             val moved = motion.step(analyzer, vocalNow, now)
             tick++
             // 動きがほとんど無くなったら、止まったものとして描き直しをやめる
@@ -193,8 +197,10 @@ fun SpectrumView(
     )
     val paints = remember(color) { SpectrumPaint(color, hi) }
     Canvas(
-        modifier.fillMaxWidth().height(height)
-            .clickable(remember { MutableInteractionSource() }, null) { onStyle((style + 1) % SpectrumStyle.COUNT) },
+        modifier.fillMaxWidth().height(height).then(
+            if (onStyle == null) Modifier
+            else Modifier.clickable(remember { MutableInteractionSource() }, null) { onStyle((style + 1) % SpectrumStyle.COUNT) },
+        ),
     ) {
         // 描き直しの合図(値そのものは使わない)
         if (tick < 0) return@Canvas
@@ -202,6 +208,7 @@ fun SpectrumView(
         val n = b.size
         val w = size.width
         val h = size.height
+        if (w < 1f || h < 4f) return@Canvas
         when (style) {
             SpectrumStyle.MIRROR -> {
                 val slot = w / n; val bw = slot * 0.62f; val cy = h / 2
@@ -211,7 +218,7 @@ fun SpectrumView(
                 }
             }
             SpectrumStyle.LINE -> {
-                val path = smoothPath(paints.path, b, { i -> w * i / (n - 1) }, { v -> h * (1 - v) })
+                val path = smoothPath(paints.path, b, { i -> w * i / (n - 1) }, { v -> val m = 1.25f * density; m + (h - m * 2) * (1 - v) })
                 val fill = paints.fill.apply { rewind(); addPath(path); lineTo(w, h); lineTo(0f, h); close() }
                 drawPath(fill, paints.lineFill)
                 drawPath(path, paints.lineStroke, style = Stroke(2.5f * density, cap = StrokeCap.Round))
@@ -226,7 +233,7 @@ fun SpectrumView(
                 val r = min(w, h) * 0.26f
                 for (i in 0 until n) {
                     val c = motion.cosT[i]; val s = motion.sinT[i]
-                    val o = r + h * 0.22f * b[i]
+                    val o = r + min(w, h) * 0.22f * b[i]
                     drawLine(color.copy(alpha = 0.9f), Offset(cx + c * r, cy + s * r), Offset(cx + c * o, cy + s * o), 2f * density, StrokeCap.Round)
                 }
                 drawCircle(hi.copy(alpha = 0.5f), r, Offset(cx, cy), style = Stroke(1f * density))
@@ -238,7 +245,7 @@ fun SpectrumView(
                     val x = i * slot + (slot - bw) / 2
                     val bh = max(2f, h * b[i])
                     drawRoundRect(brush, Offset(x, h - bh), Size(bw, bh), CornerRadius(bw * 0.35f))
-                    val py = (h - h * motion.peaks[i]).coerceAtMost(h - 2f)
+                    val py = (h - h * motion.peaks[i]).coerceIn(0.75f * density, (h - 2f).coerceAtLeast(0.75f * density))
                     drawLine(hi.copy(alpha = 0.8f), Offset(x, py), Offset(x + bw, py), 1.5f * density)
                 }
             }
@@ -281,9 +288,10 @@ fun VuMeterView(
     color: Color,
     textColor: Color,
     height: Dp,
-    onStyle: (Int) -> Unit,
+    /** タップで針とバーを切り替えたとき(null なら押しても何もせず、下にある物(ジャケットなど)が押される) */
+    onStyle: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
-    /** 針の文字盤(0 = 暖色、1 = 寒色、2 = 白盤) */
+    /** 針の文字盤(0 = 暖色、1 = 寒色、2 = 白盤、3 = なし) */
     face: Int = 0,
 ) {
     DisposableEffect(Unit) {
@@ -320,12 +328,18 @@ fun VuMeterView(
             if (still) {
                 // 止まっている間は、描き直しを頼まずに間隔をあけて音を確かめるだけ
                 kotlinx.coroutines.delay(refresh.toLong().coerceAtLeast(50L))
+                // 画面が見えていない間(画面を消している・ほかのアプリ)は、ここで待つ(描画のコマが止まるので、戻るまで進まない)
+                withFrameNanos { }
                 calc()
                 if (ok) { still = false; lastCalc = 0L }
                 continue
             }
             val now = withFrameNanos { it }
-            if (now - lastCalc >= refresh * 1_000_000L) { lastCalc = now; calc() }
+            // 設定の「更新の間隔」ごとに 1 回だけ計算して描く(スペクトラムと同じ)
+            val wait = refresh * 1_000_000L - (now - lastCalc)
+            if (lastCalc != 0L && wait > 2_000_000L) { kotlinx.coroutines.delay(wait / 1_000_000L); continue }
+            lastCalc = now
+            calc()
             val moved = meter.step(l, r, n, ok, now)
             tick++
             if (!ok && moved < 0.01f) still = true
@@ -334,17 +348,21 @@ fun VuMeterView(
     val argb = android.graphics.Color.argb((color.alpha * 255).toInt(), (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt())
     val targb = android.graphics.Color.argb((textColor.alpha * 255).toInt(), (textColor.red * 255).toInt(), (textColor.green * 255).toInt(), (textColor.blue * 255).toInt())
     Canvas(
-        modifier.fillMaxWidth().height(height)
-            .clickable(remember { MutableInteractionSource() }, null) { onStyle(if (style == 0) 1 else 0) },
+        modifier.fillMaxWidth().height(height).then(
+            if (onStyle == null) Modifier
+            else Modifier.clickable(remember { MutableInteractionSource() }, null) { onStyle(if (style == 0) 1 else 0) },
+        ),
     ) {
         if (tick < 0) return@Canvas
         @Suppress("USELESS_CAST", "CAST_NEVER_SUCCEEDS")
         val nc = drawContext.canvas.nativeCanvas as android.graphics.Canvas
         painter.face = face
+        // 文字盤なしのときは、目盛り・針を設定の色で描く(文字盤のある見せ方は、文字盤に合う色のまま)
+        painter.bareColor = argb
         if (style == 1) {
             painter.drawBars(nc, size.width, size.height, meter.peak[0], meter.peak[1], meter.hold[0], meter.hold[1], argb, targb, redDb.toFloat(), hold)
         } else {
-            painter.drawNeedles(nc, size.width, size.height, meter.needle[0], meter.needle[1])
+            painter.drawNeedles(nc, size.width, size.height, meter.needle[0], meter.needle[1], meter.peak[0], meter.peak[1])
         }
     }
 }

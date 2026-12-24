@@ -11,13 +11,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Checkbox
+import com.uyatame.ucrt.fluent.FilterChip
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.RadioButton
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -41,6 +41,7 @@ fun BurnDialog(vm: MainViewModel) {
     var confirmClose by remember { mutableStateOf(false) }
     if (confirmClose) {
         AlertDialog(
+            scroll = true,
             onDismissRequest = { confirmClose = false },
             title = { Text(S(R.string.cancel_writing)) },
             text = { Text(S(R.string.prepared_data_will_be_deleted)) },
@@ -56,24 +57,24 @@ fun BurnDialog(vm: MainViewModel) {
         title = { Text(if (b.stage == 1) S(R.string.write_complete) else S(R.string.write_to_cd)) },
         text = {
             Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(b.title, style = MaterialTheme.typography.titleSmall)
+                Text(b.title, style = FluentTheme.typography.body2Strong)
                 Text(
                     S(R.string.tracks_3, img.tracks.size, min, "%02d".format(sec)),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 if (writing) {
                     Text(
                         if (vm.busyKind == 4) S(R.string.erasing) else S(R.string.writing, (vm.ripOverall * 100).toInt()),
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = FluentTheme.typography.body2,
                     )
                     UProgress({ vm.ripOverall }, Modifier.fillMaxWidth())
                     Text(
                         S(R.string.dont_disconnect_drive_or_let),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1,
                     )
                 } else if (b.stage == 0) {
-                    Text(S(R.string.insert_blank_cd_r_or), style = MaterialTheme.typography.bodyMedium)
-                    Text(S(R.string.write_speed), style = MaterialTheme.typography.labelLarge)
+                    Text(S(R.string.insert_blank_cd_r_or), style = FluentTheme.typography.body2)
+                    Text(S(R.string.write_speed), style = FluentTheme.typography.body2Strong)
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf(4, 8, 16, 0).forEach { x ->
                             FilterChip(speed == x, { speed = x }, label = { Text(if (x == 0) S(R.string.max) else "${x}x") })
@@ -81,23 +82,23 @@ fun BurnDialog(vm: MainViewModel) {
                     }
                     Text(
                         S(R.string.slower_speeds_are_more_reliable),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                     )
                     Row(Modifier.fillMaxWidth().clickable { test = !test }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(test, { test = it })
                         Column {
-                            Text(S(R.string.test_write), style = MaterialTheme.typography.bodyLarge)
+                            Text(S(R.string.test_write), style = FluentTheme.typography.body1)
                             Text(
                                 S(R.string.simulates_entire_write_without_burning),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                             )
                         }
                     }
                 }
                 if (b.message.isNotEmpty()) {
                     Text(
-                        b.message, style = MaterialTheme.typography.bodyMedium,
-                        color = if (b.error) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        b.message, style = FluentTheme.typography.body2,
+                        color = if (b.error) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.brandForeground1,
                     )
                 }
                 Spacer(Modifier.height(4.dp))
@@ -107,7 +108,7 @@ fun BurnDialog(vm: MainViewModel) {
             when {
                 writing -> TextButton({ vm.cancelRip() }) { Text(S(R.string.stop)) }
                 b.stage == 1 -> TextButton({ vm.burnAgain() }) { Text(S(R.string.write_another)) }
-                else -> Row {
+                else -> {
                     if (b.canErase) TextButton({ vm.eraseDisc() }) { Text(S(R.string.erase)) }
                     TextButton({ vm.writeDisc(speed, test) }) { Text(S(R.string.write)) }
                 }
@@ -129,25 +130,25 @@ fun BurnTracksDialog(vm: MainViewModel) {
         onDismissRequest = { vm.burnRequest = null },
         title = { Text(S(R.string.write_to_cd)) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(req.first, style = MaterialTheme.typography.titleSmall)
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(req.first, style = FluentTheme.typography.body2Strong)
                 Text(
                     S(R.string.tracks_about_min, req.second.size, (totalSec + 59) / 60),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
                 if (totalSec > 80 * 60) {
-                    Text(S(R.string.too_long_for_one_cd), color = MaterialTheme.colorScheme.error)
+                    Text(S(R.string.too_long_for_one_cd), color = FluentTheme.colors.dangerForeground1)
                 }
-                Text(S(R.string.gap_between_tracks), style = MaterialTheme.typography.labelLarge)
+                Text(S(R.string.gap_between_tracks), style = FluentTheme.typography.body2Strong)
                 listOf(2 to S(R.string.n2_seconds_standard_for_cds), 0 to S(R.string.none_for_continuous_tracks_e)).forEach { (v, label) ->
                     Row(Modifier.fillMaxWidth().clickable { gap = v }, verticalAlignment = Alignment.CenterVertically) {
                         RadioButton(gap == v, { gap = v })
-                        Text(label, style = MaterialTheme.typography.bodyMedium)
+                        Text(label, style = FluentTheme.typography.body2)
                     }
                 }
                 Text(
                     S(R.string.tracks_are_converted_to_cd),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
                 )
             }
         },

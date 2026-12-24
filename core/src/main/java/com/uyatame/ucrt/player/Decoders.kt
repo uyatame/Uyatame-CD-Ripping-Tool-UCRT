@@ -103,6 +103,21 @@ internal object Decoders {
                     last = e
                 }
             }
+            // 拡張子と中身が違うファイル: 中身を見て、もう一度だけ開いてみる
+            val real = runCatching { sniff(input) }.getOrNull()
+            if (real == "dsd") {
+                input.close()
+                return openDsd(ctx, uri, hq)
+            }
+            if (real != null && real !in tried) {
+                try {
+                    val d = create(real, input)
+                    d.open()
+                    return Opened(d, input)
+                } catch (e: Exception) {
+                    last = e
+                }
+            }
             throw (last as? IOException) ?: IOException(last?.message ?: "cannot decode $name", last)
         } catch (e: Exception) {
             input.close()

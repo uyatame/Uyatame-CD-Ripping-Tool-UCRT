@@ -90,7 +90,8 @@ class DacKeepAliveService : Service() {
     private lateinit var am: AudioManager
     private var device: AudioDeviceInfo? = null
     private var thread: Thread? = null
-    @Volatile private var stopFlag = false
+    /** 今の無音のスレッドを止める印(スレッドごとに持つ。次を始めたときに、前のスレッドが動き直さないように) */
+    private var stopFlag = java.util.concurrent.atomic.AtomicBoolean()
     private var wake: PowerManager.WakeLock? = null
 
     /** 抜き差しの知らせを止める関数 */
@@ -180,17 +181,18 @@ class DacKeepAliveService : Service() {
     }
 
     private fun startSilence(d: AudioDeviceInfo) {
-        stopFlag = false
+        val flag = java.util.concurrent.atomic.AtomicBoolean()
+        stopFlag = flag
         wake = runCatching {
             androidx.core.content.ContextCompat.getSystemService(this, PowerManager::class.java)?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ucrt:dac-keepalive")
                 ?.apply { setReferenceCounted(false); acquire() }
         }.getOrNull()
-        thread = Thread({ playSilence(d) }, "dac-keepalive").apply { isDaemon = true; start() }
+        thread = Thread({ playSilence(d, flag) }, "dac-keepalive").apply { isDaemon = true; start() }
         AudioEngine.log("dac keep-alive: keeping ${d.productName} (type ${d.type}) awake")
     }
 
     private fun stopSilence() {
-        stopFlag = true
+        stopFlag.set(true)
         thread?.interrupt()
         thread?.let { runCatching { it.join(800) } }
         thread = null
@@ -198,7 +200,7 @@ class DacKeepAliveService : Service() {
         wake = null
     }
 
-    private fun playSilence(d: AudioDeviceInfo) {
+    private fun playSilence(d: AudioDeviceInfo, stopFlag: java.util.concurrent.atomic.AtomicBoolean) {
         val rate = 48000
         val min = AudioTrack.getMinBufferSize(rate, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
         if (min <= 0) return
@@ -214,8 +216,11 @@ class DacKeepAliveService : Service() {
         try {
             t.setPreferredDevice(d)
             t.play()
-            while (!stopFlag && !Thread.currentThread().isInterrupted) {
-                if (t.write(zeros, 0, zeros.size) < 0) break
+            while (!stopFlag.get() && !Thread.currentThread().isInterrupted) {
+                // (待たずに書く。書き込みの待ちの間は止められず、メインスレッドを待たせてしまう)
+                val n = t.write(zeros, 0, zeros.size, AudioTrack.WRITE_NON_BLOCKING)
+                if (n < 0) break
+                if (n < zeros.size) Thread.sleep(10)
             }
         } catch (_: Exception) {
         } finally {

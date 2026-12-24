@@ -15,6 +15,8 @@ import com.uyatame.ucrt.library.QualityClass
 import com.uyatame.ucrt.legacy.ui.ArtView
 import com.uyatame.ucrt.legacy.ui.Btn
 import com.uyatame.ucrt.legacy.ui.CheckView
+import com.uyatame.ucrt.legacy.ui.chip
+import com.uyatame.ucrt.legacy.ui.chipRow
 import com.uyatame.ucrt.legacy.ui.Icons
 import com.uyatame.ucrt.legacy.ui.Pal
 import com.uyatame.ucrt.legacy.ui.Sheet
@@ -27,6 +29,7 @@ import com.uyatame.ucrt.legacy.ui.badge
 import com.uyatame.ucrt.legacy.ui.bgd
 import com.uyatame.ucrt.legacy.ui.button
 import com.uyatame.ucrt.legacy.ui.dp
+import com.uyatame.ucrt.legacy.ui.enabled
 import com.uyatame.ucrt.legacy.ui.field
 import com.uyatame.ucrt.legacy.ui.hbox
 import com.uyatame.ucrt.legacy.ui.icon
@@ -88,12 +91,28 @@ object Actions {
     fun playTracks(list: List<LibTrack>, start: Int, shuffle: Boolean = false, source: ListQueue.Src? = null) {
         if (list.isEmpty()) return
         ListQueue.source = source
-        if (shuffle) app.player.play(list, (list.indices).random(), true) else app.player.play(list, start)
+        // シャッフルのボタンがオンなら、押した曲から始めて残りを混ぜる(以前は曲を押すたびにシャッフルがオフに戻っていた。本家と同じ)
+        if (shuffle) app.player.play(list, (list.indices).random(), true) else app.player.play(list, start, app.player.shuffle)
     }
 
     fun playAlbum(a: LibAlbum, start: Int, shuffle: Boolean = false) = playTracks(a.tracks, start, shuffle, ListQueue.Src(ListQueue.ALBUM, a.key))
 
-    fun shuffleAll() = playTracks(app.lib.albums.flatMap { it.tracks }, 0, shuffle = true)
+    /** 全曲シャッフル。全曲シャッフルに入れない曲・ジャンルは除く(本家と同じ)。1 曲も残らなければ知らせる */
+    fun shuffleAll(act: LegacyActivity? = null) {
+        val st = app.store
+        val genres = st.skipGenres.toHashSet()
+        val list = app.lib.albums.asSequence().flatMap { it.tracks.asSequence() }
+            .filter { !st.isSkip(it.uri) && (genres.isEmpty() || it.genre !in genres) }.toList()
+        if (list.isEmpty()) { if (app.lib.albums.isNotEmpty()) act?.snack(S(R.string.shuffle_skip_all_skipped)); return }
+        playTracks(list, 0, shuffle = true)
+    }
+
+    /** 全曲シャッフルに入れない(on)・入れる(off)。「元に戻す」付きで知らせる */
+    fun setShuffleSkip(act: LegacyActivity, list: List<LibTrack>, on: Boolean) {
+        val before = app.store.skipTracks
+        app.store.setSkip(list.map { it.uri }, on)
+        act.snackAction(S(if (on) R.string.shuffle_skip_added else R.string.shuffle_skip_removed, list.size), S(R.string.undo)) { app.store.restoreSkip(before) }
+    }
 
     fun playNext(act: LegacyActivity, list: List<LibTrack>) {
         if (list.isEmpty()) return
@@ -111,25 +130,34 @@ object Actions {
 
     fun toggleFav(act: LegacyActivity, uri: String) {
         val on = !app.store.isFav(uri)
+        val before = app.store.favTracks
         app.store.toggleFav(uri)
-        act.snack(if (on) S(R.string.added_to_favorites) else S(R.string.removed_from_favorites))
+        // 外したときは「元に戻す」を出す(外す前の並びの位置に戻す。本家と同じ)
+        if (on) act.snack(S(R.string.added_to_favorites))
+        else act.snackAction(S(R.string.removed_from_favorites), S(R.string.undo)) { app.store.restoreFavTracks(before) }
     }
 
     fun toggleFavAlbum(act: LegacyActivity, key: String) {
         val on = !app.store.isFavAlbum(key)
+        val before = app.store.favAlbums
         app.store.toggleFavAlbum(key)
-        act.snack(if (on) S(R.string.album_added_to_favorites) else S(R.string.removed_from_favorites))
+        if (on) act.snack(S(R.string.album_added_to_favorites))
+        else act.snackAction(S(R.string.removed_from_favorites), S(R.string.undo)) { app.store.restoreFavAlbums(before) }
     }
 
     fun toggleCheck(act: LegacyActivity, uri: String) {
         val on = !app.store.isCheck(uri)
+        val before = app.store.checkTracks
         app.store.setCheck(listOf(uri), on)
-        act.snack(if (on) S(R.string.added_to_sound_check) else S(R.string.removed_from_sound_check))
+        if (on) act.snack(S(R.string.added_to_sound_check))
+        else act.snackAction(S(R.string.removed_from_sound_check), S(R.string.undo)) { app.store.restoreCheck(before) }
     }
 
     fun setCheck(act: LegacyActivity, list: List<LibTrack>, on: Boolean) {
+        val before = app.store.checkTracks
         app.store.setCheck(list.map { it.uri }, on)
-        act.snack(if (on) S(R.string.added_songs_to_sound_check, list.size) else S(R.string.removed_from_sound_check))
+        if (on) act.snack(S(R.string.added_songs_to_sound_check, list.size))
+        else act.snackAction(S(R.string.removed_from_sound_check), S(R.string.undo)) { app.store.restoreCheck(before) }
     }
 
     fun addToPlaylist(act: LegacyActivity, id: String, uris: List<String>) {
@@ -142,6 +170,55 @@ object Actions {
     fun createPlaylist(act: LegacyActivity, name: String, uris: List<String>) {
         app.store.createPlaylist(name, uris)
         act.snack(S(R.string.created_playlist, name.trim()))
+    }
+
+    /**
+     * ジャンルを選んで(いくつでも)、その曲でプレイリストを作る(本家と同じ)。
+     * ジャンルの順に、ジャンルのページと同じくアルバムごとにまとめて入れる。名前は選んだジャンル(変えられる)
+     */
+    fun genrePlaylistDialog(act: LegacyActivity, genres: List<Triple<String, Int, Int>>) {
+        val picked = LinkedHashSet<String>()
+        val label: (String) -> String = { g -> g.ifEmpty { S(R.string.unknown_genre) } }
+        val d = UDialog(act).title(S(R.string.genre_playlist))
+        val name = field(act, "", S(R.string.name))
+        var edited = false
+        var auto = ""
+        val info = text(act, "", Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
+        fun update() {
+            val newAuto = picked.joinToString(" / ") { label(it) }
+            if (!edited) { name.setText(newAuto); name.setSelection(name.text.length) }
+            auto = newAuto
+            info.text = S(R.string.genre_playlist_desc, picked.size, genres.filter { it.first in picked }.sumOf { it.second })
+        }
+        name.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { if (s?.toString() != auto) edited = true }
+        })
+        d.view(name)
+        d.body.add(info, t = 6, b = 4)
+        for ((g, n, _) in genres) {
+            val row = hbox(act)
+            val cb = CheckView(act, false) { on -> if (on) picked.add(g) else picked.remove(g); update() }
+            row.add(cb, w = 40, h = 40)
+            row.add(text(act, label(g), Type.BodyLarge, Pal.onSurface), w = 0, weight = 1f, l = 4)
+            row.add(text(act, S(R.string.songs_4, n), Type.BodySmall, Pal.onSurfaceVariant), w = WRAP, r = 4)
+            row.setOnClickListener { cb.checked = !cb.checked; if (cb.checked) picked.add(g) else picked.remove(g); update() }
+            d.body.add(row)
+        }
+        update()
+        d.button(S(R.string.cancel)) { d.dismiss() }
+        d.button(S(R.string.create)) {
+            if (picked.isEmpty()) return@button
+            val lib = app.lib
+            val uris = picked.flatMap { g ->
+                lib.albums.flatMap { a -> a.tracks.filter { it.genre == g } }.groupBy { lib.albumKeyOf(it.uri) ?: it.album }.values.flatten()
+            }.map { it.uri }.distinct()
+            if (uris.isEmpty()) return@button
+            d.dismiss()
+            createPlaylist(act, name.text.toString().ifBlank { auto }, uris)
+        }
+        d.show()
     }
 
     // ---------------- メニュー ----------------
@@ -179,15 +256,31 @@ object Actions {
             go { toggleCheck(act, t.uri) }
         })
         s.add(sheetAction(act, Icons.PlaylistAdd, S(R.string.add_to_playlist)) { go { playlistPick(act, listOf(t.uri)) } })
+        // 全曲シャッフルに入れない・入れる(ASMR・ポッドキャストなど)
+        val skip = app.store.isSkip(t.uri)
+        s.add(sheetAction(act, Icons.Shuffle, S(if (skip) R.string.shuffle_skip_include else R.string.shuffle_skip_exclude)) { go { setShuffleSkip(act, listOf(t), !skip) } })
         s.add(sheetAction(act, Icons.CheckCircle, S(R.string.select_multiple_add_to_playlist)) { go { act.startSelection(t.uri) } })
         if (playlist != null) {
-            s.add(sheetAction(act, Icons.Delete, S(R.string.remove_from_this_playlist)) { go { app.store.removeFromPlaylist(playlist.first, playlist.second) } })
+            s.add(sheetAction(act, Icons.Delete, S(R.string.remove_from_this_playlist)) {
+                go {
+                    val before = app.store.playlistUris(playlist.first)
+                    app.store.removeFromPlaylist(playlist.first, playlist.second)
+                    // 「元に戻す」付きで知らせる(本家と同じ)
+                    if (before != null) act.snackAction(S(R.string.removed_from_playlist), S(R.string.undo)) { app.store.restorePlaylist(playlist.first, before) }
+                }
+            })
         }
         app.lib.albumKeyOf(t.uri)?.let { k ->
             s.add(sheetAction(act, Icons.Album, S(R.string.go_to_album)) { go { act.openRoute("album:$k") } })
         }
         s.add(sheetAction(act, Icons.Person, S(R.string.go_to_artist)) { go { act.openRoute("artist:" + artistOf(t)) } })
         s.add(sheetAction(act, Icons.Info, S(R.string.song_details)) { go { trackInfo(act, t) } })
+        // この曲に似た曲のプレイリスト(本家と同じ)
+        s.add(sheetAction(act, Icons.Star, S(R.string.similar_playlist)) { go { createSimilarPlaylist(act, t) } })
+        // 曲情報の編集(この曲のアルバムの編集を開く。本家と同じ)
+        app.lib.albumByKey(app.lib.albumKeyOf(t.uri))?.let { a ->
+            s.add(sheetAction(act, Icons.Edit, S(R.string.edit_track_info)) { go { Edit.editAlbum(act, a, focusUri = t.uri) } })
+        }
         s.body.addDivider()
         s.add(sheetAction(act, Icons.Delete, S(R.string.delete_file)) { go { deleteDialog(act, listOf(t)) } })
         s.body.add(View(act), h = 16)
@@ -213,10 +306,13 @@ object Actions {
             go { setCheck(act, a.tracks, !allCheck) }
         })
         s.add(sheetAction(act, Icons.PlaylistAdd, S(R.string.add_to_playlist)) { go { playlistPick(act, a.tracks.map { it.uri }) } })
+        val allSkip = a.tracks.all { app.store.isSkip(it.uri) }
+        s.add(sheetAction(act, Icons.Shuffle, S(if (allSkip) R.string.shuffle_skip_include_album else R.string.shuffle_skip_exclude_album)) { go { setShuffleSkip(act, a.tracks, !allSkip) } })
         s.add(sheetAction(act, Icons.Person, S(R.string.go_to_artist)) { go { act.openRoute("artist:" + a.artist) } })
         if (act.libStack.lastOrNull() != "album:" + a.key) {
             s.add(sheetAction(act, Icons.Album, S(R.string.go_to_album)) { go { act.openRoute("album:" + a.key) } })
         }
+        s.add(sheetAction(act, Icons.Edit, S(R.string.edit_track_info)) { go { Edit.editAlbum(act, a) } })
         s.add(sheetAction(act, Icons.Album, S(R.string.burn_to_cd)) { go { Burn.request(act, a.title, a.tracks) } })
         s.add(sheetAction(act, Icons.Upload, S(R.string.mb_upload)) { go { MbUpload.album(act, a) } })
         s.body.addDivider()
@@ -241,14 +337,16 @@ object Actions {
                 if (n.isNotBlank()) { createPlaylist(act, n, uris); d.dismiss() }
             }
         }
-        if (app.store.playlists.isEmpty()) creating() else {
+        // スマートプレイリストは条件で中身が決まるので、手で追加する先には出さない(本家と同じ)
+        val lists = app.store.playlists.filter { it.rule == null }
+        if (lists.isEmpty()) creating() else {
             val add = hbox(act)
             add.setPadding(0, dp(12), 0, dp(12))
             add.add(icon(act, Icons.Add, Pal.primary), w = 24, h = 24, r = 16)
             add.add(text(act, S(R.string.new_playlist), Type.BodyLarge, Pal.primary))
             add.tap(8f) { d.dismiss(); playlistNew(act, uris) }
             box.add(add, t = 8)
-            for (p in app.store.playlists) {
+            for (p in lists) {
                 val row = hbox(act)
                 row.setPadding(0, dp(12), 0, dp(12))
                 row.add(icon(act, Icons.Queue, Pal.onSurfaceVariant), w = 24, h = 24, r = 16)
@@ -267,6 +365,191 @@ object Actions {
     }
 
     /** 名前を入れるダイアログ(本家の PlaylistNameDialog) */
+    // ---------------- スマートプレイリスト(本家と同じ) ----------------
+
+    /** 条件に合う曲(ランダムの並べ方は日ごとに変わる) */
+    fun smartTracks(rule: com.uyatame.ucrt.library.SmartRule): List<LibTrack> {
+        val last = HashMap<String, Long>()
+        for (h in app.store.history) if ((last[h.uri] ?: 0L) < h.time) last[h.uri] = h.time
+        val now = System.currentTimeMillis()
+        return rule.select(
+            app.lib.albums.flatMap { it.tracks }, app.store.counts, last, now, now / (24L * 60 * 60 * 1000),
+            com.uyatame.ucrt.library.FeatureStore.snapshot(),
+        )
+    }
+
+    /** この曲に似た曲のプレイリストを作る(似ている順のスマートプレイリスト。本家と同じ) */
+    fun createSimilarPlaylist(act: LegacyActivity, t: LibTrack) {
+        val r = com.uyatame.ucrt.library.SmartRule(order = 4, limit = 50, seed = t.uri)
+        app.store.createPlaylist(S(R.string.similar_playlist_name, t.title), smartTracks(r).map { it.uri }, r.toJson())
+        act.snack(S(R.string.similar_playlist_made, t.title))
+    }
+
+    /** おすすめのプレイリストを作る(まだ無いものだけ。本家と同じ) */
+    fun recommendDialog(act: LegacyActivity) {
+        val d = UDialog(act).title(S(R.string.rec_make))
+        d.view(text(act, S(R.string.rec_make_desc, com.uyatame.ucrt.library.FeatureStore.count), Type.BodyMedium, lines = 0))
+        d.button(S(R.string.cancel)) { d.dismiss() }
+        d.button(S(R.string.rec_analyze)) { d.dismiss(); Rg.start(act, false) }
+        d.button(S(R.string.create)) {
+            d.dismiss()
+            val presets = listOf(
+                S(R.string.rec_similar_favorites) to com.uyatame.ucrt.library.SmartRule(order = 4, limit = 50),
+                S(R.string.rec_relaxed) to com.uyatame.ucrt.library.SmartRule(tempo = 1, tone = 1, order = 1, limit = 50),
+                S(R.string.rec_upbeat) to com.uyatame.ucrt.library.SmartRule(tempo = 3, tone = 2, order = 1, limit = 50),
+                S(R.string.rec_rediscover) to com.uyatame.ucrt.library.SmartRule(plays = 3, notPlayedDays = 90, order = 1, limit = 50),
+            )
+            val have = app.store.playlists.map { it.name }.toHashSet()
+            var made = 0
+            for ((name, r) in presets) {
+                if (name in have) continue
+                app.store.createPlaylist(name, smartTracks(r).map { it.uri }, r.toJson())
+                made++
+            }
+            act.snack(
+                if (made == 0) S(R.string.rec_already)
+                else S(R.string.rec_made, made) + if (com.uyatame.ucrt.library.FeatureStore.count < 20) S(R.string.separator) + S(R.string.rec_need_analysis) else "",
+            )
+        }
+        d.show()
+    }
+
+    /** スマートプレイリストの中身を、今のライブラリと再生の記録で作り直す(id が null なら全部) */
+    fun refreshSmart(id: String? = null) {
+        if (app.lib.albums.isEmpty()) return
+        for (p in app.store.playlists) {
+            if (id != null && p.id != id) continue
+            val rule = p.rule ?: continue
+            val r = com.uyatame.ucrt.library.SmartRule.fromJson(rule) ?: continue
+            app.store.setSmart(p.id, rule, smartTracks(r).map { it.uri })
+        }
+    }
+
+    /** スマートプレイリストを作る・条件を変える(id が null なら新しく作る) */
+    fun smartDialog(act: LegacyActivity, id: String?, initial: com.uyatame.ucrt.library.SmartRule?, initialName: String = "") {
+        val i0 = initial ?: com.uyatame.ucrt.library.SmartRule()
+        val dayChoices = listOf(0, 7, 30, 90, 365)
+        val limitChoices = listOf(0, 25, 50, 100, 250)
+        var quality = i0.quality
+        var plays = i0.plays
+        var notPlayed = dayChoices.indexOf(i0.notPlayedDays).coerceAtLeast(0)
+        var added = dayChoices.indexOf(i0.addedDays).coerceAtLeast(0)
+        var order = i0.order
+        var limit = limitChoices.indexOf(i0.limit).coerceAtLeast(0)
+        var tempo = i0.tempo
+        var tone = i0.tone
+        val genres = LinkedHashSet(i0.genres)
+        val d = UDialog(act).title(if (id == null) S(R.string.smart_playlist) else S(R.string.smart_edit))
+        val name = field(act, initialName, S(R.string.name))
+        d.view(name)
+        val count = text(act, "", Type.BodySmall, Pal.primary)
+        count.setPadding(0, dp(6), 0, 0)
+        d.view(count)
+        val yearFrom = field(act, if (i0.yearFrom > 0) i0.yearFrom.toString() else "", S(R.string.smart_from))
+        val yearTo = field(act, if (i0.yearTo > 0) i0.yearTo.toString() else "", S(R.string.smart_to))
+        for (f in listOf(yearFrom, yearTo)) {
+            f.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            f.filters = arrayOf(android.text.InputFilter.LengthFilter(4))
+        }
+        val rule = {
+            com.uyatame.ucrt.library.SmartRule(
+                quality, plays, dayChoices[notPlayed], dayChoices[added], genres.toSet(),
+                yearFrom.text.toString().toIntOrNull() ?: 0, yearTo.text.toString().toIntOrNull() ?: 0, order, limitChoices[limit],
+                tempo, tone, i0.seed,
+            )
+        }
+        val updateCount = { count.text = S(R.string.smart_count, smartTracks(rule()).size) }
+        // 選ぶものの帯(チップ。選んだら並びを作り直す)
+        fun choice(title: String, options: List<String>, get: () -> Int, set: (Int) -> Unit) {
+            val h = text(act, title, Type.LabelLarge)
+            h.setPadding(0, dp(12), 0, dp(4))
+            d.view(h)
+            val holder = android.widget.FrameLayout(act)
+            fun build() {
+                holder.removeAllViews()
+                holder.addView(chipRow(act, options.mapIndexed { i, l -> chip(act, l, get() == i) { set(i); build(); updateCount() } }))
+            }
+            build()
+            d.view(holder)
+        }
+        val days = listOf(S(R.string.smart_any), S(R.string.smart_days, 7), S(R.string.smart_days, 30), S(R.string.smart_days, 90), S(R.string.smart_days, 365))
+        choice(S(R.string.smart_quality), listOf(S(R.string.smart_any), S(R.string.smart_hires), S(R.string.smart_cd), "DSD"), { quality }) { quality = it }
+        choice(S(R.string.smart_plays), listOf(S(R.string.smart_any), S(R.string.smart_never), S(R.string.smart_once), S(R.string.smart_often)), { plays }) { plays = it }
+        choice(S(R.string.smart_not_played), days, { notPlayed }) { notPlayed = it }
+        choice(S(R.string.smart_added), days, { added }) { added = it }
+        val yh = text(act, S(R.string.smart_year), Type.LabelLarge)
+        yh.setPadding(0, dp(12), 0, dp(4))
+        d.view(yh)
+        val yr = hbox(act)
+        yr.add(yearFrom, w = 0, weight = 1f)
+        yr.add(text(act, "–", Type.BodyLarge), w = WRAP, l = 8, r = 8)
+        yr.add(yearTo, w = 0, weight = 1f)
+        d.view(yr)
+        val watcher = object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) { updateCount() }
+        }
+        yearFrom.addTextChangedListener(watcher)
+        yearTo.addTextChangedListener(watcher)
+        // ジャンル(いくつでも。1 行に 3 つまで)
+        val all = com.uyatame.ucrt.library.genreRows(app.lib.albums).map { it.first }
+        if (all.isNotEmpty()) {
+            val gh = text(act, S(R.string.genres), Type.LabelLarge)
+            gh.setPadding(0, dp(12), 0, dp(4))
+            d.view(gh)
+            val holder = vbox(act)
+            fun build() {
+                holder.removeAllViews()
+                for (chunk in all.chunked(3)) {
+                    val row = chipRow(act, chunk.map { g ->
+                        chip(act, g.ifEmpty { S(R.string.unknown_genre) }, g in genres) {
+                            if (g in genres) genres.remove(g) else genres.add(g)
+                            build(); updateCount()
+                        }
+                    })
+                    holder.add(row, b = 6)
+                }
+            }
+            build()
+            d.view(holder)
+        }
+        // 曲の特徴(テンポ・音の明るさ)は、解析した曲だけが対象(本家と同じ)
+        choice(
+            S(R.string.smart_tempo),
+            listOf(S(R.string.smart_any), S(R.string.smart_tempo_slow), S(R.string.smart_tempo_mid), S(R.string.smart_tempo_fast)),
+            { tempo },
+        ) { tempo = it }
+        choice(S(R.string.smart_tone), listOf(S(R.string.smart_any), S(R.string.smart_tone_calm), S(R.string.smart_tone_bright)), { tone }) { tone = it }
+        val fnote = text(act, S(R.string.smart_features_note, com.uyatame.ucrt.library.FeatureStore.count), Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
+        d.view(fnote)
+        choice(
+            S(R.string.smart_order),
+            listOf(
+                S(R.string.smart_order_library), S(R.string.smart_order_random), S(R.string.smart_order_plays), S(R.string.smart_order_added),
+                S(R.string.smart_order_similar),
+            ),
+            { order },
+        ) { order = it }
+        // 似ている順のもとにする曲
+        val seedTitle = app.lib.trackMap[i0.seed]?.title
+        d.view(text(act, if (seedTitle != null) S(R.string.smart_seed, seedTitle) else S(R.string.smart_seed_plays), Type.BodySmall, Pal.onSurfaceVariant, lines = 0))
+        choice(S(R.string.smart_limit), listOf(S(R.string.smart_any)) + limitChoices.drop(1).map { S(R.string.songs_4, it) }, { limit }) { limit = it }
+        updateCount()
+        d.button(S(R.string.cancel)) { d.dismiss() }
+        d.button(if (id == null) S(R.string.create) else S(R.string.save)) {
+            val r = rule()
+            val n = name.text.toString().ifBlank { S(R.string.smart_playlist) }
+            if (id == null) app.store.createPlaylist(n, smartTracks(r).map { it.uri }, r.toJson())
+            else {
+                app.store.setSmart(id, r.toJson(), smartTracks(r).map { it.uri })
+                if (n != initialName) app.store.renamePlaylist(id, n)
+            }
+            d.dismiss()
+        }
+        d.show()
+    }
+
     fun nameDialog(act: LegacyActivity, title: String, initial: String, ok: String = S(R.string.ok), onDone: (String) -> Unit) {
         val d = UDialog(act).title(title)
         val f = field(act, initial, S(R.string.name))
@@ -318,7 +601,7 @@ object Actions {
         })
         var agree = false
         lateinit var del: android.widget.TextView
-        val cb = CheckView(act, false) { agree = it; del.alpha = if (it) 1f else 0.38f; del.isEnabled = it }
+        val cb = CheckView(act, false) { agree = it; del.enabled(it) }
         val row = hbox(act)
         row.add(cb, w = 40, h = 40)
         row.add(text(act, S(R.string.i_understand_this_cant_be), Type.BodyMedium, Pal.onSurface, lines = 2), w = 0, weight = 1f)
@@ -360,6 +643,8 @@ object Actions {
 
     /** 曲を選ぶモードの帯(本家の SelectionBar) */
     fun selectionBar(act: LegacyActivity): View {
+        // 狭い画面では、文字のボタンをアイコンにする
+        val narrow = LibraryPages.widthDp(act) < 480
         val bar = hbox(act)
         bar.bgd(com.uyatame.ucrt.legacy.ui.rounded(Pal.secondaryContainer, 20f))
         bar.setPadding(dp(4), dp(4), dp(8), dp(4))
@@ -367,19 +652,34 @@ object Actions {
         bar.add(text(act, S(R.string.songs_selected, act.selected.size), Type.TitleMedium, Pal.onSecondaryContainer), w = 0, weight = 1f)
         act.selectionPool?.let { pool ->
             val allPicked = pool.isNotEmpty() && pool.all { it.uri in act.selected }
-            bar.add(button(act, S(if (allPicked) R.string.deselect_all else R.string.select_all), Btn.Text) {
+            val label = S(if (allPicked) R.string.deselect_all else R.string.select_all)
+            val toggle = {
                 if (allPicked) pool.forEach { act.selected.remove(it.uri) } else pool.forEach { act.selected.add(it.uri) }
                 Bus.emit(Bus.STORE)
-            }, w = WRAP)
+            }
+            if (narrow) bar.add(com.uyatame.ucrt.legacy.ui.iconButton(act, Icons.CheckCircle, label, if (allPicked) Pal.primary else Pal.onSecondaryContainer) { toggle() }, w = 48, h = 48)
+            else bar.add(button(act, label, Btn.Text) { toggle() }, w = WRAP)
         }
-        val add = button(act, S(R.string.add_to_playlist), Btn.Tonal, Icons.PlaylistAdd) {
+        // 選んだ曲を全曲シャッフルに入れない(全部もう外していれば、入れる)
+        val picked = act.selected.toList()
+        val allSkip = picked.isNotEmpty() && picked.all { app.store.isSkip(it) }
+        val sk = com.uyatame.ucrt.legacy.ui.iconButton(act, Icons.Shuffle, S(if (allSkip) R.string.shuffle_skip_include else R.string.shuffle_skip_exclude), Pal.onSecondaryContainer) {
+            val tracks = picked.mapNotNull { app.lib.trackMap[it] }
+            if (tracks.isNotEmpty()) { act.endSelection(); setShuffleSkip(act, tracks, !allSkip) }
+        }
+        if (picked.isEmpty()) sk.alpha = 0.38f
+        bar.add(sk, w = 48, h = 48)
+        val onAdd = {
             if (act.selected.isNotEmpty()) {
                 val list = act.selected.toList()
                 act.endSelection()
                 playlistPick(act, list)
             }
         }
-        bar.add(add, w = WRAP)
+        // (帯と同じ色の Tonal では、ボタンに見えない)
+        val add: View = if (narrow) com.uyatame.ucrt.legacy.ui.iconButton(act, Icons.PlaylistAdd, S(R.string.add_to_playlist), Pal.primary) { onAdd() }
+        else button(act, S(R.string.add_to_playlist), Btn.Filled, Icons.PlaylistAdd) { onAdd() }
+        if (narrow) bar.add(add, w = 48, h = 48) else bar.add(add, w = WRAP)
         if (act.selected.isEmpty()) add.alpha = 0.38f
         val wrap = LinearLayout(act)
         wrap.setPadding(dp(12), dp(8), dp(12), dp(8))

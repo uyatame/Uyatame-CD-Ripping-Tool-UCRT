@@ -123,6 +123,8 @@ class MusicBrainzSubmitActivity : Activity() {
             // ログインしていないまま登録画面を開くと、ログインの途中で入れた曲情報が消えてしまうので、先にログインを確かめる
             web.loadUrl("https://musicbrainz.org/")
         } else {
+            seeded = savedInstanceState.getBoolean("seeded")
+            jumped = savedInstanceState.getBoolean("jumped")
             web.restoreState(savedInstanceState)
         }
     }
@@ -197,9 +199,10 @@ class MusicBrainzSubmitActivity : Activity() {
             "for(var j=0;j<li.length;j++){out.push(li[j].textContent.trim());}if(out.length)break;}}" +
             "return out.join('\\n');})()"
         web.postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
             web.evaluateJavascript(js) { r ->
                 val text = runCatching { org.json.JSONArray("[$r]").getString(0) }.getOrDefault("").trim()
-                if (text.isEmpty() || isFinishing) return@evaluateJavascript
+                if (text.isEmpty() || isFinishing || isDestroyed) return@evaluateJavascript
                 AudioEngine.log("musicbrainz seed errors: $text")
                 android.app.AlertDialog.Builder(this)
                     .setTitle(S(R.string.mb_seed_errors_title))
@@ -245,6 +248,8 @@ class MusicBrainzSubmitActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         if (::web.isInitialized) web.saveState(outState)
+        outState.putBoolean("seeded", seeded)
+        outState.putBoolean("jumped", jumped)
     }
 
     @Deprecated("Deprecated in Java")

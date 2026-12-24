@@ -283,7 +283,8 @@ object FlacHeader {
             be32(3); be32(mime.size); pc.write(mime); be32(0)
             be32(cover.width); be32(cover.height); be32(24); be32(0)
             be32(cover.data.size); pc.write(cover.data)
-            blocks.add(6 to pc.toByteArray())
+            // 1 つの区画は 16 MB まで。超える画像は入れない(大きさが桁あふれして、音まで読めない FLAC になる)
+            if (pc.size() <= 0xFFFFFF) blocks.add(6 to pc.toByteArray())
         }
 
         blocks.forEachIndexed { i, (type, body) ->

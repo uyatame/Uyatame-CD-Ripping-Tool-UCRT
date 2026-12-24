@@ -47,9 +47,19 @@ internal class CastChannel(
             if (want.isNotEmpty()) s.enabledProtocols = want.toTypedArray()
         }
         s.connect(InetSocketAddress(host, port), 5000)
-        s.soTimeout = 0
-        s.startHandshake()
+        s.soTimeout = 8000 // 暗号化の取り決めの途中で相手が黙っても、待ち続けない
+        try {
+            s.startHandshake()
+            s.soTimeout = 0
+        } catch (e: Exception) {
+            runCatching { s.close() }
+            throw e
+        }
         socket = s
+    }
+
+    /** 受け取り始める(知らせを受ける側が、この接続を覚え終えてから呼ぶ) */
+    fun start() {
         Thread({ readLoop() }, "cast-read").apply { isDaemon = true; start() }
     }
 

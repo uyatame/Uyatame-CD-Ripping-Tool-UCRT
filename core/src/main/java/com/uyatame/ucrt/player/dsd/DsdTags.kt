@@ -6,12 +6,15 @@ import com.uyatame.ucrt.meta.Cover
 import com.uyatame.ucrt.rip.Id3Tags
 import com.uyatame.ucrt.rip.Id3v2
 import com.uyatame.ucrt.tags.Id3Data
+import com.uyatame.ucrt.tags.Id3Keep
 import com.uyatame.ucrt.tags.Id3Reader
+import com.uyatame.ucrt.tags.TagExtra
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 
 /** DSD ファイルの曲情報の読み書き */
 object DsdTags {
@@ -40,57 +43,72 @@ object DsdTags {
 
     /**
      * DSF のタグ(ファイル末尾の ID3v2)をその場で書き換える。音声データには触れない。
+     * ジャンル・歌詞・コメントなど、書き換えない項目は残す(cover が null なら画像も)
      */
-    fun writeDsf(ctx: Context, uri: Uri, t: Id3Tags, cover: Cover?) {
+    fun writeDsf(ctx: Context, uri: Uri, t: Id3Tags, cover: Cover?, extra: TagExtra = TagExtra()) {
         val pfd = ctx.contentResolver.openFileDescriptor(uri, "rw") ?: throw IOException("cannot open")
         // ParcelFileDescriptor は Android 4.1 より前は Closeable でないので use は使わない(legacy で動くように)
         try {
             val p = pfd
             // 読み込み用と書き込み用のチャンネルを同じファイルから作る
             val rd = FileInputStream(p.fileDescriptor).channel
-            rd.use { _ -> FileOutputStream(p.fileDescriptor).channel.use { ch ->
-                val head = ByteBuffer.allocate(92).order(ByteOrder.LITTLE_ENDIAN)
-                rd.read(head, 0)
-                head.flip()
-                if (head.limit() < 92 || String(head.array(), 0, 4, Charsets.ISO_8859_1) != "DSD ") throw IOException("not DSF")
-                val meta = head.getLong(20)
-                val fmtSize = head.getLong(32)
-                val dataHead = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
-                rd.read(dataHead, 28 + fmtSize)
-                dataHead.flip()
-                // data チャンクが見つからなければ書かない(おかしな位置にタグを書いてファイルを壊さないように)
-                if (dataHead.limit() < 12 || String(dataHead.array(), 0, 4, Charsets.ISO_8859_1) != "data") throw IOException("bad DSF data")
-                val dataEnd = 28 + fmtSize + dataHead.getLong(4)
-                val size = ch.size()
-                // タグの位置が音声データより前・ファイルの外を指していたら信用しない(音声データを壊さないため)
-                val tagPos = if (meta in dataEnd..size) meta else maxOf(dataEnd, size)
-                // 新しい画像が無ければ、今の画像を残す
-                var useCover = cover
-                if (useCover == null && size > tagPos) {
-                    val n = (size - tagPos).coerceAtMost(64L shl 20).toInt()
-                    val old = ByteBuffer.allocate(n)
-                    var pos = tagPos
-                    while (old.hasRemaining()) {
-                        val r = rd.read(old, pos)
-                        if (r <= 0) break
-                        pos += r
-                    }
-                    Id3Reader.parse(old.array())?.picture?.let { pic ->
-                        useCover = runCatching { com.uyatame.ucrt.tags.coverFrom(pic) }.getOrNull()
-                    }
-                }
-                val tag = Id3v2.build(t, useCover)
-                ch.truncate(tagPos)
-                ch.write(ByteBuffer.wrap(tag), tagPos)
-                val total = tagPos + tag.size
-                val upd = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
-                upd.putLong(total)
-                upd.putLong(tagPos)
-                upd.flip()
-                ch.write(upd, 12)
-            } }
+            rd.use { _ -> FileOutputStream(p.fileDescriptor).channel.use { ch -> writeTo(rd, ch, t, cover, extra) } }
         } finally {
             runCatching { pfd.close() }
         }
+    }
+
+    /** rd と ch は同じファイルの読み込み用と書き込み用 */
+    internal fun writeTo(rd: FileChannel, ch: FileChannel, t: Id3Tags, cover: Cover?, extra: TagExtra) {
+        val head = ByteBuffer.allocate(92).order(ByteOrder.LITTLE_ENDIAN)
+        readAll(rd, head, 0)
+        head.flip()
+        if (head.limit() < 92 || String(head.array(), 0, 4, Charsets.ISO_8859_1) != "DSD ") throw IOException("not DSF")
+        val meta = head.getLong(20)
+        val fmtSize = head.getLong(32)
+        if (fmtSize !in 52..(1L shl 20)) throw IOException("bad DSF fmt")
+        val dataHead = ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN)
+        readAll(rd, dataHead, 28 + fmtSize)
+        dataHead.flip()
+        // data チャンクが見つからなければ書かない(おかしな位置にタグを書いてファイルを壊さないように)
+        if (dataHead.limit() < 12 || String(dataHead.array(), 0, 4, Charsets.ISO_8859_1) != "data") throw IOException("bad DSF data")
+        val dataSize = dataHead.getLong(4)
+        val size = ch.size()
+        if (dataSize < 12 || dataSize > size) throw IOException("bad DSF data")
+        val dataEnd = 28 + fmtSize + dataSize
+        // タグの位置が音声データより前・ファイルの外を指していたら信用しない(音声データを壊さないため)
+        val tagPos = if (meta in dataEnd..size) meta else maxOf(dataEnd, size)
+        var old: ByteArray? = null
+        if (size > tagPos) {
+            val b = ByteBuffer.allocate((size - tagPos).coerceAtMost(64L shl 20).toInt())
+            readAll(rd, b, tagPos)
+            old = b.array()
+        }
+        val kept = Id3Keep.from(old, cover == null, extra.id3Ids())
+        val tag = Id3Keep.merge(Id3v2.build(t, cover, kept.rawApic), kept.frames + extra.id3Frames())
+        // (先に書いてから、余りを切る。途中で書けなくなっても、前のタグより先に音声を失わない)
+        writeAll(ch, ByteBuffer.wrap(tag), tagPos)
+        ch.truncate(tagPos + tag.size)
+        val total = tagPos + tag.size
+        val upd = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
+        upd.putLong(total)
+        upd.putLong(tagPos)
+        upd.flip()
+        writeAll(ch, upd, 12)
+    }
+
+    /** 1 回で全部読めるとは限らないので、終わりまで繰り返す */
+    private fun readAll(ch: FileChannel, b: ByteBuffer, at: Long) {
+        var p = at
+        while (b.hasRemaining()) {
+            val r = ch.read(b, p)
+            if (r <= 0) break
+            p += r
+        }
+    }
+
+    private fun writeAll(ch: FileChannel, b: ByteBuffer, at: Long) {
+        var p = at
+        while (b.hasRemaining()) p += ch.write(b, p)
     }
 }

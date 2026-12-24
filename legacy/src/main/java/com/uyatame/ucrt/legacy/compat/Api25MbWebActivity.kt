@@ -24,6 +24,7 @@ import java.io.File
  * Android 7.1 から(それより前は Let's Encrypt の証明書を信頼していないので、端末のブラウザで開く)。
  * ログインと送信は利用者。ジャケット画像があれば、登録のあとに画像の追加のページへ進み、その画像を渡す
  */
+@android.annotation.TargetApi(25) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 class Api25MbWebActivity : Activity() {
     private lateinit var web: WebView
     private var cover: File? = null
@@ -76,7 +77,15 @@ class Api25MbWebActivity : Activity() {
             addView(web, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         }
         setContentView(root)
-        if (savedInstanceState == null) web.loadUrl("https://musicbrainz.org/") else web.restoreState(savedInstanceState)
+        // (Android 16 からは、戻る操作で onBackPressed が呼ばれない)
+        if (android.os.Build.VERSION.SDK_INT >= 33) Api33.onBack(this) { back() }
+        if (savedInstanceState == null) web.loadUrl("https://musicbrainz.org/") else {
+            // (書き込み途中の画面に、もう一度下書きを入れないように)
+            seeded = savedInstanceState.getBoolean("seeded")
+            jumped = savedInstanceState.getBoolean("jumped")
+            // 戻せる画面が無ければ、始めから
+            if (web.restoreState(savedInstanceState) == null) { seeded = false; jumped = false; web.loadUrl("https://musicbrainz.org/") }
+        }
     }
 
     private fun intercept(url: String): Boolean {
@@ -143,16 +152,20 @@ class Api25MbWebActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putBoolean("seeded", seeded)
+        outState.putBoolean("jumped", jumped)
         if (::web.isInitialized) web.saveState(outState)
     }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    override fun onBackPressed() = back()
+
+    private fun back() {
         if (::web.isInitialized && !seeded && web.canGoBack()) web.goBack() else finish()
     }
 
     override fun onDestroy() {
-        if (::web.isInitialized) web.destroy()
+        if (::web.isInitialized) { (web.parent as? android.view.ViewGroup)?.removeView(web); web.destroy() }
         if (isFinishing) cover?.delete()
         super.onDestroy()
     }

@@ -199,7 +199,7 @@ internal class Ps {
                 }
             }
             if (enableIid) for (i in 0 until nrIidPar) if (Math.abs(iidPar[numEnv][i]) > 7 + 8 * iidQuant) return false
-            if (enableIcc) for (i in 0 until nrIidPar) if (iccPar[numEnv][i] !in 0..7) return false
+            if (enableIcc) for (i in 0 until nrIccPar) if (iccPar[numEnv][i] !in 0..7) return false
             numEnv++
             border[numEnv] = 31
         }
@@ -680,9 +680,11 @@ internal class Ps {
                 val width = 1f / (if (stop - start != 0) stop - start else 1)
                 val b = kToI[k]
                 hh[0] = h11[0][e][b]; hh[1] = h12[0][e][b]; hh[2] = h21[0][e][b]; hh[3] = h22[0][e][b]
+                var sgn = 1f
                 if (enableIpdopd) {
                     val neg = (is34 && k in 9..13) || (!is34 && k <= 1)
-                    val sgn = if (neg) -1f else 1f
+                    // (負の周波数の帯は、始まりだけでなく行き先も符号を反す。始まりだけだと、逆向きの値へつながってしまう)
+                    if (neg) sgn = -1f
                     hh[4] = sgn * h11[1][e][b]; hh[5] = sgn * h12[1][e][b]; hh[6] = sgn * h21[1][e][b]; hh[7] = sgn * h22[1][e][b]
                 }
                 hs[0] = (h11[0][e + 1][b] - hh[0]) * width
@@ -690,10 +692,10 @@ internal class Ps {
                 hs[2] = (h21[0][e + 1][b] - hh[2]) * width
                 hs[3] = (h22[0][e + 1][b] - hh[3]) * width
                 if (enableIpdopd) {
-                    hs[4] = (h11[1][e + 1][b] - hh[4]) * width
-                    hs[5] = (h12[1][e + 1][b] - hh[5]) * width
-                    hs[6] = (h21[1][e + 1][b] - hh[6]) * width
-                    hs[7] = (h22[1][e + 1][b] - hh[7]) * width
+                    hs[4] = (sgn * h11[1][e + 1][b] - hh[4]) * width
+                    hs[5] = (sgn * h12[1][e + 1][b] - hh[5]) * width
+                    hs[6] = (sgn * h21[1][e + 1][b] - hh[6]) * width
+                    hs[7] = (sgn * h22[1][e + 1][b] - hh[7]) * width
                 }
                 if (stop - start != 0) interpolate(l, r, k, 1 + start, stop - start)
             }

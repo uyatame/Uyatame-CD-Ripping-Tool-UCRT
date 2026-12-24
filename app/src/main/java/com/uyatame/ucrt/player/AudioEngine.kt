@@ -44,6 +44,29 @@ object AudioEngine {
      * 端末の音量より細かく(0.5 dB ごと)変えられる
      */
     @Volatile var appVolume = 1f
+    /**
+     * 再生の速さ(1 = そのまま。0.5〜2)。音程は変えない。Android の出力(ミキサー)を通すときだけ効き、
+     * USB DAC 直接出力・DoP・加工なしの出力では、元の速さのまま鳴らす
+     */
+    @Volatile var speed = 1f
+
+    /**
+     * スリープタイマーのフェードアウト: 音が 0 になる時刻(SystemClock.elapsedRealtime。0 ならフェードしない)。
+     * 書き込むときに倍率を求めて掛ける(USB DAC は音に、通常の出力は出力の音量に)
+     */
+    @Volatile var fadeEndAt = 0L
+    const val FADE_MS = 8000L
+
+    /** 今のフェードの倍率(1 = そのまま)。聞こえ方が自然になるよう、残り時間の 2 乗で下げる */
+    fun fadeGain(): Double {
+        val e = fadeEndAt
+        if (e == 0L) return 1.0
+        val left = e - android.os.SystemClock.elapsedRealtime()
+        if (left >= FADE_MS) return 1.0
+        if (left <= 0) return 0.0
+        val x = left.toDouble() / FADE_MS
+        return x * x
+    }
 
     /** 0〜200 の段階(200 = 0 dB、1 段 0.5 dB。0 は消音) → 倍率 */
     fun appVolumeOf(step: Int): Float = if (step <= 0) 0f else Math.pow(10.0, (step - 200) * 0.5 / 20).toFloat()
@@ -237,6 +260,40 @@ interface PcmOut {
     fun release()
     /** src(srcEnc の音声)を書き込む。一時停止中は書き込めるまで待つ。stop() が true を返したら途中でやめる */
     fun write(src: ByteBuffer, srcEnc0: Int, stop: () -> Boolean)
+
+    /**
+     * 書き込みの終わり(このあと鳴らし切るのを待つ前)に呼ぶ。周波数の変換の中に残っている音を出し切る
+     * (SoX Resampler は少し遅れて出すので、出し切らないと再生位置が書いた分に届かない)
+     */
+    fun flushTail(stop: () -> Boolean) {}
+
+    /**
+     * 周波数の変換などが、まとめて計算するために抱え込む音の長さ(ミリ秒。これまでの最大)。
+     * この分は書いてあってもまだ DAC へ渡っていないので、生の音ではその分だけ余分に書きためる
+     */
+    val heldMs: Long get() = 0L
+
+    /** 今書き込んでいる曲の ReplayGain の値 */
+    var rg: RgInfo?
+}
+
+/** 周波数の変換が抱え込んでいる音の長さを量る(入れた長さと出てきた長さの差の最大) */
+internal class HoldMeter {
+    private var inFrames = 0L
+    private var outFrames = 0L
+    @Volatile var maxMs = 0L
+        private set
+
+    fun add(inN: Int, inRate: Int, outN: Int, outRate: Int) {
+        if (inRate <= 0 || outRate <= 0) return
+        inFrames += inN
+        outFrames += outN
+        val held = inFrames * 1000 / inRate - outFrames * 1000 / outRate
+        if (held > maxMs) maxMs = minOf(held, 500L)
+    }
+
+    /** 変換の中を空にした(量った最大はそのまま使う) */
+    fun drained() { inFrames = 0L; outFrames = 0L }
 }
 
 /** 1 サンプルを 32bit 整数(上位詰め)で読む */
@@ -320,9 +377,8 @@ internal class PcmToFloat {
  * float(-1〜1)を、DAC に送るサンプル(slot バイト、リトルエンディアン、上位詰め)にまとめて書く。
  * 値は以前の 1 サンプルずつの変換(f2i → putSlot)と同じになる。書き終えた位置を返す
  */
-internal fun floatToSlots(src: FloatArray, n: Int, gain: Float, slot: Int, dst: ByteArray, o0: Int, dither: Tpdf? = null): Int {
+internal fun floatToSlots(src: FloatArray, n: Int, gain: Float, slot: Int, dst: ByteArray, o0: Int, dither: Tpdf? = null, bits: Int = slot * 8): Int {
     var o = o0
-    val k = 2147483648f
     when (slot) {
         // 16 bit: 計算で細かい値になった音を丸めるので、ディザーを掛ける(丸めのひずみを、ごく小さな雑音に変える)
         2 -> for (i in 0 until n) {
@@ -330,22 +386,35 @@ internal fun floatToSlots(src: FloatArray, n: Int, gain: Float, slot: Int, dst: 
             dst[o] = v.toByte(); dst[o + 1] = (v shr 8).toByte()
             o += 2
         }
+        // 24 bit・32 bit: DAC のビット数(bits)のいちばん近い値に丸める(以前は 32 bit に丸めてから下の桁を捨てていたので、
+        // 24 bit の DAC では切り捨てになり、値が少し下へずれてひずみが残っていた)。
+        // 計算していない音(24 bit の音源をそのまま)は、丸めても元の値のままなのでビットパーフェクトは変わらない
         3 -> for (i in 0 until n) {
-            var x = src[i] * gain
-            if (x > 0.9999999f) x = 0.9999999f else if (x < -1f) x = -1f
-            val v = Math.round(x * k)
+            val v = roundToBits(src[i].toDouble() * gain, minOf(bits, 24))
             dst[o] = (v shr 8).toByte(); dst[o + 1] = (v shr 16).toByte(); dst[o + 2] = (v shr 24).toByte()
             o += 3
         }
         else -> for (i in 0 until n) {
-            var x = src[i] * gain
-            if (x > 0.9999999f) x = 0.9999999f else if (x < -1f) x = -1f
-            val v = Math.round(x * k)
+            val v = roundToBits(src[i].toDouble() * gain, bits)
             dst[o] = v.toByte(); dst[o + 1] = (v shr 8).toByte(); dst[o + 2] = (v shr 16).toByte(); dst[o + 3] = (v shr 24).toByte()
             o += 4
         }
     }
     return o
+}
+
+/**
+ * -1〜1 の値を、bits ビット(17〜32)の最も近い値に丸めて、32 bit の上位に詰めた整数にする(下の桁は 0)。範囲の外は端に収める。
+ * DAC が 24 bit なら 24 bit で丸める(32 bit で丸めてから下を捨てると、切り捨てになって値が下へずれる)
+ */
+internal fun roundToBits(x: Double, bits: Int): Int {
+    if (x == 0.0) return 0
+    val b = bits.coerceIn(17, 32)
+    val scale = (1L shl (b - 1)).toDouble()
+    var r = Math.round(x * scale)
+    val max = (1L shl (b - 1)) - 1
+    if (r > max) r = max else if (r < -max - 1) r = -max - 1
+    return (r shl (32 - b)).toInt()
 }
 
 internal fun f2i(f: Float): Int = (f.toDouble() * 2147483648.0).roundToLong().coerceIn(-2147483648L, 2147483647L).toInt()
@@ -373,7 +442,9 @@ class AudioOutput(
     private val noEq: Boolean = false,
 ) : PcmOut {
     /** 今書き込んでいる曲の ReplayGain の値。掛ける倍率は設定(ReplayGain.mode など)から毎回求める(設定の変更がすぐ効くように) */
-    @Volatile var rg: RgInfo? = rg
+    @Volatile override var rg: RgInfo? = rg
+    /** USB DAC に直接出しているか */
+    val usbDirect: Boolean get() = dac != null
     /** 加工せずに出力しているか(画面表示用) */
     val bitPerfect: Boolean
     /** exact を指定したとき、加工なしの出力を確保できたか */
@@ -388,6 +459,11 @@ class AudioOutput(
     private val pipe: UpsamplePipeline?
     /** DAR(通常の出力): 整数倍で上げたあと、出力先の周波数に合わせる変換(44.1 kHz の系統 → 48 kHz の系統。不要なら null) */
     private val frac: RationalResampler?
+    /** SoX Resampler で変換するとき(設定で選んでいて、部品があるとき)は、up・frac・pipe の代わりにこれを使う */
+    private var sox: FloatResampler? = null
+    private val soxLock = Any()
+    /** USB DAC へ SoX で変換した音を送ったときに掛けた倍率(出し切るときに同じ倍率を使う) */
+    private var soxUsbGain = 1f
     /** 通常の出力の周波数(DAR で上げていれば上げたあと。USB DAC 直接出力では 0) */
     private val trackRate: Int
     private var fracBuf = FloatArray(0)
@@ -424,7 +500,9 @@ class AudioOutput(
         // 1) ビットパーフェクト(USB DAC 直接出力)
         val darMax = if (dar && !exact) AudioEngine.darMaxRate(sampleRate) else 0
         val d = if (AudioEngine.wantUsbDirect && channels in 1..2) {
-            runCatching { usbDac.prepare(sampleRate, channels, srcBits, exact, darMax) }.getOrElse { e ->
+            // 送る前に計算するか(イコライザー・ReplayGain・ソフトウェアの音量)。するなら DAC のいちばん細かい形式で送る
+            val processed = !exact && ((!noEq && AudioEngine.eqEnabled) || ReplayGain.linear(rg) != 1f || (!usbDac.hwVolume && usbDac.volume() < 100))
+            runCatching { usbDac.prepare(sampleRate, channels, srcBits, exact, darMax, processed) }.getOrElse { e ->
                 AudioEngine.log("usb dac error: ${e.javaClass.simpleName}: ${e.message}")
                 null
             }
@@ -435,43 +513,50 @@ class AudioOutput(
             upFactor = (d.rate / sampleRate).coerceAtLeast(1)
             frac = null
             trackRate = 0
-            up = if (upFactor > 1) Upsampler(upFactor, d.channels) else null
+            val sx = if (upFactor > 1 && !exact) Resamplers.create(sampleRate, d.rate, d.channels) else null
+            sox = sx
+            up = if (upFactor > 1 && sx == null) Upsampler(upFactor, d.channels) else null
+            // 周波数を上げているか(内蔵の変換でも SoX でも)
+            val conv = up != null || sx != null
             // コアが 4 つ以上あれば、ステレオのアップサンプリングを段 × 左右ごとのスレッドで同時に計算する
+            // (スレッドの数はコアの数まで。UpsamplePipeline.threadsFor を参照)
             val cores = Runtime.getRuntime().availableProcessors()
             pipe = if (up != null && d.channels == 2 && cores >= 4) {
                 val slot = d.subslot
+                val dbits = d.bits
                 val session = dacSession
                 var bytes = ByteArray(0)
-                UpsamplePipeline(upFactor) { buf, n, g ->
+                UpsamplePipeline(upFactor, UpsamplePipeline.threadsFor(cores)) { buf, n, g ->
                     if (bytes.size < n * 2 * slot) bytes = ByteArray(n * 2 * slot)
-                    val len = floatToSlots(buf, n * 2, g, slot, bytes, 0, pipeDither)
-                    usbDac.write(session, bytes, len) { released }
+                    val len = floatToSlots(buf, n * 2, g, slot, bytes, 0, pipeDither, dbits)
+                    // 送れなかった(転送が止まった・DAC が外れた)ときは、曲が勝手に進まないよう、手放されるまで待つ
+                    if (!usbDac.write(session, bytes, len) { released }) while (!released) Thread.sleep(50)
                 }.also { AudioEngine.log("upsample: ${it.threadCount} threads on $cores cores") }
             } else null
             track = null
             outEnc = 0
-            bitPerfect = up == null
-            exactOk = up == null
+            bitPerfect = !conv
+            exactOk = !conv
             val softVol = !usbDac.hwVolume && usbDac.volume() < 100
             val eqOn = !exact && !noEq && AudioEngine.eqEnabled
-            val perfect = up == null && !softVol && !eqOn && ReplayGain.linear(rg) == 1f
+            val perfect = !conv && !softVol && !eqOn && ReplayGain.linear(rg) == 1f
             val title = when {
                 perfect -> S(R.string.bit_perfect)
-                eqOn && up == null -> S(R.string.usb_dac_direct_output_equalizer)
-                up != null && darMax > 0 -> S(R.string.dar_pcm_upsampling)
-                up != null -> S(R.string.usb_dac_direct_output_upsampled)
+                eqOn && !conv -> S(R.string.usb_dac_direct_output_equalizer)
+                conv && darMax > 0 -> S(R.string.dar_pcm_upsampling)
+                conv -> S(R.string.usb_dac_direct_output_upsampled)
                 else -> S(R.string.usb_dac_direct_output_software)
             }
-            val darText = if (up != null && darMax > 0) {
-                "DAR · PCM ×$upFactor · ${khz(sampleRate)} → ${khz(d.rate)} / ${d.bits} bit · " +
+            val darText = if (conv && darMax > 0) {
+                "DAR · PCM ×$upFactor" + (sx?.let { " (${it.label})" } ?: "") + " · ${khz(sampleRate)} → ${khz(d.rate)} / ${d.bits} bit · " +
                     AudioEngine.bitrateText(d.rate.toLong() * d.bits * d.channels)
             } else ""
             AudioEngine.report(
-                perfect, title + " · ${khz(sampleRate)}" + (if (up != null) " → ${khz(d.rate)}" else "") + " / ${d.bits} bit", darText,
+                perfect, title + " · ${khz(sampleRate)}" + (if (conv) " → ${khz(d.rate)}" else "") + " / ${d.bits} bit", darText,
                 usbDac.capNotice(d.rate),
             )
             AudioEngine.log(
-                "output: usb direct ${khz(d.rate)} ${d.channels}ch ${d.bits}bit" + (if (up != null) " (x$upFactor)" else "") +
+                "output: usb direct ${khz(d.rate)} ${d.channels}ch ${d.bits}bit" + (if (conv) " (x$upFactor" + (sx?.let { ", ${it.label}" } ?: "") + ")" else "") +
                     " vol=${usbDac.volume()}" + if (usbDac.hwVolume) "(usb)" else "(soft)",
             )
             // 音量を変えられない DAC で、音量が 0 のままだと PCM は無音になる(DSD は音量を掛けないので、DSD では気づけない)
@@ -491,7 +576,8 @@ class AudioOutput(
             // 元の周波数が枠組みの上限 (192 kHz) を超えていて AudioTrack を作れないとき (352.8 / 384 kHz など) は、
             // DAR の指定がなくても、出力先が受け付ける周波数へ落として鳴らす (曲を飛ばさない)
             var directFallback = false
-            val outRate = if (darRate == sampleRate && channels in 1..2 && !formatRateOk(sampleRate)) {
+            // (加工なしで出すように頼まれたとき(DoP など)は変換しない。作れなければ失敗にして、呼ぶ側が別の出し方を選ぶ)
+            val outRate = if (!exact && darRate == sampleRate && channels in 1..2 && !formatRateOk(sampleRate)) {
                 directFallback = true
                 fallbackRate(target)
             } else darRate
@@ -500,16 +586,19 @@ class AudioOutput(
             else Integer.highestOneBit((outRate / sampleRate).coerceAtLeast(1))
             upFactor = nf
             trackRate = outRate
-            up = if (nf > 1) Upsampler(nf, channels) else null
+            // SoX Resampler を選んでいれば、整数倍かどうかに関わらず 1 回で出力の周波数にする
+            val sx = if (outRate != sampleRate && !exact && channels in 1..2) Resamplers.create(sampleRate, outRate, channels) else null
+            sox = sx
+            up = if (nf > 1 && sx == null) Upsampler(nf, channels) else null
             // 周波数を下げるとき(直接出せない 384 kHz を 48 kHz にするなど)は、下げる割合に合わせてフィルターを長くする
             // (短いままだと、出力のナイキスト周波数より上の音が折り返して聞こえる帯域に戻ってくる)
-            frac = if (outRate != sampleRate * nf) {
+            frac = if (sx == null && outRate != sampleRate * nf) {
                 val ratio = (sampleRate * nf + outRate - 1) / outRate
                 RationalResampler(sampleRate * nf, outRate, channels, taps = 24 * ratio.coerceIn(1, 16))
             } else null
             val cores = Runtime.getRuntime().availableProcessors()
             pipe = if (up != null && channels == 2 && cores >= 4) {
-                UpsamplePipeline(nf) { buf, n, _ -> writeFrac(buf, n) }
+                UpsamplePipeline(nf, UpsamplePipeline.threadsFor(cores)) { buf, n, _ -> writeFrac(buf, n) }
                     .also { AudioEngine.log("upsample: ${it.threadCount} threads on $cores cores") }
             } else null
             if (AudioEngine.wantUsbDirect && channels > 2) {
@@ -524,7 +613,8 @@ class AudioOutput(
                             (frac?.let { " (${it.up}/${it.down})" } ?: "") + " (${target?.name}, type ${target?.type})",
                     )
                 } else {
-                    val how = if (frac != null) "×%.3f".format(java.util.Locale.US, outRate.toDouble() / sampleRate) else "×$nf"
+                    val how = (if (frac != null || (sx != null && outRate % sampleRate != 0)) "×%.3f".format(java.util.Locale.US, outRate.toDouble() / sampleRate) else "×$nf") +
+                        (sx?.let { " (${it.label})" } ?: "")
                     AudioEngine.report(
                         false,
                         S(R.string.dar_pcm_upsampling) + " · ${khz(sampleRate)} → ${khz(outRate)}",
@@ -534,7 +624,8 @@ class AudioOutput(
                             S(R.string.this_output_doesnt_accept_integer, khz(sampleRate), khz(outRate))
                         } else "",
                     )
-                    AudioEngine.log(
+                    if (sx != null) AudioEngine.log("dar: ${sx.label} ${khz(sampleRate)} -> ${khz(outRate)}")
+                    else AudioEngine.log(
                         "dar: normal output x$nf ${khz(sampleRate)} -> ${khz(sampleRate * nf)}" +
                             (frac?.let { " -> ${khz(outRate)} (${it.up}/${it.down})" } ?: "") + " (${target?.name}, type ${target?.type})",
                     )
@@ -558,6 +649,7 @@ class AudioOutput(
             } catch (e: Exception) {
                 // 作れなかった出力の流れ作業のスレッドを止める(残ると動き続ける)
                 pipe?.close()
+                synchronized(soxLock) { sox?.close(); sox = null }
                 // Android 11 以前の通常の出力は 192 kHz までしか扱えない
                 if (outRate > 192000 && android.os.Build.VERSION.SDK_INT < 31) {
                     AudioEngine.report(
@@ -697,9 +789,21 @@ class AudioOutput(
     /** 一時停止中か(通常の出力で、書き込めるまで待つ間隔に使う) */
     @Volatile private var paused = true
 
+    private fun applyFade(t: android.media.AudioTrack) {
+        val fd = AudioEngine.fadeGain().toFloat()
+        if (fd != appliedFade) {
+            appliedFade = fd
+            runCatching { t.setVolume(fd) }
+        }
+    }
+
     override fun play() {
         paused = false
-        if (dac != null) usbDac.setPaused(dacSession, false) else runCatching { track?.play() }
+        if (dac != null) usbDac.setPaused(dacSession, false) else {
+            // フェードアウトで下げたまま止めていたら戻す(曲の終わりの、書き終えた分の再生でも聞こえるように)
+            track?.let { applyFade(it) }
+            runCatching { track?.play() }
+        }
     }
 
     override fun pause() {
@@ -710,7 +814,8 @@ class AudioOutput(
     override fun release() {
         released = true
         SpectrumTap.forget(this)
-        pipe?.close()
+        pipe?.closeAndWait()
+        synchronized(soxLock) { sox?.close(); sox = null }
         if (dac != null) {
             usbDac.end(dacSession)
             return
@@ -747,6 +852,9 @@ class AudioOutput(
 
     private var lastRaw = 0L
     private var wrapHi = 0L
+    /** 出力に伝えてある再生の速さ */
+    private var appliedSpeed = 1f
+    @Volatile private var appliedFade = 1f
 
     /** 32bit 整数(上位詰め)を DAC の 1 サンプル分のバイトに書く */
     private fun putSlot(v: Int, slot: Int, o: Int) {
@@ -761,13 +869,13 @@ class AudioOutput(
     private fun writeUsb(d: com.uyatame.ucrt.player.usb.DacFormat, src: ByteBuffer, srcEnc: Int, frames: Int, stop: () -> Boolean) {
         // DoP のときは音量を一切掛けない(目印のバイトが壊れるため)。ReplayGain も音量と一緒に掛ける
         // (保存してある音量をまだ受け取っていない・再生を始めた直後の無音は、DAC へ送る側(UsbDac)で掛ける)
-        val gain = if (exact) 1.0 else usbDac.softGain * ReplayGain.linear(rg)
+        val gain = (if (exact) 1.0 else usbDac.softGain * ReplayGain.linear(rg)) * AudioEngine.fadeGain()
         val slot = d.subslot
         val dch = d.channels
         val up = up
         // イコライザー(ソースダイレクトがオフで、イコライザーを使うとき)。DoP には掛けない
         val useEq = !exact && !noEq && AudioEngine.eqEnabled
-        if (up == null && !useEq) {
+        if (up == null && sox == null && !useEq) {
             ensureB(frames * d.frameBytes)
             // 音量を掛けず、チャンネル数と 1 サンプルのバイト数が DAC と同じなら、バイト列はそのまま同じになるので、まとめて写す
             // (下の 1 サンプルずつの変換と結果は同じ。ビットパーフェクトで最もよく通る道を軽くする)
@@ -793,7 +901,8 @@ class AudioOutput(
                         o += 2
                         continue
                     }
-                    if (gain != 1.0) v = (v * gain).toLong().coerceIn(-2147483648L, 2147483647L).toInt()
+                    // 音量・ReplayGain を掛けたときは、DAC のビット数で丸める(以前は掛けた値を 0 の方へ切り捨てていた)
+                    if (gain != 1.0) v = roundToBits(v / 2147483648.0 * gain, if (slot == 3) minOf(d.bits, 24) else d.bits)
                     putSlot(v, slot, o)
                     o += slot
                 }
@@ -817,6 +926,17 @@ class AudioOutput(
             e.process(fbuf, inSamples)
             g *= AudioEngine.preampGain()
         }
+        val sx = sox
+        if (sx != null) {
+            soxUsbGain = g
+            val n = synchronized(soxLock) { if (sox == null) 0 else sx.process(fbuf, frames) }
+            hold.add(frames, sampleRate, n, d.rate)
+            val outSamples = n * dch
+            ensureB(outSamples * slot)
+            val o = floatToSlots(sx.out, outSamples, g, slot, bbuf, 0, dither, d.bits)
+            if (o > 0) pushUsb(o, stop)
+            return
+        }
         val p = pipe
         if (p != null) {
             // 流れ作業に渡す(DAC へ送るのは流れ作業の出力のスレッド)
@@ -835,8 +955,27 @@ class AudioOutput(
             outBuf = fbuf
         }
         ensureB(outSamples * slot)
-        val o = floatToSlots(outBuf, outSamples, g, slot, bbuf, 0, dither)
+        val o = floatToSlots(outBuf, outSamples, g, slot, bbuf, 0, dither, d.bits)
         pushUsb(o, stop)
+    }
+
+    private val hold = HoldMeter()
+    override val heldMs: Long get() = hold.maxMs
+
+    override fun flushTail(stop: () -> Boolean) {
+        val sx = sox ?: return
+        // 出し切ったあとも続けて書けるように、中を空にしておく(ギャップレスで同じ出力に次の曲を書くとき)
+        val n = synchronized(soxLock) { if (sox == null) 0 else sx.drain().also { sx.reset(); hold.drained() } }
+        if (n <= 0 || stop()) return
+        val d = dac
+        if (d != null) {
+            val samples = n * d.channels
+            ensureB(samples * d.subslot)
+            val o = floatToSlots(sx.out, samples, soxUsbGain, d.subslot, bbuf, 0, dither, d.bits)
+            if (o > 0) pushUsb(o, stop)
+        } else {
+            writeTrack(sx.out, n * channels, stop)
+        }
     }
 
     /** DAC へ送る。送れなかった(転送が止まった)ときは、曲が勝手に進まないよう止められるまで待つ */
@@ -892,6 +1031,14 @@ class AudioOutput(
             writeDopDirect(t, src, stop)
             return
         }
+        // 再生の速さ(変わったときだけ出力に伝える。音程はそのまま)
+        val sp = AudioEngine.speed
+        if (sp != appliedSpeed) {
+            appliedSpeed = sp
+            if (!setTrackSpeed(t, sp)) AudioEngine.log("speed: this output cannot change speed")
+        }
+        // スリープタイマーのフェードアウト(出力の音量で下げる。変わったときだけ)
+        applyFade(t)
         // 通常の出力: float に変換し、イコライザーと音量を通す
         if (fbuf.size < samples) fbuf = FloatArray(samples)
         if (srcEnc == AFormat.ENCODING_PCM_FLOAT) {
@@ -921,6 +1068,14 @@ class AudioOutput(
             if (mixBuf.size < frames * 2) mixBuf = FloatArray(frames * 2)
             downmix(fbuf, frames, channels, mixBuf)
             writeTrack(mixBuf, frames * 2, stop)
+            checkUnderrun(t)
+            return
+        }
+        val sx = sox
+        if (sx != null) {
+            val n = synchronized(soxLock) { if (sox == null) 0 else sx.process(fbuf, frames) }
+            hold.add(frames, sampleRate, n, trackRate)
+            if (n > 0) writeTrack(sx.out, n * channels, stop)
             checkUnderrun(t)
             return
         }
@@ -962,13 +1117,10 @@ class AudioOutput(
         if (mixN == 0f) {
             val k = 0.70710678f
             for (c in 0 until ch) {
-                when (c) {
-                    0 -> wl[c] = 1f
-                    1 -> wr[c] = 1f
-                    2 -> { wl[c] = k; wr[c] = k }
-                    3 -> {}
-                    else -> if (c % 2 == 0) wl[c] = k else wr[c] = k
-                }
+                val side = ChannelLayout.side(c, ch)
+                val v = if (c < 2) 1f else k
+                if ((side and 1) != 0) wl[c] = v
+                if ((side and 2) != 0) wr[c] = v
             }
             mixN = 1f / wl.sum()
             mixNr = 1f / wr.sum()
@@ -1058,6 +1210,8 @@ class AudioOutput(
     private fun scheduleCheck() {
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (released) return@postDelayed
+            // (調べている間に別のスレッドが手放すと、例外になることがある。記録のためだけなので無視する)
+            runCatching {
             val t = track
             val routed = t?.let { OutputDevices.routedText(it) }
             AudioEngine.log(
@@ -1065,6 +1219,7 @@ class AudioOutput(
                     (if (t != null) " playState=${t.playState} routed=$routed" else " usb-direct streaming=${usbDac.streaming}") +
                     (if (bitPerfect) " bit-perfect" else ""),
             )
+            }
         }, 3000)
     }
 }

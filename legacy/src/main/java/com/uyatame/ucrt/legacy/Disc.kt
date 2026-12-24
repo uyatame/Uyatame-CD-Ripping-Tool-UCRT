@@ -99,8 +99,8 @@ object Disc {
     val progress = java.util.concurrent.ConcurrentHashMap<Int, Float>()
     val trackStatus = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
-    private var drive: UsbScsiDrive? = null
-    private var opening = false
+    @Volatile private var drive: UsbScsiDrive? = null
+    @Volatile private var opening = false
     private var wake: PowerManager.WakeLock? = null
 
     val audioTracks: List<TocTrack> get() = tracks.filter { it.isAudio }
@@ -158,7 +158,7 @@ object Disc {
             return
         }
         if (usb.hasPermission(dev)) openDevice(dev) else {
-            val flags = if (Build.VERSION.SDK_INT >= 31) 0x02000000 else 0
+            val flags = if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             val pi = PendingIntent.getBroadcast(app, 0, Intent(PERM).setPackage(app.packageName), flags)
             status = S(R.string.waiting_for_usb_permission)
             changed()
@@ -566,7 +566,7 @@ object Disc {
             LibTrack("cd:${tr.number}", trackTitle(tr), trackArtist(tr), albumTitle, albumArtist, tr.number, 1, (tr.endLba - tr.startLba) * 1000L / 75, "", null, 0L)
         }
         val start = if (t == null) 0 else audio.indexOf(t).coerceAtLeast(0)
-        app.player.play(items, start)
+        app.player.play(items, start, app.player.shuffle)
     }
 
     private fun openCd(item: QItem): Decoders.Opened? {
@@ -641,7 +641,8 @@ object Disc {
 
     private fun lock(on: Boolean) {
         if (on) {
-            if (wake == null) wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ucrt:rip")
+            // 数えない WakeLock にする(続けて 2 回取っても、1 回の解放で必ず放す。取り込みのあとに CPU が眠れなくならないように)
+            if (wake == null) wake = (app.getSystemService(Context.POWER_SERVICE) as PowerManager).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ucrt:rip").apply { setReferenceCounted(false) }
             runCatching { wake?.acquire() }
         } else runCatching { if (wake?.isHeld == true) wake?.release() }
     }
@@ -694,10 +695,23 @@ object Disc {
         val cov = coverBytes?.let { makeCover(it) }
         begin(0, targets.size)
         targets.forEach { trackStatus[it.number] = S(R.string.waiting); progress[it.number] = 0f }
+        // CUETools DB: 全曲を取り込むときだけ照合する。直すために、空きがあれば音を残す(本家と同じ)
+        val ctdb = if (p.ctdbVerify && targets.size == audioTracks.size) runCatching {
+            val keepDir = File(app.cacheDir, "ctdb").apply { deleteRecursively(); mkdirs() }
+            val need = targets.sumOf { (it.endLba - it.startLba).toLong() } * 2352
+            // 残す音と、取り込む曲の両方が入る空きがあるときだけ残す
+            val keep = keepDir.usableSpace > need * 2 + 64L * 1024 * 1024
+            // 古い端末でも重くなりすぎないよう、照合に使う値は 8 個(直せる量は本家の半分)
+            com.uyatame.ucrt.rip.CtdbSession(targets, leadOut, if (keep) keepDir else null, npar = 8).takeIf { it.usable }
+        }.getOrNull() else null
+        // 短い欠けを補うために、欠けのある曲の音を残す(設定でオンのとき)
+        val gapKeeper = if (p.gapFill) runCatching { com.uyatame.ucrt.rip.GapKeeper(File(app.cacheDir, "gapfill")) }.getOrNull() else null
+        ripGaps.clear(); ctdbGood.clear()
         Thread({
+            val trackErrors = HashMap<Int, Int>()
             var errors = 0
             var skipped = 0
-            var msg: String
+            var msg = ""
             var ok = false
             try {
                 val dir = albumDir(root, m)
@@ -715,10 +729,43 @@ object Disc {
                         return@forEachIndexed
                     }
                     tick()
-                    errors += ripTrack(d, t, m, dir, if (p.embedCover) cov else null) { pr -> ripOverall = (i + pr) / targets.size; tick() }
+                    val ctdbTap = ctdb?.startTrack(i)
+                    val gapTap = gapKeeper?.tap(t.number, (t.endLba - t.startLba).toLong() * 2352)
+                    val tap: ((ByteArray, Int, Int) -> Unit)? =
+                        if (ctdbTap != null && gapTap != null) { b, o, l -> ctdbTap(b, o, l); gapTap(b, o, l) } else ctdbTap ?: gapTap
+                    val eCount = ripTrack(d, t, m, dir, if (p.embedCover) cov else null, { pr -> ripOverall = (i + pr) / targets.size; tick() }, tap = tap)
+                    trackErrors[t.number] = eCount
+                    errors += eCount
+                    ctdb?.endTrack(i)
+                    gapKeeper?.end(t.number, ripGaps[t.number].orEmpty())
                 }
                 ripOverall = 1f
-                msg = if (errors == 0) S(R.string.finished_ripping, m.title) else S(R.string.ripping_finished_with_read_errors, errors)
+                // 照合でうまくいかないことがあっても、取り込みは失敗にしない(曲はもう書き終えている)
+                val ctdbNote = if (ctdb != null && ctdb.complete) {
+                    try {
+                        ctdbCheck(ctdb, d, m, dir, if (p.embedCover) cov else null, trackErrors)
+                    } catch (e: Canceled) {
+                        throw e
+                    } catch (e: Exception) {
+                        log(S(R.string.rip_error, "CTDB: ${e.message}"))
+                        S(R.string.ctdb_repair_failed, e.message ?: e.javaClass.simpleName)
+                    }
+                } else null
+                errors = targets.sumOf { trackErrors[it.number] ?: 0 }
+                // CTDB でも直せなかった曲の短い欠けを補う(うまくいかなくても取り込みは失敗にしない)
+                var gapNote: String? = null
+                if (gapKeeper != null) {
+                    try {
+                        gapNote = gapFillPass(gapKeeper, targets, d, m, dir, if (p.embedCover) cov else null)
+                    } catch (e: Canceled) {
+                        throw e
+                    } catch (e: Exception) {
+                        log(S(R.string.gap_fill_failed, e.message ?: e.javaClass.simpleName))
+                    }
+                }
+                msg = (if (errors == 0) S(R.string.finished_ripping, m.title) else S(R.string.ripping_finished_with_read_errors, errors)) +
+                    (ctdbNote?.takeIf { it.isNotEmpty() }?.let { S(R.string.separator) + it } ?: "") +
+                    (gapNote?.let { S(R.string.separator) + it } ?: "")
                 ok = true
                 log(S(R.string.ripped_tracks, m.title, targets.size - skipped))
                 if (p.ejectAfter) runCatching { d.eject() }
@@ -727,8 +774,12 @@ object Disc {
             } catch (e: Exception) {
                 msg = S(R.string.ripping_failed, e.message)
                 log(S(R.string.rip_error, e.message))
+            } finally {
+                // 修復のために残した音を消す
+                ctdb?.cleanup()
+                gapKeeper?.cleanup()
+                end()
             }
-            end()
             val done = ok
             ui {
                 val act = LegacyActivity.current
@@ -738,8 +789,112 @@ object Disc {
         }, "ucrt-rip").start()
     }
 
-    /** 1 曲を取り込む。戻り値は読み取りエラーのセクター数 */
-    private fun ripTrack(d: UsbScsiDrive, t: TocTrack, m: AlbumMeta, dir: File, cov: Cover?, onP: (Float) -> Unit): Int {
+    /** CUETools DB で照合し、違っていて直せるときは、直した曲を書き直す(本家と同じ)。結果の文を返す */
+    private fun ctdbCheck(
+        ctdb: com.uyatame.ucrt.rip.CtdbSession,
+        d: UsbScsiDrive,
+        m: AlbumMeta,
+        dir: File,
+        cov: Cover?,
+        trackErrors: MutableMap<Int, Int>,
+    ): String {
+        log(S(R.string.ctdb_checking))
+        val ua = "UCRTLegacy/" + runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()
+        val o = ctdb.verify(
+            ctdb.toc(tracks),
+            { com.uyatame.ucrt.rip.CtdbClient.lookup(it, ua) },
+            { e, n -> com.uyatame.ucrt.rip.CtdbClient.fetchSyndromes(e, n, ua) },
+        )
+        // CTDB と一致したディスクは、どの曲も補う必要が無い
+        if (o.state == com.uyatame.ucrt.rip.CtdbSession.State.VERIFIED) ctdb.tracks.forEach { ctdbGood.add(it.number) }
+        val note = when (o.state) {
+            com.uyatame.ucrt.rip.CtdbSession.State.VERIFIED -> S(R.string.ctdb_verified, o.confidence, o.totalConfidence)
+            com.uyatame.ucrt.rip.CtdbSession.State.REPAIRABLE -> if (!ctdb.kept) S(R.string.ctdb_repairable_no_audio, o.repairs) else {
+                var failed: String? = null
+                for ((num, patch) in o.patches) {
+                    val i = ctdb.tracks.indexOfFirst { it.number == num }
+                    val t = ctdb.tracks[i]
+                    val prevStatus = trackStatus[t.number]
+                    trackStatus[t.number] = S(R.string.ctdb_repairing)
+                    tick()
+                    try {
+                        ripTrack(d, t, m, dir, cov, {}, source = { sink, prog, chk -> ctdb.replay(i, patch, sink, prog, chk) })
+                    } catch (e: Canceled) {
+                        throw e
+                    } catch (e: Exception) {
+                        failed = e.message ?: e.javaClass.simpleName
+                        // 元のファイルはそのまま残るので、表示も戻す
+                        prevStatus?.let { trackStatus[t.number] = it }
+                        break
+                    }
+                    ctdbGood.add(t.number)
+                    trackErrors[t.number] = 0
+                    trackStatus[t.number] = S(R.string.done) + S(R.string.separator) + S(R.string.ctdb_repaired_track)
+                }
+                if (failed != null) S(R.string.ctdb_repair_failed, failed) else S(R.string.ctdb_repaired, o.repairs, o.patches.size)
+            }
+            com.uyatame.ucrt.rip.CtdbSession.State.MISMATCH -> S(R.string.ctdb_mismatch)
+            com.uyatame.ucrt.rip.CtdbSession.State.NOT_FOUND -> S(R.string.ctdb_not_found)
+            com.uyatame.ucrt.rip.CtdbSession.State.NO_CONNECTION -> S(R.string.ctdb_no_connection, o.message)
+            com.uyatame.ucrt.rip.CtdbSession.State.NOT_CHECKED -> ""
+        }
+        if (note.isNotEmpty()) log(note)
+        return note
+    }
+
+    /** 取り込んだ曲ごとの、読めなかった音のある範囲(補うため) */
+    private val ripGaps = java.util.concurrent.ConcurrentHashMap<Int, List<com.uyatame.ucrt.rip.GapFill.Span>>()
+    /** CTDB で一致した・直した曲(補う必要が無い) */
+    private val ctdbGood = java.util.Collections.synchronizedSet(HashSet<Int>())
+
+    /**
+     * 短い欠けを補う(本家と同じ): CTDB で一致・修復できなかった曲の、C2 で位置の分かる短い欠けだけを、前後の波形から補って書き直す。
+     * 補った位置はアプリのログに書く。補った曲があれば、結果の文を返す
+     */
+    private fun gapFillPass(keeper: com.uyatame.ucrt.rip.GapKeeper, targets: List<TocTrack>, d: UsbScsiDrive, m: AlbumMeta, dir: File, cov: Cover?): String? {
+        var filledTracks = 0
+        for (t in targets) {
+            check()
+            val gaps = ripGaps[t.number].orEmpty()
+            if (gaps.isEmpty() || t.number in ctdbGood) continue
+            val (fillable, tooLong) = com.uyatame.ucrt.rip.GapFill.split(gaps)
+            val raw = keeper.file(t.number)
+            if (fillable.isEmpty() || !raw.exists()) {
+                val n = tooLong.size + if (raw.exists()) 0 else fillable.size
+                if (n > 0) log(S(R.string.gap_fill_too_long, t.number, n))
+                continue
+            }
+            val fills = com.uyatame.ucrt.rip.GapFill.compute(raw, fillable, tooLong)
+            val prevStatus = trackStatus[t.number]
+            trackStatus[t.number] = S(R.string.gap_filling)
+            tick()
+            try {
+                ripTrack(d, t, m, dir, cov, {}, source = { sink, prog, chk -> com.uyatame.ucrt.rip.GapFill.replay(raw, fills, sink, prog, chk) })
+            } catch (e: Canceled) {
+                throw e
+            } catch (e: Exception) {
+                log(S(R.string.gap_fill_failed, e.message ?: e.javaClass.simpleName))
+                prevStatus?.let { trackStatus[t.number] = it }
+                continue
+            }
+            filledTracks++
+            // 読めなかったことは変わらないので、元の表示(エラーの数)に「補完あり」を足す
+            trackStatus[t.number] = (prevStatus ?: S(R.string.done)) + S(R.string.separator) + S(R.string.gap_filled_track)
+            log(S(R.string.gap_filled_log, t.number, fillable.size) + ": " + fillable.take(20).joinToString(", ") { com.uyatame.ucrt.rip.GapFill.describe(it) })
+            if (tooLong.isNotEmpty()) log(S(R.string.gap_fill_too_long, t.number, tooLong.size))
+        }
+        return if (filledTracks > 0) S(R.string.gap_filled_summary, filledTracks) else null
+    }
+
+    /**
+     * 1 曲を取り込む。戻り値は読み取りエラーのセクター数。
+     * tap: 書き出す前の音を写して渡す(CTDB)。source: ドライブの代わりに音を渡すもの(CTDB で直した曲を書き直すとき)
+     */
+    private fun ripTrack(
+        d: UsbScsiDrive, t: TocTrack, m: AlbumMeta, dir: File, cov: Cover?, onP: (Float) -> Unit,
+        tap: ((ByteArray, Int, Int) -> Unit)? = null,
+        source: ((AudioSink, (Float) -> Unit, () -> Unit) -> Unit)? = null,
+    ): Int {
         val ai = audioTracks.indexOf(t)
         val title = m.tracks.getOrNull(ai)?.title?.takeIf { it.isNotBlank() } ?: S(R.string.track_2).format(java.util.Locale.ROOT, t.number)
         val artist = m.tracks.getOrNull(ai)?.artist?.takeIf { it.isNotBlank() } ?: m.artist
@@ -787,8 +942,16 @@ object Disc {
             }
             sink = sk
             var last = 0f
-            val res = CdRipper(d, RipOptions(p.speedX, p.sectorsPerRead, p.retries, p.useC2, p.abortOnError, p.offsetSamples))
-                .rip(t.startLba, t.endLba, leadOut, sk, { pr -> if (pr - last >= 0.01f) { last = pr; progress[t.number] = pr; onP(pr) } }) { check() }
+            val prog = { pr: Float -> if (pr - last >= 0.01f) { last = pr; progress[t.number] = pr; onP(pr) } }
+            // おすすめに使う曲の特徴(テンポ・明るさ・大きさ)も、取り込みながら求める(本家と同じ)
+            val fmeter = com.uyatame.ucrt.library.FeatureMeter(44100, 2)
+            val measured = com.uyatame.ucrt.rip.TapSink(sk) { b, o, l -> fmeter.feedPcm16(b, o, l) }
+            val chain: AudioSink = if (tap != null) com.uyatame.ucrt.rip.TapSink(measured, tap) else measured
+            val res = if (source != null) {
+                source(chain, prog) { check() }
+                com.uyatame.ucrt.rip.RipResult(0, false)
+            } else CdRipper(d, RipOptions(p.speedX, p.sectorsPerRead, p.retries, p.useC2, p.abortOnError, p.offsetSamples))
+                .rip(t.startLba, t.endLba, leadOut, chain, prog) { check() }
             sk.finish()
             os?.close(); os = null
             if (p.format == AudioFormat.AAC) {
@@ -796,18 +959,33 @@ object Disc {
                 file.outputStream().use { o -> tmp.inputStream().use { it.copyTo(o, 1 shl 16) } }
                 tmp.delete()
             }
-            if (file !== target) {
-                if (!target.delete() || !file.renameTo(target)) throw IOException(S(R.string.cannot_replace_existing_file, name))
+            var oldGone = false
+            try {
+                if (file !== target) {
+                    if (!target.delete()) throw IOException(S(R.string.cannot_replace_existing_file, name))
+                    oldGone = true
+                    if (!file.renameTo(target)) throw IOException(S(R.string.cannot_replace_existing_file, name))
+                }
+            } catch (e: Exception) {
+                if (!oldGone) runCatching { file.delete() }
+                tmp.delete()
+                trackStatus[t.number] = if (e is Canceled) S(R.string.canceled) else S(R.string.failed)
+                throw e
+            }
+            fmeter.result()?.let {
+                com.uyatame.ucrt.library.FeatureStore.put(android.net.Uri.fromFile(target).toString(), it)
+                com.uyatame.ucrt.library.FeatureStore.flush()
             }
             progress[t.number] = 1f
             trackStatus[t.number] = if (res.errorSectors == 0) S(R.string.done) else S(R.string.done_errors, res.errorSectors)
             if (res.c2Disabled) log(S(R.string.c2_error_detection_is_not))
+            if (source == null) ripGaps[t.number] = res.gaps
             return res.errorSectors
         } catch (e: Exception) {
             runCatching { sink?.abort() }
             runCatching { os?.close() }
             os = null
-            runCatching { file.delete() }
+            if (target.exists() || file === target) runCatching { file.delete() }
             tmp.delete()
             trackStatus[t.number] = if (e is Canceled) S(R.string.canceled) else S(R.string.failed)
             throw e

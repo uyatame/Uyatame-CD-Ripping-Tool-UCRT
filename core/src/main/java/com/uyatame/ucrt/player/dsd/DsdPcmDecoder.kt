@@ -68,6 +68,7 @@ internal class DsdPcmDecoder(private val file: RandomFile, private val hq: Boole
         // 変換のフィルターの分は、呼び出し側が先頭を少し捨てる(位置は DSD のバイトから決める)
         val byte = (target * bytesPerOut).coerceIn(0, info.bytesPerChannel)
         reader.seek(byte)
+        conv.reset()
         outPos = byte / bytesPerOut
     }
 

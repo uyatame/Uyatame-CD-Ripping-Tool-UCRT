@@ -33,6 +33,8 @@ internal object Mp4Probe {
         if (depth > 8) return null
         var pos = start
         var isSound = false
+        // hdlr より前に来た minf(どの種類のトラックか、まだ分からない)
+        var early: Pair<Long, Long>? = null
         while (pos + 8 <= end) {
             val h = readAt(src, pos, 16) ?: readAt(src, pos, 8) ?: return null
             var size = be32(h, 0)
@@ -49,16 +51,20 @@ internal object Mp4Probe {
             if (size > end - pos) size = end - pos
             when {
                 // 音声のトラック(hdlr が 'soun')の minf だけを見る
-                type == "minf" && !isSound -> {}
+                type == "minf" && !isSound -> early = (pos + head) to (pos + size)
                 type in CONTAINERS -> walk(src, pos + head, pos + size, depth + 1)?.let { return it }
                 type == "hdlr" -> {
                     // 'soun' のトラックだけを見る
                     val b = readAt(src, pos + head, 12)
                     if (b != null) isSound = String(b, 8, 4, Charsets.ISO_8859_1) == "soun"
+                    val m = early
+                    if (isSound && m != null) walk(src, m.first, m.second, depth + 1)?.let { return it }
                 }
                 type == "stsd" -> {
-                    val b = readAt(src, pos + head + 8, 8) ?: return null
-                    return String(b, 4, 4, Charsets.ISO_8859_1)
+                    // 版と印(4)・数(4)・最初の項目(大きさ 4・種類 4)
+                    val b = readAt(src, pos + head, 16) ?: return null
+                    if (be32(b, 4) == 0L) return null
+                    return String(b, 12, 4, Charsets.ISO_8859_1)
                 }
             }
             pos += size

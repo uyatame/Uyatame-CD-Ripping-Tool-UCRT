@@ -6,7 +6,15 @@ import android.app.NotificationManager
 import android.content.Context
 
 /** Android 8.0 から(通知のチャンネル) */
+@android.annotation.TargetApi(26) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Api26 {
+    /** ナビゲーションバーのボタンを暗い色にする(背景が明るいとき) */
+    @Suppress("DEPRECATION")
+    fun lightNavBar(v: android.view.View, light: Boolean) {
+        val f = v.systemUiVisibility
+        v.systemUiVisibility = if (light) f or android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR else f and android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR.inv()
+    }
+
     fun channel(nm: NotificationManager, id: String, name: String) {
         if (nm.getNotificationChannel(id) == null) nm.createNotificationChannel(NotificationChannel(id, name, NotificationManager.IMPORTANCE_LOW))
     }
@@ -36,4 +44,7 @@ object Api26 {
     }
 
     fun startForeground(ctx: Context, i: android.content.Intent) { ctx.startForegroundService(i) }
+
+    fun foregroundService(ctx: Context, code: Int, i: android.content.Intent, flags: Int): android.app.PendingIntent =
+        android.app.PendingIntent.getForegroundService(ctx, code, i, flags)
 }

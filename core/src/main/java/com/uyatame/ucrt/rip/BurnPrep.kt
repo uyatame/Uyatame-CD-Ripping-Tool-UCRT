@@ -170,7 +170,7 @@ object BurnPrep {
                         }
                         true
                     }.getOrElse { e ->
-                        if (w.finish() > 0 || e is java.util.concurrent.CancellationException) throw e
+                        if (w.writtenFrames > 0 || e is java.util.concurrent.CancellationException) throw e
                         log("burn: built-in decoder failed (${e.message}), using OS decoder")
                         false
                     }
@@ -184,6 +184,7 @@ object BurnPrep {
     }
 
     /** OS のデコーダーで読む(MP3・AAC・WAV など) */
+    @android.annotation.TargetApi(16) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
     private fun decodeWithCodec(ctx: Context, uri: Uri, startMs: Long, w: Writer, onProgress: (Float) -> Unit, check: () -> Unit): Long {
         val ex = MediaExtractor()
         var codec: MediaCodec? = null
@@ -227,23 +228,35 @@ object BurnPrep {
                 val ch = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                 val enc = if (of.containsKey(MediaFormat.KEY_PCM_ENCODING)) of.getInteger(MediaFormat.KEY_PCM_ENCODING) else android.media.AudioFormat.ENCODING_PCM_16BIT
                 if (!started) {
-                    w.begin(rate, ch, if (enc == android.media.AudioFormat.ENCODING_PCM_16BIT) 16 else 24)
+                    w.begin(rate, ch, if (enc == android.media.AudioFormat.ENCODING_PCM_16BIT || enc == android.media.AudioFormat.ENCODING_PCM_8BIT) 16 else 24)
                     started = true
                 }
                 val bb = CodecCompat.output(c, o, info).order(java.nio.ByteOrder.LITTLE_ENDIAN)
                 bb.position(info.offset)
                 bb.limit(info.offset + info.size)
-                val samples = if (enc == android.media.AudioFormat.ENCODING_PCM_FLOAT) info.size / 4 else info.size / 2
+                // (21・22 は Android 12 からの 24 bit・32 bit の整数)
+                val samples = info.size / when (enc) {
+                    android.media.AudioFormat.ENCODING_PCM_FLOAT, 22 -> 4
+                    21 -> 3
+                    android.media.AudioFormat.ENCODING_PCM_8BIT -> 1
+                    else -> 2
+                }
                 if (buf.size < samples) buf = FloatArray(samples)
-                if (enc == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
-                    for (k in 0 until samples) buf[k] = bb.float
-                } else {
-                    for (k in 0 until samples) buf[k] = bb.short / 32768f
+                when (enc) {
+                    android.media.AudioFormat.ENCODING_PCM_FLOAT -> for (k in 0 until samples) buf[k] = bb.float
+                    22 -> for (k in 0 until samples) buf[k] = bb.int / 2147483648f
+                    21 -> for (k in 0 until samples) {
+                        val lo = (bb.get().toInt() and 0xFF) or ((bb.get().toInt() and 0xFF) shl 8)
+                        buf[k] = (lo or (bb.get().toInt() shl 16)) / 8388608f
+                    }
+                    android.media.AudioFormat.ENCODING_PCM_8BIT -> for (k in 0 until samples) buf[k] = ((bb.get().toInt() and 0xFF) - 128) / 128f
+                    else -> for (k in 0 until samples) buf[k] = bb.short / 32768f
                 }
                 c.releaseOutputBuffer(o, false)
-                if (at < 0) at = info.presentationTimeUs * rate / 1_000_000
-                if (!w.write(buf, samples / ch, at)) break
-                at += samples / ch
+                // (空の出力の時刻は当てにならないので、音が入っているものから)
+                if (at < 0 && samples > 0) at = info.presentationTimeUs * rate / 1_000_000
+                if (samples > 0 && !w.write(buf, samples / ch, at)) break
+                if (samples > 0) at += samples / ch
                 if (durUs > 0) onProgress((info.presentationTimeUs.toFloat() / durUs).coerceIn(0f, 1f))
                 if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
             }
@@ -311,8 +324,12 @@ object BurnPrep {
                 else -> for (i in 0 until n) {
                     var l = src[i * ch]
                     var r = src[i * ch + 1]
-                    if (ch > 2) { l += src[i * ch + 2] * 0.7071f; r += src[i * ch + 2] * 0.7071f }
-                    for (c in 4 until ch) { if (c % 2 == 0) l += src[i * ch + c] * 0.7071f else r += src[i * ch + c] * 0.7071f }
+                    for (c in 2 until ch) {
+                        val v = src[i * ch + c] * 0.7071f
+                        val side = com.uyatame.ucrt.player.ChannelLayout.side(c, ch)
+                        if ((side and 1) != 0) l += v
+                        if ((side and 2) != 0) r += v
+                    }
                     stereo[i * 2] = l * 0.5f
                     stereo[i * 2 + 1] = r * 0.5f
                 }
@@ -339,6 +356,9 @@ object BurnPrep {
             os.write(bytes, 0, o)
             frames += count
         }
+
+        /** これまでに書き込んだフレーム数(副作用なし) */
+        val writtenFrames: Long get() = frames
 
         /** 書き終える。周波数を変換したときは、フィルターに残っている最後の音も出す */
         fun finish(): Long {

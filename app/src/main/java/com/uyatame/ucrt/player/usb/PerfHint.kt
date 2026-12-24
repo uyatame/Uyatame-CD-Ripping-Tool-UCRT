@@ -11,6 +11,7 @@ import android.os.Process
  * USB の等時転送が間に合わない(パケットの EXDEV)ことがある機種への対策。
  * 対応していない端末では何もしない
  */
+@android.annotation.TargetApi(31) // 作るのは Android 12 から(create で確かめる)。lint に知らせる印
 internal class PerfHint private constructor(private val s: PerformanceHintManager.Session, private val targetNs: Long) {
     private var n = 0
 

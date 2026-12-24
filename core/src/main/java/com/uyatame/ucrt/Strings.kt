@@ -40,4 +40,17 @@ object Strings {
 fun S(id: Int): String = Strings.res().getString(id)
 
 /** 値を埋め込んだ文言を読む(strings.xml では %1$s のように書く) */
-fun S(id: Int, vararg args: Any?): String = Strings.res().getString(id, *args)
+fun S(id: Int, vararg args: Any?): String {
+    val s = Strings.res().getString(id, *args)
+    // 英語(日本語以外は英語の文言)では、数が 1 のときに「1 songs」とならないよう、単数にする
+    return if (java.util.Locale.getDefault().language == "ja") s else EnglishCount.fix(s)
+}
+
+/** 英語の数の言い方を直す(「1 songs」→「1 song」。数の前が数字・小数点のときは直さない) */
+object EnglishCount {
+    private val re = Regex(
+        "(?<![\\d.,:/])\\b1 (song|album|folder|file|track|genre|set|disc|artist|playlist|sample|error|item|submission|sector|time|day|minute|second)s\\b",
+    )
+
+    fun fix(s: String): String = if (s.indexOf("1 ") < 0) s else re.replace(s) { "1 " + it.groupValues[1] }
+}

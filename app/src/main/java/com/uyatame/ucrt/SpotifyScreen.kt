@@ -1,7 +1,11 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@file:OptIn(ExperimentalFoundationApi::class)
 
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.glass.CapsuleProgress
+import com.uyatame.ucrt.glass.GlassTopFrame
+import com.uyatame.ucrt.glass.topInset
+import com.uyatame.ucrt.fluent.FluentIcons
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -15,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,34 +36,24 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.Button
+import com.uyatame.ucrt.fluent.FilledTonalIconButton
+import com.uyatame.ucrt.fluent.Card
+import com.uyatame.ucrt.fluent.CircularProgressIndicator
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilledTonalButton
+import com.uyatame.ucrt.fluent.HorizontalDivider
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.LinearProgressIndicator
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -120,14 +113,6 @@ private fun rememberSpotifyLogin(sp: SpotifyViewModel): () -> Unit {
     }
 }
 
-private fun Context.findActivity(): android.app.Activity? {
-    var c: Context? = this
-    while (c is android.content.ContextWrapper) {
-        if (c is android.app.Activity) return c
-        c = c.baseContext
-    }
-    return null
-}
 
 @Composable
 fun SpotifyScreen(sp: SpotifyViewModel, onBack: () -> Unit, pauseLocal: () -> Unit) {
@@ -194,12 +179,29 @@ private class SpPlay(
 /** Spotify の画面の見出し(左の矢印でストリーミングのタブのトップへ戻る) */
 @Composable
 private fun SpHeader(onBack: () -> Unit, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}) {
+    if (com.uyatame.ucrt.glass.LocalGlass.current.on) {
+        com.uyatame.ucrt.glass.GlassHeader("Spotify", side = 0.dp, lead = { IconButton(onBack) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) } }, actions = actions)
+        return
+    }
     Row(
         Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, S(R.string.back)) }
+        IconButton(onBack) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) }
         ScreenTitle("Spotify", Modifier.weight(1f).padding(start = 4.dp))
+        actions()
+    }
+}
+
+/** 戻ると、文字のボタンの付いた見出し */
+@Composable
+private fun SpPageHeader(title: String, onBack: () -> Unit, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
+    if (com.uyatame.ucrt.glass.LocalGlass.current.on) {
+        com.uyatame.ucrt.glass.GlassHeader(title, side = 0.dp, lead = { IconButton(onBack) { Icon(FluentIcons.ArrowLeft, S(R.string.back)) } }, actions = actions)
+        return
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PageHeader(title, onBack) }
         actions()
     }
 }
@@ -213,58 +215,65 @@ private fun SpotifySetup(sp: SpotifyViewModel, onBack: () -> Unit) {
     val installed = remember { sp.spotifyInstalled() }
     val login = rememberSpotifyLogin(sp)
     var id by rememberSaveable { mutableStateOf(sp.clientId) }
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp + barInset()),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
         SpHeader(onBack)
-        Text(
-            S(R.string.spotify_setup_intro),
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (!installed) {
-            UCard(Modifier.fillMaxWidth()) {
-                Text(S(R.string.spotify_app_is_not_installed), Modifier.padding(16.dp), color = MaterialTheme.colorScheme.error)
-            }
-        }
-        Section(S(R.string.spotify_setup_step1_title)) {
-            Text(S(R.string.spotify_setup_step1), style = MaterialTheme.typography.bodyMedium)
-            CopyRow(S(R.string.spotify_redirect_uri), SpotifyAuth.REDIRECT_URI)
-            CopyRow(S(R.string.spotify_package_name), ctx.packageName)
-            CopyRow(S(R.string.spotify_sha1_fingerprint), remember { SpotifyAuth.signingSha1(ctx) })
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = topInset(), bottom = 24.dp + barInset()),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            if (!glassTop) headTop()
             Text(
-                S(R.string.spotify_setup_step1_note),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                S(R.string.spotify_setup_intro),
+                style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2,
             )
-            UOutlinedButton({ openUri(ctx, "https://developer.spotify.com/dashboard") }) {
-                Text(S(R.string.spotify_open_dashboard))
+            if (!installed) {
+                UCard(Modifier.fillMaxWidth()) {
+                    Text(S(R.string.spotify_app_is_not_installed), Modifier.padding(16.dp), color = FluentTheme.colors.dangerForeground1)
+                }
             }
-        }
-        Section(S(R.string.spotify_setup_step2_title)) {
-            OutlinedTextField(
-                id, { id = it.trim() },
-                label = { Text(S(R.string.spotify_client_id)) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = MaterialTheme.typography.bodyMedium.copy(fontFamily = FontFamily.Monospace),
-            )
-            Text(
-                S(R.string.spotify_client_id_note),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            val valid = id.length == 32 && id.all { it.isLetterOrDigit() }
-            if (id.isNotEmpty() && !valid) {
-                Text(S(R.string.spotify_client_id_looks_wrong), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+            Section(S(R.string.spotify_setup_step1_title)) {
+                Text(S(R.string.spotify_setup_step1), style = FluentTheme.typography.body2)
+                CopyRow(S(R.string.spotify_redirect_uri), SpotifyAuth.REDIRECT_URI)
+                CopyRow(S(R.string.spotify_package_name), ctx.packageName)
+                CopyRow(S(R.string.spotify_sha1_fingerprint), remember { SpotifyAuth.signingSha1(ctx) })
+                Text(
+                    S(R.string.spotify_setup_step1_note),
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                )
+                UOutlinedButton({ openUri(ctx, "https://developer.spotify.com/dashboard") }) {
+                    Text(S(R.string.spotify_open_dashboard))
+                }
             }
-            UButton(
-                {
-                    sp.saveClientId(id)
-                    login()
-                },
-                enabled = valid && !sp.loginBusy,
-            ) {
-                if (sp.loginBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Text(S(R.string.spotify_log_in))
+            Section(S(R.string.spotify_setup_step2_title)) {
+                OutlinedTextField(
+                    id, { id = it.trim() },
+                    label = { Text(S(R.string.spotify_client_id)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    textStyle = FluentTheme.typography.body2.copy(fontFamily = FontFamily.Monospace),
+                )
+                Text(
+                    S(R.string.spotify_client_id_note),
+                    style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                )
+                val valid = id.length == 32 && id.all { it.isLetterOrDigit() }
+                if (id.isNotEmpty() && !valid) {
+                    Text(S(R.string.spotify_client_id_looks_wrong), style = FluentTheme.typography.caption1, color = FluentTheme.colors.dangerForeground1)
+                }
+                UButton(
+                    {
+                        sp.saveClientId(id)
+                        login()
+                    },
+                    enabled = valid && !sp.loginBusy,
+                ) {
+                    if (sp.loginBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Text(S(R.string.spotify_log_in))
+                }
             }
         }
     }
@@ -275,8 +284,8 @@ private fun CopyRow(label: String, value: String) {
     val clip = LocalClipboardManager.current
     Row(verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-            Text(value, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+            Text(label, style = FluentTheme.typography.caption1Strong, color = FluentTheme.colors.brandForeground1)
+            Text(value, style = FluentTheme.typography.caption1, fontFamily = FontFamily.Monospace)
         }
         TextButton({ clip.setText(AnnotatedString(value)) }) { Text(S(R.string.spotify_copy)) }
     }
@@ -295,89 +304,96 @@ private fun SpotifyHome(sp: SpotifyViewModel, play: SpPlay, onBack: () -> Unit) 
     val login = rememberSpotifyLogin(sp)
     val focus = LocalFocusManager.current
     var menu by remember { mutableStateOf(false) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barInset())) {
-        item {
-            SpHeader(onBack) {
-                Box {
-                    IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.spotify_account)) }
-                    DropdownMenu(menu, { menu = false }) {
-                        if (sp.userName.isNotEmpty()) {
-                            DropdownMenuItem({ Text(sp.userName, style = MaterialTheme.typography.labelLarge) }, {}, enabled = false)
-                        }
-                        DropdownMenuItem({ Text(S(R.string.spotify_open_spotify_app)) }, {
-                            menu = false
-                            ctx.packageManager.getLaunchIntentForPackage("com.spotify.music")?.let { runCatching { ctx.startActivity(it) } }
-                        })
-                        DropdownMenuItem({ Text(S(R.string.spotify_log_out)) }, { menu = false; sp.logout() })
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        SpHeader(onBack) {
+            Box {
+                IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.spotify_account)) }
+                DropdownMenu(menu, { menu = false }) {
+                    if (sp.userName.isNotEmpty()) {
+                        DropdownMenuItem({ Text(sp.userName, style = FluentTheme.typography.body2Strong) }, {}, enabled = false)
                     }
+                    DropdownMenuItem({ Text(S(R.string.spotify_open_spotify_app)) }, {
+                        menu = false
+                        ctx.packageManager.getLaunchIntentForPackage("com.spotify.music")?.let { runCatching { ctx.startActivity(it) } }
+                    })
+                    DropdownMenuItem({ Text(S(R.string.spotify_log_out)) }, { menu = false; sp.logout() })
                 }
             }
         }
-        item {
-            OutlinedTextField(
-                sp.query, { sp.query = it },
-                placeholder = { Text(S(R.string.spotify_search_hint)) },
-                leadingIcon = { Icon(Icons.Filled.Search, null) },
-                trailingIcon = {
-                    if (sp.query.isNotEmpty()) IconButton({ sp.clearSearch() }) { Icon(Icons.Filled.Clear, S(R.string.spotify_clear)) }
-                },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); sp.runSearch() }),
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                shape = themedButtonShape(),
-            )
-        }
-        if (sp.needsReauth) {
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset(), bottom = barInset())) {
             item {
-                UCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(S(R.string.spotify_please_allow_again), style = MaterialTheme.typography.bodyMedium)
-                        UButton(login) { Text(S(R.string.spotify_log_in_again)) }
-                    }
-                }
+                if (!glassTop) headTop()
             }
-        }
-        if (!installed) {
             item {
-                Text(
-                    S(R.string.spotify_app_is_not_installed),
-                    Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                    color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall,
+                OutlinedTextField(
+                    sp.query, { sp.query = it },
+                    placeholder = { Text(S(R.string.spotify_search_hint)) },
+                    leadingIcon = { Icon(FluentIcons.Search, null) },
+                    trailingIcon = {
+                        if (sp.query.isNotEmpty()) IconButton({ sp.clearSearch() }) { Icon(FluentIcons.Dismiss, S(R.string.spotify_clear)) }
+                    },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); sp.runSearch() }),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    shape = themedButtonShape(),
                 )
             }
-        }
-        val res = sp.search
-        when {
-            sp.searching -> item { Loading() }
-            sp.searchError != null -> item { ErrorRow(sp.searchError.orEmpty()) { sp.runSearch() } }
-            res != null -> {
-                section(S(R.string.spotify_songs), res.tracks) { SpRow(sp, it, play) }
-                section(S(R.string.artists), res.artists) { SpRow(sp, it, play) }
-                section(S(R.string.albums), res.albums) { SpRow(sp, it, play) }
-                section(S(R.string.playlists), res.playlists) { SpRow(sp, it, play) }
-                if (res.tracks.isEmpty() && res.albums.isEmpty() && res.artists.isEmpty() && res.playlists.isEmpty()) {
-                    item { EmptyState(Icons.Filled.Search, S(R.string.spotify_no_results), "") }
+            if (sp.needsReauth) {
+                item {
+                    UCard(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(S(R.string.spotify_please_allow_again), style = FluentTheme.typography.body2)
+                            UButton(login) { Text(S(R.string.spotify_log_in_again)) }
+                        }
+                    }
                 }
             }
-            else -> {
-                item { HomeLink(Icons.Filled.Favorite, S(R.string.spotify_liked_songs)) { sp.push(SpRoute.Liked) } }
-                item { HomeLink(AppIcons.ListView, S(R.string.playlists)) { sp.push(SpRoute.Playlists) } }
-                item { HomeLink(AppIcons.Album, S(R.string.albums)) { sp.push(SpRoute.Albums) } }
-                item { HomeLink(AppIcons.Headphones, S(R.string.spotify_followed_artists)) { sp.push(SpRoute.Artists) } }
-                item { HomeLink(AppIcons.History, S(R.string.spotify_recently_played)) { sp.push(SpRoute.Recent) } }
-                item { HomeLink(AppIcons.MusicNote, S(R.string.spotify_top_tracks)) { sp.push(SpRoute.TopTracks) } }
-                item { HomeLink(Icons.Filled.Star, S(R.string.spotify_top_artists)) { sp.push(SpRoute.TopArtists) } }
+            if (!installed) {
                 item {
                     Text(
-                        S(R.string.spotify_playback_note),
-                        Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        S(R.string.spotify_app_is_not_installed),
+                        Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                        color = FluentTheme.colors.dangerForeground1, style = FluentTheme.typography.caption1,
                     )
                 }
             }
+            val res = sp.search
+            when {
+                sp.searching -> item { Loading() }
+                sp.searchError != null -> item { ErrorRow(sp.searchError.orEmpty()) { sp.runSearch() } }
+                res != null -> {
+                    section(S(R.string.spotify_songs), res.tracks) { SpRow(sp, it, play) }
+                    section(S(R.string.artists), res.artists) { SpRow(sp, it, play) }
+                    section(S(R.string.albums), res.albums) { SpRow(sp, it, play) }
+                    section(S(R.string.playlists), res.playlists) { SpRow(sp, it, play) }
+                    if (res.tracks.isEmpty() && res.albums.isEmpty() && res.artists.isEmpty() && res.playlists.isEmpty()) {
+                        item { EmptyState(FluentIcons.Search, S(R.string.spotify_no_results), "") }
+                    }
+                }
+                else -> {
+                    item { HomeLink(FluentIcons.Heart, S(R.string.spotify_liked_songs)) { sp.push(SpRoute.Liked) } }
+                    item { HomeLink(AppIcons.ListView, S(R.string.playlists)) { sp.push(SpRoute.Playlists) } }
+                    item { HomeLink(AppIcons.Album, S(R.string.albums)) { sp.push(SpRoute.Albums) } }
+                    item { HomeLink(AppIcons.Headphones, S(R.string.spotify_followed_artists)) { sp.push(SpRoute.Artists) } }
+                    item { HomeLink(AppIcons.History, S(R.string.spotify_recently_played)) { sp.push(SpRoute.Recent) } }
+                    item { HomeLink(AppIcons.MusicNote, S(R.string.spotify_top_tracks)) { sp.push(SpRoute.TopTracks) } }
+                    item { HomeLink(FluentIcons.Star, S(R.string.spotify_top_artists)) { sp.push(SpRoute.TopArtists) } }
+                    item {
+                        Text(
+                            S(R.string.spotify_playback_note),
+                            Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
+                            style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2,
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
         }
-        item { Spacer(Modifier.height(16.dp)) }
     }
 }
 
@@ -385,7 +401,7 @@ private fun LazyListScope.section(title: String, list: List<SpItem>, row: @Compo
     if (list.isEmpty()) return
     item {
         Text(
-            title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
+            title, style = FluentTheme.typography.body1Strong, color = FluentTheme.colors.brandForeground1,
             modifier = Modifier.padding(start = 20.dp, top = 16.dp, bottom = 4.dp),
         )
     }
@@ -399,13 +415,13 @@ private fun HomeLink(icon: ImageVector, title: String, onClick: () -> Unit) {
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(themedCorner(8.dp)), modifier = Modifier.size(48.dp)) {
+        Surface(color = FluentTheme.colors.brandBackgroundTint, shape = RoundedCornerShape(themedCorner(8.dp)), modifier = Modifier.size(48.dp)) {
             Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSecondaryContainer)
+                Icon(icon, null, Modifier.size(24.dp), tint = FluentTheme.colors.brandForegroundTint)
             }
         }
         Spacer(Modifier.width(16.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
+        Text(title, style = FluentTheme.typography.body1Strong)
     }
 }
 
@@ -448,8 +464,8 @@ private fun SpRow(sp: SpotifyViewModel, item: SpItem, play: SpPlay, playlist: Sp
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(
-                item.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                color = if (playing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                item.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (playing) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground1,
             )
             val sub = listOfNotNull(
                 kindLabel(item.kind).takeIf { item.kind != SpKind.TRACK },
@@ -458,13 +474,13 @@ private fun SpRow(sp: SpotifyViewModel, item: SpItem, play: SpPlay, playlist: Sp
             ).joinToString(S(R.string.separator))
             if (sub.isNotEmpty()) {
                 Text(
-                    sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    sub, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = FluentTheme.colors.foreground2,
                 )
             }
         }
         Box {
-            IconButton({ menu = true }) { Icon(Icons.Filled.MoreVert, S(R.string.spotify_more)) }
+            IconButton({ menu = true }) { Icon(FluentIcons.MoreVertical, S(R.string.spotify_more)) }
             DropdownMenu(menu, { menu = false }) {
                 val isSaved = sp.saved[item.uri] == true
                 if (item.kind == SpKind.TRACK) {
@@ -514,7 +530,7 @@ private fun Loading() {
 @Composable
 private fun ErrorRow(text: String, onRetry: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(text, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        Text(text, color = FluentTheme.colors.dangerForeground1, style = FluentTheme.typography.body2)
         UTonalButton(onRetry) { Text(S(R.string.spotify_retry)) }
     }
 }
@@ -537,11 +553,10 @@ private fun LazyListScope.pagedFooter(l: SpList, onMore: () -> Unit, onRetry: ()
 @Composable
 private fun PlayButtons(sp: SpotifyViewModel, play: SpPlay, contextUri: String?, saveItem: SpItem?) {
     val ctx = LocalContext.current
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    ButtonFlow {
         if (contextUri != null) {
             UButton({ play.context(contextUri, -1, null) }) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
+                Icon(FluentIcons.Play, null, Modifier.size(18.dp))
                 Text(S(R.string.play))
             }
             FilledTonalIconButton({ play.shuffle(contextUri) }) { Icon(AppIcons.Shuffle, S(R.string.spotify_shuffle_play)) }
@@ -551,9 +566,9 @@ private fun PlayButtons(sp: SpotifyViewModel, play: SpPlay, contextUri: String?,
             val isSaved = sp.saved[saveItem.uri] == true
             IconButton({ sp.setSaved(ctx, saveItem.uri, saveItem.kind, saveItem.title, !isSaved) }) {
                 Icon(
-                    if (isSaved) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                    if (isSaved) FluentIcons.Heart else FluentIcons.HeartOutline,
                     spSaveLabel(saveItem.kind, isSaved),
-                    tint = if (isSaved) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    tint = if (isSaved) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2,
                 )
             }
         }
@@ -576,45 +591,51 @@ private fun SpTrackPage(
     fetch: SpFetch,
 ) {
     val l = sp.list(key)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barInset())) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageHeader(title) { sp.pop() } }
-                TextButton({ sp.reload(key, fetch) }) { Text(S(R.string.spotify_reload)) }
-            }
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        SpPageHeader(title, { sp.pop() }) {
+            TextButton({ sp.reload(key, fetch) }) { Text(S(R.string.spotify_reload)) }
         }
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (image != null) {
-                    SpotifyImage(image, Modifier.size(120.dp), 8.dp, 120.dp)
-                    Spacer(Modifier.width(16.dp))
-                }
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (sub.isNotEmpty()) {
-                        Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    PlayButtons(sp, play, contextUri, saveItem)
-                }
-            }
-        }
-        if (l.forbidden) {
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset(), bottom = barInset())) {
             item {
-                Text(
-                    S(R.string.spotify_playlist_tracks_unavailable),
-                    Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (!glassTop) headTop()
             }
-        }
-        itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, t ->
-            SpRow(sp, t, play, playlist = editable) {
-                // アルバムやプレイリストの中の曲は、その曲からアルバム・プレイリストを続けて再生する
-                if (contextUri != null && t.index >= 0) play.context(contextUri, t.index, t.uri) else play.track(t.uri)
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (image != null) {
+                        SpotifyImage(image, Modifier.size(120.dp), 8.dp, 120.dp)
+                        Spacer(Modifier.width(16.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (sub.isNotEmpty()) {
+                            Text(sub, style = FluentTheme.typography.body2, color = FluentTheme.colors.foreground2)
+                        }
+                        PlayButtons(sp, play, contextUri, saveItem)
+                    }
+                }
             }
-        }
-        pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
-        if (!l.loading && !l.hasMore && l.items.isEmpty() && l.error == null && !l.forbidden) {
-            item { EmptyState(AppIcons.MusicNote, S(R.string.spotify_nothing_here), "") }
+            if (l.forbidden) {
+                item {
+                    Text(
+                        S(R.string.spotify_playlist_tracks_unavailable),
+                        Modifier.padding(20.dp), style = FluentTheme.typography.body2,
+                        color = FluentTheme.colors.foreground2,
+                    )
+                }
+            }
+            itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, t ->
+                SpRow(sp, t, play, playlist = editable) {
+                    // アルバムやプレイリストの中の曲は、その曲からアルバム・プレイリストを続けて再生する
+                    if (contextUri != null && t.index >= 0) play.context(contextUri, t.index, t.uri) else play.track(t.uri)
+                }
+            }
+            pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
+            if (!l.loading && !l.hasMore && l.items.isEmpty() && l.error == null && !l.forbidden) {
+                item { EmptyState(AppIcons.MusicNote, S(R.string.spotify_nothing_here), "") }
+            }
         }
     }
 }
@@ -633,18 +654,25 @@ private fun SpCollectionPage(
     val l = sp.list(key)
     var creating by remember { mutableStateOf(false) }
     if (creating) NewPlaylistDialog({ creating = false }) { name -> creating = false; sp.createPlaylistAndAdd(name, emptyList()) }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barInset())) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { PageHeader(title) { sp.pop() } }
-                if (canCreate) TextButton({ creating = true }) { Text(S(R.string.spotify_new_playlist)) }
-                TextButton({ sp.reload(key, fetch) }) { Text(S(R.string.spotify_reload)) }
-            }
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        SpPageHeader(title, { sp.pop() }) {
+            // (文字のボタンを 2 つ並べると題が潰れるので、アイコンにする)
+            if (canCreate) IconButton({ creating = true }) { Icon(FluentIcons.Add, S(R.string.spotify_new_playlist)) }
+            IconButton({ sp.reload(key, fetch) }) { Icon(FluentIcons.ArrowClockwise, S(R.string.spotify_reload)) }
         }
-        itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, it -> SpRow(sp, it, play) }
-        pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
-        if (!l.loading && !l.hasMore && l.items.isEmpty() && l.error == null) {
-            item { EmptyState(AppIcons.Album, S(R.string.spotify_nothing_here), "") }
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset(), bottom = barInset())) {
+            item {
+                if (!glassTop) headTop()
+            }
+            itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, it -> SpRow(sp, it, play) }
+            pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
+            if (!l.loading && !l.hasMore && l.items.isEmpty() && l.error == null) {
+                item { EmptyState(AppIcons.Album, S(R.string.spotify_nothing_here), "") }
+            }
         }
     }
 }
@@ -656,23 +684,30 @@ private fun SpArtistPage(sp: SpotifyViewModel, play: SpPlay, artist: SpItem) {
     val key = "artist:${artist.id}"
     val fetch: SpFetch = { c, o, _ -> SpotifyApi.artistAlbums(c, artist.id, o) }
     val l = sp.list(key)
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = barInset())) {
-        item { PageHeader(artist.title) { sp.pop() } }
-        item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                SpotifyImage(artist.image, Modifier.size(96.dp), 48.dp, 96.dp)
-                Spacer(Modifier.width(16.dp))
-                PlayButtons(sp, play, artist.uri, artist)
+    // 見出し(ガラスのときは上の帯に、オフのときは一覧といっしょにスクロールする)
+    val headTop: @Composable () -> Unit = {
+        PageHeader(artist.title) { sp.pop() }
+    }
+    val glassTop = com.uyatame.ucrt.glass.LocalGlass.current.on
+    GlassTopFrame({ Box(Modifier.padding(horizontal = 16.dp)) { headTop() } }, inline = true) {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = topInset(), bottom = barInset())) {
+            item { if (!glassTop) headTop() }
+            item {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    SpotifyImage(artist.image, Modifier.size(96.dp), 48.dp, 96.dp)
+                    Spacer(Modifier.width(16.dp))
+                    PlayButtons(sp, play, artist.uri, artist)
+                }
             }
+            item {
+                Text(
+                    S(R.string.albums), style = FluentTheme.typography.body1Strong, color = FluentTheme.colors.brandForeground1,
+                    modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp),
+                )
+            }
+            itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, it -> SpRow(sp, it, play) }
+            pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
         }
-        item {
-            Text(
-                S(R.string.albums), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp),
-            )
-        }
-        itemsIndexed(l.items, key = { i, it -> "$i:${it.uri}" }) { _, it -> SpRow(sp, it, play) }
-        pagedFooter(l, { sp.more(key, fetch) }, { sp.retry(key, fetch) })
     }
 }
 
@@ -682,10 +717,11 @@ private fun SpArtistPage(sp: SpotifyViewModel, play: SpPlay, artist: SpItem) {
 private fun NewPlaylistDialog(onDismiss: () -> Unit, onCreate: (String) -> Unit) {
     var name by remember { mutableStateOf("") }
     AlertDialog(
+        scroll = true,
         onDismissRequest = onDismiss,
         title = { Text(S(R.string.spotify_new_playlist)) },
         text = {
-            OutlinedTextField(name, { name = it }, label = { Text(S(R.string.spotify_playlist_name)) }, singleLine = true)
+            OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text(S(R.string.spotify_playlist_name)) }, singleLine = true)
         },
         confirmButton = { TextButton({ onCreate(name.trim()) }, enabled = name.isNotBlank()) { Text(S(R.string.spotify_create)) } },
         dismissButton = { TextButton(onDismiss) { Text(S(R.string.cancel)) } },
@@ -716,9 +752,9 @@ fun SpotifyDialogs(sp: SpotifyViewModel) {
                         Modifier.fillMaxWidth().clickable { creating = true }.padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Icon(Icons.Filled.Add, null)
+                        Icon(FluentIcons.Add, null)
                         Spacer(Modifier.width(12.dp))
-                        Text(S(R.string.spotify_new_playlist), style = MaterialTheme.typography.bodyLarge)
+                        Text(S(R.string.spotify_new_playlist), style = FluentTheme.typography.body1)
                     }
                 }
                 if (sp.editableLoading) item { Loading() }
@@ -729,7 +765,7 @@ fun SpotifyDialogs(sp: SpotifyViewModel) {
                     ) {
                         SpotifyImage(p.image, Modifier.size(40.dp), 4.dp, 40.dp)
                         Spacer(Modifier.width(12.dp))
-                        Text(p.title, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(p.title, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -785,31 +821,38 @@ fun SpotifyBar(sp: SpotifyViewModel, onOpen: () -> Unit) {
             pos = sp.positionMs()
             if (sp.paused) break
             delay(500)
+            // 画面が見えていない間は、ここで待つ
+            androidx.compose.runtime.withFrameNanos { }
         }
     }
+    val capsule = com.uyatame.ucrt.glass.LocalInCapsule.current
+    val art = if (capsule) 40.dp else 44.dp
     BarSurface(onOpen) {
         Column {
-            UProgress(
+            if (!capsule) UProgress(
                 progress = { if (sp.durationMs > 0) (pos.toFloat() / sp.durationMs).coerceIn(0f, 1f) else 0f },
                 modifier = Modifier.fillMaxWidth().height(2.dp),
             )
-            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                CoverBox(sp.trackArt, Modifier.size(44.dp), 6.dp)
+            Row(Modifier.padding(start = if (capsule) 8.dp else 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CoverBox(sp.trackArt, Modifier.size(art), if (capsule) 20.dp else 6.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(sp.trackTitle, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(sp.trackTitle, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         "Spotify" + S(R.string.separator) + sp.trackArtist,
-                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = androidx.compose.material3.LocalContentColor.current.copy(alpha = 0.72f),
+                        style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = com.uyatame.ucrt.glass.LocalGlassSub.current.takeIf { com.uyatame.ucrt.glass.LocalOnGlass.current } ?: com.uyatame.ucrt.fluent.LocalContentColor.current.copy(alpha = 0.72f),
                     )
                 }
                 IconButton({ sp.prev(ctx) }, enabled = sp.canSkipPrev) { Icon(AppIcons.SkipPrevious, S(R.string.spotify_previous_track)) }
                 IconButton({ sp.toggle(ctx) }) {
-                    Icon(if (sp.paused) Icons.Filled.PlayArrow else AppIcons.Pause, if (sp.paused) S(R.string.play) else S(R.string.pause))
+                    Icon(if (sp.paused) FluentIcons.Play else AppIcons.Pause, if (sp.paused) S(R.string.play) else S(R.string.pause))
                 }
                 IconButton({ sp.next(ctx) }, enabled = sp.canSkipNext) { Icon(AppIcons.SkipNext, S(R.string.next_track)) }
             }
+        }
+        if (capsule) Box(Modifier.fillMaxSize()) {
+            CapsuleProgress { if (sp.durationMs > 0) (pos.toFloat() / sp.durationMs).coerceIn(0f, 1f) else 0f }
         }
     }
 }

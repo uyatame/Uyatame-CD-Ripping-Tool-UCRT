@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,23 +19,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.uyatame.ucrt.fluent.AlertDialog
+import com.uyatame.ucrt.fluent.DropdownMenu
+import com.uyatame.ucrt.fluent.DropdownMenuItem
+import com.uyatame.ucrt.fluent.FilledIconButton
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.IconButtonDefaults
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.OutlinedButton
+import com.uyatame.ucrt.fluent.OutlinedTextField
+import com.uyatame.ucrt.fluent.Text
+import com.uyatame.ucrt.fluent.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -87,7 +83,7 @@ fun GraphicEq(
     onDone: () -> Unit,
 ) {
     var sel by remember { mutableIntStateOf(5) }
-    val cs = MaterialTheme.colorScheme
+    val cs = FluentTheme.colors
     val gainsNow by rememberUpdatedState(gains)
     val changeNow by rememberUpdatedState(onChange)
     val doneNow by rememberUpdatedState(onDone)
@@ -101,8 +97,8 @@ fun GraphicEq(
         // ---- 選んだ帯域と値 ----
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                freqLabel(EqBands.FREQS[sel]), style = MaterialTheme.typography.titleSmall,
-                color = cs.onSurfaceVariant, modifier = Modifier.weight(1f),
+                freqLabel(EqBands.FREQS[sel]), style = FluentTheme.typography.body2Strong,
+                color = cs.foreground2, modifier = Modifier.weight(1f),
             )
             val v = gains[sel]
             // 押すと数値で入れられる
@@ -122,8 +118,9 @@ fun GraphicEq(
             ) { editing = true }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Canvas(
-                Modifier.weight(1f).height(230.dp).clip(RoundedCornerShape(themedCorner(12.dp))).background(cs.surfaceContainerHighest)
+                Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(themedCorner(12.dp))).background(cs.background5)
                     .pointerInput(enabled) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
@@ -156,12 +153,13 @@ fun GraphicEq(
             ) {
                 val w = size.width
                 val h = size.height
+                if (w < 1f) return@Canvas
                 val colW = w / n
                 val pad = 14.dp.toPx()
                 fun yOf(db: Float) = h / 2 - db / SIMPLE_EQ_MAX * (h / 2 - pad)
                 val alpha = if (enabled) 1f else 0.4f
                 // 選んだ帯域の列を明るく
-                drawRect(cs.primary.copy(alpha = 0.10f * alpha), Offset(sel * colW, 0f), Size(colW, h))
+                drawRect(cs.brandForeground1.copy(alpha = 0.10f * alpha), Offset(sel * colW, 0f), Size(colW, h))
                 // 目盛りの横線(1 dB ごと。0 dB は太く)
                 val dash = colW * 0.62f
                 for (i in 0 until n) {
@@ -169,7 +167,7 @@ fun GraphicEq(
                     for (db in -SIMPLE_EQ_MAX.toInt()..SIMPLE_EQ_MAX.toInt()) {
                         val y = yOf(db.toFloat())
                         drawLine(
-                            cs.onSurfaceVariant.copy(alpha = (if (db == 0) 0.55f else 0.18f) * alpha),
+                            cs.foreground2.copy(alpha = (if (db == 0) 0.55f else 0.18f) * alpha),
                             Offset(cx - dash / 2, y), Offset(cx + dash / 2, y), if (db == 0) 2.dp.toPx() else 1.dp.toPx(),
                         )
                     }
@@ -177,11 +175,11 @@ fun GraphicEq(
                     val y = yOf(gains[i])
                     val y0 = yOf(0f)
                     drawRect(
-                        cs.primary.copy(alpha = 0.22f * alpha),
+                        cs.brandForeground1.copy(alpha = 0.22f * alpha),
                         Offset(cx - dash / 2, minOf(y, y0)), Size(dash, abs(y - y0)),
                     )
                     drawRoundRect(
-                        cs.primary.copy(alpha = alpha), Offset(cx - dash / 2 - 2.dp.toPx(), y - 3.dp.toPx()),
+                        cs.brandForeground1.copy(alpha = alpha), Offset(cx - dash / 2 - 2.dp.toPx(), y - 3.dp.toPx()),
                         Size(dash + 4.dp.toPx(), 6.dp.toPx()), CornerRadius(3.dp.toPx()),
                     )
                 }
@@ -192,7 +190,7 @@ fun GraphicEq(
                 val f0 = EqBands.FREQS.first().toDouble()
                 val curve = ParamEq.responseCurve(
                     bands,
-                    DoubleArray(steps + 1) { k -> (f0 * Math.pow(2.0, (k.toFloat() / steps * w / colW - 0.5f).toDouble())).coerceIn(10.0, 22000.0) },
+                    DoubleArray(steps + 1) { k -> (f0 * Math.pow(2.0, (k.toFloat() / steps * n - 0.5f).toDouble())).coerceIn(10.0, 22000.0) },
                 )
                 for (k in 0..steps) {
                     val x = k.toFloat() / steps * w
@@ -200,30 +198,31 @@ fun GraphicEq(
                     val y = yOf(db)
                     if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
                 }
-                drawPath(path, cs.tertiary.copy(alpha = 0.9f * alpha), style = Stroke(width = 2.5f.dp.toPx(), cap = StrokeCap.Round))
+                drawPath(path, cs.paletteForeground.copy(alpha = 0.9f * alpha), style = Stroke(width = 2.5f.dp.toPx(), cap = StrokeCap.Round))
+            }
+            // ---- 周波数の名前(タップで選ぶ)。グラフと同じ列に置いて、棒と文字の位置をそろえる ----
+            Row(Modifier.fillMaxWidth()) {
+                EqBands.LABELS.forEachIndexed { i, l ->
+                    Text(
+                        l, textAlign = TextAlign.Center, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+                        style = FluentTheme.typography.caption2,
+                        fontWeight = if (i == sel) FontWeight.Bold else null,
+                        color = if (i == sel) cs.brandForeground1 else cs.foreground2,
+                        modifier = Modifier.weight(1f).clickable(enabled = enabled) { sel = i },
+                    )
+                }
+            }
             }
             // ---- 「+」「−」(選んだ帯域を 0.5 dB ずつ) ----
             Column(Modifier.padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 FilledIconButton(
                     { set(sel, gains[sel] + 0.5f); onDone() }, enabled = enabled && gains[sel] < SIMPLE_EQ_MAX,
                     colors = IconButtonDefaults.filledIconButtonColors(),
-                ) { Icon(Icons.Filled.Add, "+0.5 dB") }
-                Text("±${SIMPLE_EQ_MAX.toInt()}", style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+                ) { Icon(FluentIcons.Add, "+0.5 dB") }
+                Text("±${SIMPLE_EQ_MAX.toInt()}", style = FluentTheme.typography.caption2, color = cs.foreground2)
                 FilledIconButton({ set(sel, gains[sel] - 0.5f); onDone() }, enabled = enabled && gains[sel] > -SIMPLE_EQ_MAX) {
-                    Text("−", style = MaterialTheme.typography.titleLarge)
+                    Text("−", style = FluentTheme.typography.title2)
                 }
-            }
-        }
-        // ---- 周波数の名前(タップで選ぶ) ----
-        Row(Modifier.fillMaxWidth().padding(end = 56.dp)) {
-            EqBands.LABELS.forEachIndexed { i, l ->
-                Text(
-                    l, textAlign = TextAlign.Center, maxLines = 1,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontWeight = if (i == sel) FontWeight.Bold else null,
-                    color = if (i == sel) cs.primary else cs.onSurfaceVariant,
-                    modifier = Modifier.weight(1f).clickable(enabled = enabled) { sel = i },
-                )
             }
         }
         Row(horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
@@ -237,19 +236,19 @@ fun GraphicEq(
 /** 一覧の 1 行に添える、周波数特性の小さな絵 */
 @Composable
 private fun CurveThumb(bands: List<EqBand>, modifier: Modifier) {
-    val cs = MaterialTheme.colorScheme
+    val cs = FluentTheme.colors
     val pts = remember(bands) {
         val lnMin = ln(20.0)
         val lnMax = ln(20000.0)
         val c = ParamEq.responseCurve(bands, DoubleArray(48) { k -> kotlin.math.exp(lnMin + (lnMax - lnMin) * k / 47.0) })
         FloatArray(48) { c[it].toFloat() }
     }
-    Canvas(modifier.clip(RoundedCornerShape(8.dp)).background(cs.surfaceContainerHighest)) {
+    Canvas(modifier.clip(RoundedCornerShape(8.dp)).background(cs.background5)) {
         val w = size.width
         val h = size.height
         val range = 12f
         fun yOf(db: Float) = h / 2 - db.coerceIn(-range, range) / range * (h / 2 - 3.dp.toPx())
-        drawLine(cs.outlineVariant, Offset(0f, h / 2), Offset(w, h / 2), 1.dp.toPx())
+        drawLine(cs.stroke2, Offset(0f, h / 2), Offset(w, h / 2), 1.dp.toPx())
         val path = Path()
         val fill = Path()
         pts.forEachIndexed { k, db ->
@@ -259,8 +258,8 @@ private fun CurveThumb(bands: List<EqBand>, modifier: Modifier) {
         }
         fill.lineTo(w, h / 2)
         fill.close()
-        drawPath(fill, cs.primary.copy(alpha = 0.18f))
-        drawPath(path, cs.primary, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(fill, cs.brandForeground1.copy(alpha = 0.18f))
+        drawPath(path, cs.brandForeground1, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round))
     }
 }
 
@@ -275,22 +274,22 @@ private fun PresetRow(
     onClick: () -> Unit,
     menu: (@Composable () -> Unit)? = null,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val cs = FluentTheme.colors
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-            .background(if (selected) cs.secondaryContainer else cs.surface)
-            .border(1.dp, if (selected) cs.primary else cs.outlineVariant, RoundedCornerShape(12.dp))
+            .background(if (selected) cs.brandBackgroundTint else cs.background1)
+            .border(1.dp, if (selected) cs.brandForeground1 else cs.stroke2, RoundedCornerShape(12.dp))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = if (menu != null) 0.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.size(10.dp).clip(CircleShape).background(if (selected) cs.primary else cs.outlineVariant),
+            Modifier.size(10.dp).clip(CircleShape).background(if (selected) cs.brandForeground1 else cs.stroke2),
         )
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (badge != null) Text(badge, style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant)
+            Text(name, style = FluentTheme.typography.body1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (badge != null) Text(badge, style = FluentTheme.typography.caption2, color = cs.foreground2)
         }
         Spacer(Modifier.width(8.dp))
         CurveThumb(bands, Modifier.width(110.dp).height(40.dp))
@@ -323,13 +322,12 @@ fun EqPresetList(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Spacer(Modifier.weight(1f))
             TextButton({ saving = true }, enabled = enabled) {
-                Icon(Icons.Filled.Add, null, Modifier.size(18.dp))
-                Spacer(Modifier.width(4.dp))
+                Icon(FluentIcons.Add, null, Modifier.size(18.dp))
                 Text(S(R.string.save_current_eq))
             }
         }
         if (customs.isNotEmpty()) {
-            Text(S(R.string.saved_presets), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(S(R.string.saved_presets), style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
             customs.forEach { c ->
                 PresetRow(
                     c.name, if (c.pro) "PRO" else S(R.string.eq_simple), c.bands(), now == c.name, enabled,
@@ -337,14 +335,14 @@ fun EqPresetList(
                     menu = {
                         var open by remember { mutableStateOf(false) }
                         Box {
-                            IconButton({ open = true }, enabled = enabled) { Icon(Icons.Filled.MoreVert, S(R.string.menu)) }
+                            IconButton({ open = true }, enabled = enabled) { Icon(FluentIcons.MoreVertical, S(R.string.menu)) }
                             DropdownMenu(open, { open = false }) {
                                 DropdownMenuItem(
-                                    text = { Text(S(R.string.rename)) }, leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                                    text = { Text(S(R.string.rename)) }, leadingIcon = { Icon(FluentIcons.Edit, null) },
                                     onClick = { open = false; renaming = c },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(S(R.string.overwrite_with_current)) }, leadingIcon = { Icon(Icons.Filled.Add, null) },
+                                    text = { Text(S(R.string.overwrite_with_current)) }, leadingIcon = { Icon(FluentIcons.Add, null) },
                                     onClick = {
                                         open = false
                                         val cur = current()
@@ -352,7 +350,7 @@ fun EqPresetList(
                                     },
                                 )
                                 DropdownMenuItem(
-                                    text = { Text(S(R.string.delete)) }, leadingIcon = { Icon(Icons.Filled.Delete, null) },
+                                    text = { Text(S(R.string.delete)) }, leadingIcon = { Icon(FluentIcons.Delete, null) },
                                     onClick = { open = false; deleting = c },
                                 )
                             }
@@ -360,7 +358,7 @@ fun EqPresetList(
                     },
                 )
             }
-            Text(S(R.string.standard_presets), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(S(R.string.standard_presets), style = FluentTheme.typography.body2Strong, color = FluentTheme.colors.foreground2)
         }
         EqBands.PRESETS.forEach { p ->
             val bands = remember(p) { ParamEq.fromGains(p.gains) }
@@ -401,6 +399,7 @@ private fun suggestName(list: List<EqCustom>): String {
 private fun NameDialog(title: String, initial: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
+        scroll = true,
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {

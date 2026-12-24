@@ -290,7 +290,7 @@ internal class AacDecoder(val config: AudioSpecificConfig, val sbr: Boolean = fa
                 k += pulseOffset[i]
                 if (k >= 1024) throw AacException("AAC: bad pulse offset")
                 val q = c.quant[k]
-                c.quant[k] = if (q > 0) q + pulseAmp[i] else q - pulseAmp[i]
+                c.quant[k] = (if (q > 0) q + pulseAmp[i] else q - pulseAmp[i]).coerceIn(-8191, 8191)
             }
         }
         dequant(c)
@@ -672,7 +672,7 @@ internal class AacDecoder(val config: AudioSpecificConfig, val sbr: Boolean = fa
             EIGHT_SHORT -> {
                 java.util.Arrays.fill(z, 0f)
                 for (w in 0 until 8) {
-                    IMDCT_SHORT.run(c.spec, w * 128, sbuf)
+                    imdctShort.run(c.spec, w * 128, sbuf)
                     val rise = if (w == 0) prevShort else curShort
                     val at = 448 + 128 * w
                     for (n in 0 until 128) z[at + n] += sbuf[n] * rise[n]
@@ -680,7 +680,7 @@ internal class AacDecoder(val config: AudioSpecificConfig, val sbr: Boolean = fa
                 }
             }
             else -> {
-                IMDCT_LONG.run(c.spec, 0, z)
+                imdctLong.run(c.spec, 0, z)
                 // 前半(立ち上がり)
                 if (c.windowSequence == LONG_STOP) {
                     for (n in 0 until 448) z[n] = 0f
@@ -701,6 +701,10 @@ internal class AacDecoder(val config: AudioSpecificConfig, val sbr: Boolean = fa
         System.arraycopy(z, 1024, ov, 0, 1024)
         c.prevWindowShape = c.windowShape
     }
+
+    // (作業用の配列を持つので、デコーダーごとに 1 つずつ。共有すると、再生と音量の解析が同時に動いたときに音が混ざる)
+    private val imdctLong = Imdct(2048)
+    private val imdctShort = Imdct(256)
 
     companion object {
         const val ONLY_LONG = 0
@@ -771,8 +775,6 @@ internal class AacDecoder(val config: AudioSpecificConfig, val sbr: Boolean = fa
             return sum
         }
 
-        private val IMDCT_LONG = Imdct(2048)
-        private val IMDCT_SHORT = Imdct(256)
     }
 }
 

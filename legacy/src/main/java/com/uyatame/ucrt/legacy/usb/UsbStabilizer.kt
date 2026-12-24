@@ -99,6 +99,7 @@ object UsbStabilizer {
 }
 
 /** 画面の描画のタイミング(1 フレームごと)を受け取り続ける(Android 4.1 から) */
+@android.annotation.TargetApi(16) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 internal object Api16Frames {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     @Volatile private var alive: () -> Boolean = { false }

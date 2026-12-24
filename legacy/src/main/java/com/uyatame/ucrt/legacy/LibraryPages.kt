@@ -27,6 +27,8 @@ import com.uyatame.ucrt.legacy.ui.UDialog
 import com.uyatame.ucrt.legacy.ui.Menu
 import com.uyatame.ucrt.legacy.ui.WRAP
 import com.uyatame.ucrt.legacy.ui.add
+import com.uyatame.ucrt.legacy.ui.Glass
+import com.uyatame.ucrt.legacy.ui.GlassStack
 import com.uyatame.ucrt.legacy.ui.bgd
 import com.uyatame.ucrt.legacy.ui.bold
 import com.uyatame.ucrt.legacy.ui.button
@@ -50,7 +52,22 @@ object LibraryPages {
     private val app get() = LegacyApp.app
 
     /** ページごとの並べ替え・絞り込み(戻ってきたときも同じにする) */
-    private val sortOf = HashMap<String, Int>()
+    /** 検索の作業用のスレッド(1 本) */
+    private val searchExec by lazy {
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "ucrt-search").apply { isDaemon = true } }
+    }
+    /** 一覧ごとの並べ替え(番号と逆の順か。アプリを開き直しても覚えておく。本家と同じ書き方) */
+    private fun sorts(): String = app.prefs.sp.getString("listSorts", "") ?: ""
+    private fun sortGet(key: String) = com.uyatame.ucrt.library.ListSorts.get(sorts(), key)
+    /** チップを押したとき: 選んでいる並べ替えなら逆の順に、ほかのなら選び直す(設定が変わると一覧は作り直される) */
+    private fun sortTap(key: String, i: Int) = app.prefs.set("listSorts", com.uyatame.ucrt.library.ListSorts.tap(sorts(), key, i))
+
+    /** 並べ替えのチップの文字(選んでいるときは向きの矢印を付ける) */
+    private fun sortLabel(l: String, selected: Boolean, rev: Boolean) = if (!selected) l else l + if (rev) " \u2191" else " \u2193"
+
+    /** 小文字にした鍵で並べる(鍵は 1 件に 1 度だけ作る。比べるたびに作ると、曲の多いライブラリで重い) */
+    private inline fun <T> List<T>.sortedByKey(crossinline k: (T) -> String): List<T> =
+        map { it to k(it) }.sortedBy { it.second }.map { it.first }
     private val qfOf = HashMap<String, Int>()
     private val qdOf = HashMap<String, String>()
 
@@ -77,7 +94,187 @@ object LibraryPages {
         }
         route.startsWith("playlist:") -> PlaylistPage(act, route.removePrefix("playlist:"))
         route.startsWith("dir:") -> FolderBrowsePage(act, route.removePrefix("dir:"))
+        route == "shuffleskip" -> ShuffleSkipPage(act)
+        route == "duplicates" -> DuplicatesPage(act)
+        route.startsWith("files:") -> FileExplorerPage(act, route.removePrefix("files:"))
         else -> HomePage(act)
+    }
+
+    // ---------------- 全曲シャッフルに入れない曲(本家と同じ) ----------------
+
+    class ShuffleSkipPage(act: LegacyActivity) : ListBased(act) {
+        init { refresh(-1) }
+
+        override fun refresh(m: Int) {
+            if (m == Bus.PLAYER) return
+            val st = app.store
+            val map = app.lib.trackMap
+            val songs = st.skipTracks.mapNotNull { map[it] }
+            act.selectionPool = songs
+            setup(pageTop(act, S(R.string.shuffle_skip_title), S(R.string.shuffle_skip_summary, songs.size, st.skipGenres.size)) { acts ->
+                acts.add(selectButton(act), w = 48, h = 48)
+            })
+            list.pad(dp(8), 0, dp(8), dp(24))
+            val rows = ArrayList<Row>()
+            val d = text(act, S(R.string.shuffle_skip_desc), Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
+            d.setPadding(dp(8), 0, dp(8), dp(8))
+            rows.add(StaticRow(d))
+            val genres = com.uyatame.ucrt.library.genreRows(app.lib.albums).map { it.first }.filter { it.isNotEmpty() }
+            if (genres.isNotEmpty()) {
+                rows.add(StaticRow(headingView(act, S(R.string.shuffle_skip_genres), padStart = 8)))
+                val skipG = st.skipGenres.toHashSet()
+                // ジャンルは何行かに分けて並べる(1 行に 4 つまで。横に長くならないように)
+                for (chunk in genres.chunked(4)) {
+                    val row = chipRow(act, chunk.map { g -> chip(act, g, g in skipG) { st.setSkipGenre(g, g !in skipG) } })
+                    row.setPadding(dp(8), 0, 0, dp(6))
+                    rows.add(StaticRow(row))
+                }
+            }
+            val head = hbox(act)
+            head.add(headingView(act, S(R.string.shuffle_skip_songs, songs.size), padStart = 8), w = 0, weight = 1f)
+            if (songs.isNotEmpty()) head.add(button(act, S(R.string.shuffle_skip_clear), Btn.Text) { Actions.setShuffleSkip(act, songs, false) }, w = WRAP)
+            rows.add(StaticRow(head))
+            if (songs.isEmpty()) {
+                val n = text(act, S(R.string.shuffle_skip_none), Type.BodyMedium, Pal.onSurfaceVariant)
+                n.setPadding(dp(16), dp(8), dp(16), dp(8))
+                rows.add(StaticRow(n))
+            }
+            songs.forEachIndexed { i, t -> rows.add(TrackRowItem(act, t, { Actions.playTracks(songs, i) }, sub = t.artist + S(R.string.separator) + t.album)) }
+            list.setRows(rows)
+            updateSelectionBar()
+        }
+    }
+
+    /** 重なっている曲(同じ曲が別のファイルで何度も入っている。組ごとに音質のよい順。本家と同じ) */
+    class DuplicatesPage(act: LegacyActivity) : ListBased(act) {
+        init { refresh(-1) }
+
+        override fun refresh(m: Int) {
+            if (m == Bus.PLAYER) return
+            val groups = com.uyatame.ucrt.library.Duplicates.find(app.lib.albums.flatMap { it.tracks })
+            setup(pageTop(act, S(R.string.duplicates_title), S(R.string.duplicates_summary, groups.size, groups.sumOf { it.size })) { })
+            list.pad(dp(8), 0, dp(8), dp(24))
+            val rows = ArrayList<Row>()
+            val d = text(act, S(R.string.duplicates_desc), Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
+            d.setPadding(dp(8), 0, dp(8), dp(8))
+            rows.add(StaticRow(d))
+            if (groups.isEmpty()) {
+                val n = text(act, S(R.string.duplicates_none), Type.BodyMedium, Pal.onSurfaceVariant)
+                n.setPadding(dp(16), dp(8), dp(16), dp(8))
+                rows.add(StaticRow(n))
+            }
+            for (g in groups) {
+                rows.add(StaticRow(headingView(act, g.first().title + S(R.string.separator) + g.first().artist, padStart = 8)))
+                g.forEachIndexed { i, t ->
+                    rows.add(TrackRowItem(act, t, { Actions.playTracks(g, i) },
+                        sub = t.album + S(R.string.separator) + Lib.trackFolder(t)))
+                }
+            }
+            list.setRows(rows)
+        }
+    }
+
+    // ---------------- フォルダ(エクスプローラーの見せ方。本家と同じ) ----------------
+
+    /** フォルダ → 直下のフォルダの名前、フォルダ → 直下の曲、フォルダ → この下の曲の数 */
+    private class FileIndex(val folders: Map<String, List<String>>, val files: Map<String, List<LibTrack>>, val counts: Map<String, Int>)
+    private var fileIndexFor: List<LibAlbum>? = null
+    private var fileIndexCache: FileIndex? = null
+
+    private fun fileIndexOf(albums: List<LibAlbum>): FileIndex {
+        fileIndexCache?.let { if (fileIndexFor === albums) return it }
+        val folders = HashMap<String, java.util.TreeSet<String>>()
+        val files = HashMap<String, ArrayList<LibTrack>>()
+        val counts = HashMap<String, Int>()
+        for (a in albums) for (t in a.tracks) {
+            val f = Lib.trackFolder(t)
+            files.getOrPut(f) { ArrayList() }.add(t)
+            counts[""] = (counts[""] ?: 0) + 1
+            var parent = ""
+            for (p in f.split('/').filter { it.isNotEmpty() }) {
+                val here = if (parent.isEmpty()) p else "$parent/$p"
+                folders.getOrPut(parent) { java.util.TreeSet(com.uyatame.ucrt.network.NaturalOrder) }.add(p)
+                counts[here] = (counts[here] ?: 0) + 1
+                parent = here
+            }
+        }
+        return FileIndex(folders.mapValues { it.value.toList() }, files, counts).also { fileIndexCache = it; fileIndexFor = albums }
+    }
+
+    /** 曲のファイル名(CUE シートで分けた曲は、曲名) */
+    private fun fileNameOf(t: LibTrack): String =
+        if (com.uyatame.ucrt.library.Cue.isCue(t.uri) || t.startMs > 0) t.title
+        else android.net.Uri.decode(t.uri).substringAfterLast('/').substringAfterLast(':').ifEmpty { t.title }
+
+    /**
+     * フォルダ(エクスプローラーの見せ方。ZArchiver のような、一般的なファイルの一覧)。上にフォルダ、そのあとに曲のファイルをファイル名で。
+     * フォルダを押すと 1 つ下へ。ファイルを押すと、このフォルダのファイルを押したものから順に再生する。右の … で曲のメニュー
+     */
+    class FileExplorerPage(act: LegacyActivity, private val path: String) : ListBased(act) {
+        init { refresh(-1) }
+
+        override fun refresh(m: Int) {
+            val idx = fileIndexOf(app.lib.albums)
+            val (sort, rev) = sortGet("files")
+            val subs = (idx.folders[path] ?: emptyList()).let { if (rev && sort == 0) it.asReversed() else it }
+            val files = (idx.files[path] ?: emptyList()).let { l ->
+                if (sort == 1) l.sortedByDescending { it.modified }
+                else if (sort == 2) l.sortedByDescending { it.durationMs }
+                else if (sort == 3) l.sortedWith(compareByDescending<com.uyatame.ucrt.library.LibTrack> { it.bits == 1 }.thenByDescending { it.rate }.thenByDescending { it.bits })
+                else l.map { it to fileNameOf(it).lowercase() }.sortedWith { a, b -> com.uyatame.ucrt.network.NaturalOrder.compare(a.second, b.second) }.map { it.first }
+            }.let { if (rev) it.asReversed() else it }
+            val parts = path.split('/').filter { it.isNotEmpty() }
+            val top = vbox(act)
+            top.add(pageTop(act, parts.lastOrNull() ?: tileLabel("folders"), S(R.string.files_summary, subs.size, files.size)) { acts ->
+                // 見せ方の切り替え(今までの見せ方へ)
+                if (path.isEmpty()) acts.add(iconButton(act, Icons.Album, S(R.string.folder_view_albums)) { app.prefs.set("folderView", 0); act.libReplaceTop("cat:folders") }, w = 48, h = 48)
+            })
+            // 今いる場所(パンくず)。タップでその階層へ
+            val crumbs = hbox(act)
+            val root = text(act, "/", Type.LabelLarge, if (parts.isEmpty()) Pal.onSurface else crumbColor())
+            root.setPadding(dp(6), dp(4), dp(6), dp(4))
+            if (parts.isNotEmpty()) root.tap(6f) { act.libReplaceTop("files:") }
+            crumbs.add(root, w = WRAP)
+            parts.forEachIndexed { i, p ->
+                crumbs.add(icon(act, Icons.ArrowRight, Glass.sub, 16), w = 16, h = 16)
+                val target = parts.take(i + 1).joinToString("/")
+                val t = text(act, p, Type.LabelLarge, if (i == parts.lastIndex) Pal.onSurface else crumbColor())
+                t.setPadding(dp(6), dp(4), dp(6), dp(4))
+                if (i < parts.lastIndex) t.tap(6f) { act.libReplaceTop("files:$target") }
+                crumbs.add(t, w = WRAP)
+            }
+            val sc = HorizontalScrollView(act)
+            sc.isHorizontalScrollBarEnabled = false
+            sc.addView(crumbs)
+            top.add(sc, l = 12, r = 12, b = 2)
+            setup(top)
+            val rows = ArrayList<Row>()
+            val ctl = vbox(act)
+            ctl.add(chipRow(act, listOf(S(R.string.name), S(R.string.date_added), S(R.string.files_sort_length), S(R.string.files_sort_quality)).mapIndexed { i, l ->
+                chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap("files", i); toTopAfterRefresh() }
+            }))
+            if ((idx.counts[path] ?: 0) > 0) {
+                val src = ListQueue.Src(ListQueue.FOLDER, path)
+                val all = { app.lib.albums.flatMap { it.tracks }.filter { Lib.trackFolder(it).let { f -> path.isEmpty() || f == path || f.startsWith("$path/") } } }
+                ctl.add(playShuffle(act, { Actions.playTracks(all(), 0, source = src) }, { Actions.playTracks(all(), 0, true, src) }), t = 4)
+            }
+            ctl.setPadding(dp(8), 0, 0, dp(8))
+            rows.add(StaticRow(ctl))
+            if (subs.isEmpty() && files.isEmpty()) rows.add(StaticRow(emptyState(act, Icons.Folder, S(R.string.folder_empty), "")))
+            for (name in subs) {
+                val child = if (path.isEmpty()) name else "$path/$name"
+                rows.add(GroupRowItem(name, S(R.string.songs_4, idx.counts[child] ?: 0), Lead.Round(Icons.Folder)) { act.libPush("files:$child") })
+            }
+            val playing = app.player.current?.uri
+            files.forEachIndexed { i, t ->
+                val sub = fmtMs(t.durationMs) + S(R.string.separator) + com.uyatame.ucrt.library.Quality.badge(t) + if (t.uri == playing) "  ♪" else ""
+                rows.add(GroupRowItem(fileNameOf(t), sub, Lead.Round(Icons.MusicNote), trailing = { tr ->
+                    tr.add(iconButton(act, Icons.MoreVert, S(R.string.more_options), Pal.onSurfaceVariant) { Actions.trackMenu(act, t) }, w = 44, h = 44)
+                }) { Actions.playTracks(files, i, source = ListQueue.Src(ListQueue.FOLDER, path)) })
+            }
+            list.pad(dp(8), 0, dp(8), dp(24))
+            list.setRows(rows)
+        }
     }
 
     private fun category(act: LegacyActivity, id: String): Page = when (id) {
@@ -98,7 +295,8 @@ object LibraryPages {
         "top" -> TopPage(act)
         "genres" -> GenresPage(act)
         "years" -> YearsPage(act)
-        else -> FoldersPage(act)
+        // フォルダ: 見せ方の設定(今までの・エクスプローラー。本家と同じ)
+        else -> if (app.prefs.sp.getInt("folderView", 0) == 1) FileExplorerPage(act, "") else FoldersPage(act)
     }
 
     fun folderPath(a: LibAlbum): String = Lib.trackFolder(a.first)
@@ -155,6 +353,9 @@ object LibraryPages {
     fun stripOn(setting: String, id: String): Boolean = setting.split(',').none { it.trim() == "-strip:$id" }
 
     /** 画面の幅(dp。横向きでは左のレールの分を除く) */
+    /** フォルダの段の字下げ(深い段でも、名前が読める幅を残す) */
+    fun indentOf(act: LegacyActivity, depth: Int): Int = (depth * 20).coerceAtMost(widthDp(act) / 4)
+
     fun widthDp(act: LegacyActivity): Int {
         val dm = act.resources.displayMetrics
         return (dm.widthPixels / com.uyatame.ucrt.legacy.ui.Ui.density).toInt() - (if (act.useRail) 80 else 0) - act.paneWidthDp
@@ -169,6 +370,9 @@ object LibraryPages {
         return list.chunked(cols).map { ch -> TilesRow(act, ch, cols, subOf, labels?.invoke(ch.first()).orEmpty()) }
     }
 
+    /** パンくずの、上の階層の文字(ガラスの上には色の付いた細い文字を直接置かない) */
+    private fun crumbColor() = if (Glass.on) Glass.sub else Pal.primary
+
     // ---------------- 共通の枠 ----------------
 
     /** 見出しと一覧(選ぶモードの帯も重ねる) */
@@ -178,24 +382,45 @@ object LibraryPages {
         val list = ListPage(act, fast)
         private var bar: View? = null
         override val view: View get() = frame
+        /** ガラスのとき: 見出しを一覧に重ねる入れ物 */
+        private val stack = if (Glass.on) GlassStack(act) { t, _ -> list.insets(top = t) } else null
+        /** 下に出す帯(曲を選ぶとき・並べ替え)を置く場所。下の帯(ガラス)に隠れないよう、その高さだけ上げる */
+        val bars = FrameLayout(act)
 
         init {
-            frame.add(col, h = MATCH)
+            frame.add(stack ?: col, h = MATCH)
+            frame.add(bars, h = MATCH)
         }
+
+        override fun onBottomInset(px: Int) {
+            list.insets(bottom = px)
+            bars.setPadding(0, 0, 0, px)
+        }
+
+        /** 並べ替え・向きを変えたあと、作り直した一覧の先頭へ戻す(作り直しは設定が変わった知らせのあとに来るので、そのあとで) */
+        fun toTopAfterRefresh() { list.post { list.list.setSelection(0) } }
 
         /** 見出しと一覧を並べる(top は見出し) */
         fun setup(top: View?) {
+            if (stack != null) {
+                (top as? android.view.ViewGroup)?.let { Glass.header(it, edge = true) }
+                // 見出しの隙間を押したとき、下に隠れた行が押されないように
+                top?.isClickable = true
+                stack.set(list, top)
+                if (top == null) list.insets(top = 0)
+                return
+            }
             col.removeAllViews()
             if (top != null) col.add(top)
             col.add(list, h = 0, weight = 1f)
         }
 
         fun updateSelectionBar() {
-            bar?.let { frame.removeView(it) }
+            bar?.let { bars.removeView(it) }
             bar = null
             if (act.selecting) {
                 val b = Actions.selectionBar(act)
-                frame.add(b, h = WRAP, gravity = Gravity.BOTTOM)
+                bars.add(b, h = WRAP, gravity = Gravity.BOTTOM)
                 bar = b
                 list.padBottom(80)
             } else list.padBottom(24)
@@ -245,7 +470,10 @@ object LibraryPages {
             // 見出し
             val head = hbox(act)
             head.setPadding(dp(4), dp(12), 0, 0)
+            if (Glass.on) Glass.header(head, edge = false)
             head.add(text(act, S(R.string.library), Type.HeadlineMedium), w = 0, weight = 1f)
+            // 本家と同じく、検索は見出しのボタンから
+            head.add(iconButton(act, Icons.Search, S(R.string.search_songs_albums_and_artists)) { act.libPush("search") }, w = 48, h = 48)
             head.add(iconButton(act, Icons.Edit, S(R.string.reorder_categories)) { tileEdit(act) }, w = 48, h = 48)
             val rf = iconButton(act, Icons.Refresh, S(R.string.rescan_library)) { lib.refresh(true) }
             if (lib.scanning || !hasFolders) rf.alpha = 0.38f
@@ -270,13 +498,6 @@ object LibraryPages {
                 }))
                 list.setRows(rows); return
             }
-            // 検索
-            val search = hbox(act)
-            search.setPadding(dp(18), dp(14), dp(18), dp(14))
-            search.add(icon(act, Icons.Search, Pal.onSurfaceVariant), w = 24, h = 24, r = 12)
-            search.add(text(act, S(R.string.search_songs_albums_and_artists), Type.BodyLarge, Pal.onSurfaceVariant), w = 0, weight = 1f)
-            search.tap(28f, rounded(Pal.containerHigh, 28f)) { act.libPush("search") }
-            rows.add(StaticRow(pad(search, top = 4)))
             // 全曲シャッフル
             val counts = libCounts(albums) + mapOf(
                 "favorites" to "${store.favTracks.size + store.favAlbums.size + store.favArtists.size}",
@@ -287,35 +508,43 @@ object LibraryPages {
             )
             val sh = hbox(act)
             sh.setPadding(0, dp(4), 0, dp(4))
-            sh.add(text(act, S(R.string.albums_songs, albums.size, counts["songs"]), Type.LabelLarge, Pal.onSurfaceVariant), w = 0, weight = 1f, l = 4)
-            sh.add(button(act, S(R.string.shuffle_all), Btn.Tonal, Icons.Shuffle) { Actions.shuffleAll() }, w = WRAP)
+            sh.add(text(act, S(R.string.albums_songs, albums.size, albums.sumOf { it.tracks.size }), Type.LabelLarge, Pal.onSurfaceVariant), w = 0, weight = 1f, l = 4)
+            sh.add(button(act, S(R.string.shuffle_all), Btn.Tonal, Icons.Shuffle) { Actions.shuffleAll(act) }, w = WRAP)
             rows.add(StaticRow(pad(sh)))
-            // カテゴリー
+            // ジャケットの棚(本家と同じ並び: 最近再生・最近追加。2 枚に満たない棚は出さない)
             val tiles = tileOrder(s.libTiles).filter { it.second }.map { it.first }
-            val cols = ((widthDp(act) - 32 + 8) / (96 + 8)).coerceAtLeast(3)
-            for (ch in tiles.chunked(cols)) {
-                val r = hbox(act, Gravity.TOP)
-                for (i in 0 until cols) {
-                    val id = ch.getOrNull(i)
-                    if (id == null) { r.add(View(act), w = 0, h = 1, weight = 1f); continue }
-                    r.add(categoryTile(act, tileIcon(id), tileLabel(id), counts[id].orEmpty()) { act.libPush("cat:$id") }, w = 0, weight = 1f, r = if (i < cols - 1) 8 else 0)
-                }
-                rows.add(StaticRow(pad(r, bottom = 8)))
-            }
-            // ジャケットの列
-            if ("recent" in tiles && stripOn(s.libTiles, "recent")) {
-                val recent = albums.sortedByDescending { it.added }.take(15)
-                if (recent.isNotEmpty()) {
-                    rows.add(StaticRow(pad(headingView(act, S(R.string.recently_added_2), S(R.string.all)) { act.libPush("cat:recent") })))
-                    rows.add(StaticRow(strip(act, recent)))
-                }
-            }
-            if ("history" in tiles && stripOn(s.libTiles, "history")) {
+            val shelfIds = HashSet<String>()
+            if (stripOn(s.libTiles, "history")) {
                 val played = store.history.asSequence().mapNotNull { lib.albumKeyOf(it.uri) }.distinct().mapNotNull { lib.albumByKey(it) }.take(15).toList()
-                if (played.isNotEmpty()) {
-                    rows.add(StaticRow(pad(headingView(act, S(R.string.recently_played_2), S(R.string.history)) { act.libPush("cat:history") })))
+                if (played.size >= 2) {
+                    rows.add(StaticRow(pad(headingView(act, S(R.string.home_shelf_played), S(R.string.all)) { act.libPush("cat:history") })))
                     rows.add(StaticRow(strip(act, played)))
+                    shelfIds.add("history")
                 }
+            }
+            if (stripOn(s.libTiles, "recent")) {
+                val recent = albums.sortedByDescending { it.added }.take(15)
+                if (recent.size >= 2) {
+                    rows.add(StaticRow(pad(headingView(act, S(R.string.home_shelf_added), S(R.string.all)) { act.libPush("cat:recent") })))
+                    rows.add(StaticRow(strip(act, recent)))
+                    shelfIds.add("recent")
+                }
+            }
+            if (stripOn(s.libTiles, "top")) {
+                // よく聴く(再生回数の多い曲のアルバム。本家と同じ)
+                val top = store.counts.entries.asSequence().filter { it.value > 0 }.sortedByDescending { it.value }
+                    .mapNotNull { lib.albumKeyOf(it.key) }.distinct().mapNotNull { lib.albumByKey(it) }.take(15).toList()
+                if (top.size >= 2) {
+                    rows.add(StaticRow(pad(headingView(act, S(R.string.home_shelf_top), S(R.string.all)) { act.libPush("cat:top") })))
+                    rows.add(StaticRow(strip(act, top)))
+                    shelfIds.add("top")
+                }
+            }
+            // カテゴリー(本家と同じ一覧: アイコン・名前・数・>)。棚に出したものは一覧に出さない
+            if (shelfIds.isNotEmpty()) rows.add(StaticRow(View(act).apply { minimumHeight = dp(8) }))
+            for (id in tiles) {
+                if (id in shelfIds) continue
+                rows.add(StaticRow(homeCategoryRow(act, tileIcon(id), tileLabel(id), counts[id].orEmpty()) { act.libPush("cat:$id") }))
             }
             list.setRows(rows)
             updateSelectionBar()
@@ -329,22 +558,17 @@ object LibraryPages {
         }
     }
 
-    /** カテゴリーのアイコン(タップで一覧へ。本家の CategoryTile) */
-    private fun categoryTile(act: LegacyActivity, d: String, label: String, count: String, onClick: () -> Unit): View {
-        val col = vbox(act, Gravity.CENTER_HORIZONTAL)
-        col.setPadding(0, dp(10), 0, dp(10))
-        val box = FrameLayout(act)
-        box.bgd(rounded(Pal.primaryContainer, 18f))
-        box.add(icon(act, d, Pal.onPrimaryContainer, 28), w = 28, h = 28, gravity = Gravity.CENTER)
-        col.add(box, w = 56, h = 56, b = 6)
-        val l = text(act, label, Type.LabelLarge)
-        l.gravity = Gravity.CENTER
-        col.add(l)
-        val c = text(act, count.ifEmpty { " " }, Type.LabelSmall, Pal.onSurfaceVariant)
-        c.gravity = Gravity.CENTER
-        col.add(c)
-        col.tap(16f) { onClick() }
-        return col
+    /** カテゴリーの 1 行(本家の一覧: 線のアイコン・名前・数・>。タップで一覧へ) */
+    private fun homeCategoryRow(act: LegacyActivity, d: String, label: String, count: String, onClick: () -> Unit): View {
+        val r = hbox(act)
+        r.setPadding(dp(24), 0, dp(20), 0)
+        r.minimumHeight = dp(56)
+        r.add(icon(act, d, Pal.onSurfaceVariant, 24), w = 24, h = 24, r = 20)
+        r.add(text(act, label, Type.BodyLarge), w = 0, weight = 1f)
+        if (count.isNotEmpty()) r.add(text(act, count, Type.BodyMedium, Pal.onSurfaceVariant), w = WRAP, r = 8)
+        r.add(icon(act, Icons.ArrowRight, Pal.outlineVariant, 18), w = 18, h = 18)
+        r.tap(12f) { onClick() }
+        return r
     }
 
     /** 横に流れるアルバムの列(本家の AlbumStrip) */
@@ -426,7 +650,8 @@ object LibraryPages {
         private val subtitle: String? = null, initialQuality: Int = -1, private val subOf: ((LibAlbum) -> String)? = null,
         private val source: () -> List<LibAlbum>,
     ) : ListBased(act, fast = true) {
-        private var sort: Int get() = sortOf[key] ?: 0; set(v) { sortOf[key] = v }
+        private val sort: Int get() = sortGet(key).first
+        private val rev: Boolean get() = sortGet(key).second
         private var qf: Int get() = qfOf[key] ?: initQ; set(v) { qfOf[key] = v }
         private var qd: String get() = qdOf[key] ?: ""; set(v) { qdOf[key] = v }
         private val initQ = initialQuality
@@ -447,11 +672,12 @@ object LibraryPages {
             }
             val f = if (qd.isEmpty()) inClass else inClass.filter { Quality.detail(it) == qd }
             val shown = if (!sortable) f else when (sort) {
-                1 -> f.sortedBy { it.title.lowercase() }
+                1 -> f.sortedByKey { it.title.lowercase() }
                 2 -> f.sortedByDescending { it.added }
-                3 -> f.sortedWith(compareByDescending<LibAlbum> { it.year }.thenBy { it.artist.lowercase() })
-                else -> f.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-            }
+                // 発売年: 設定の古い順・新しい順(年の無いアルバムは最後。本家と同じ)
+                3 -> f.sortedWith(com.uyatame.ucrt.library.albumYearOrder(app.prefs.sp.getBoolean("albumYearAsc", false)).thenBy { it.artist.lowercase() })
+                else -> f.sortedByKey { it.artist.lowercase() + "\u0000" + it.title.lowercase() }
+            }.let { if (sortable && rev) it.asReversed() else it }
             val ym = java.text.SimpleDateFormat("yyyy/MM", java.util.Locale.getDefault())
             val labelOf: (LibAlbum) -> String = { a ->
                 if (!sortable) initialOf(a.title) else when (sort) {
@@ -476,7 +702,7 @@ object LibraryPages {
             ctl.setPadding(dp(16), 0, dp(16), dp(8))
             if (sortable) {
                 ctl.add(chipRow(act, listOf(S(R.string.artist), S(R.string.album), S(R.string.date_added), S(R.string.year)).mapIndexed { i, l ->
-                    chip(act, l, sort == i) { sort = i; refresh(-1) }
+                    chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap(key, i); toTopAfterRefresh() }
                 }), b = 4)
             }
             ctl.add(chipRow(act, listOf(chip(act, S(R.string.all), qf < 0) { qf = -1; qd = ""; refresh(-1) }) +
@@ -498,7 +724,7 @@ object LibraryPages {
             } else {
                 rows.addAll(tileRows(act, shown, labelOf, subOf))
             }
-            list.list.setPadding(if (listView) dp(12) else 0, 0, if (listView) dp(24) else 0, dp(24))
+            list.pad(if (listView) dp(12) else 0, 0, if (listView) dp(24) else 0, dp(24))
             list.setRows(rows)
             updateSelectionBar()
         }
@@ -511,16 +737,34 @@ object LibraryPages {
 
         override fun refresh(m: Int) {
             if (m == Bus.PLAYER) return
-            val all = app.lib.albums.groupBy { it.artist }.map { (n, l) -> Triple(n, l, l.sumOf { it.tracks.size }) }.sortedBy { it.first.lowercase() }
+            val (sort, rev) = sortGet("artists")
+            // 0 = 名前、1 = アルバムの数(多い順)。選んでいるチップをもう一度押すと逆の順
+            val all = app.lib.albums.groupBy { it.artist }.map { (n, l) -> Triple(n, l, l.sumOf { it.tracks.size }) }.sortedByKey { it.first.lowercase() }
+                .let { l -> if (sort == 1) l.sortedByDescending { it.second.size } else l }
+                .let { if (rev) it.asReversed() else it }
             // お気に入りのアーティストだけを出す(本家と同じ)
             val artists = if (artistsFavOnly) all.filter { app.store.isFavArtist(it.first) } else all
             setup(pageTop(act, tileLabel("artists"), S(R.string.artists_2, artists.size)) { acts ->
                 acts.add(chip(act, S(R.string.fav_artists_only), artistsFavOnly) { artistsFavOnly = !artistsFavOnly; refresh(-1) }, w = WRAP, r = 8)
             })
-            list.list.setPadding(dp(12), 0, dp(24), dp(24))
-            list.setRows(artists.map { (name, albums, n) ->
+            list.pad(dp(12), 0, dp(24), dp(24))
+            val ctl = chipRow(act, listOf(S(R.string.name), S(R.string.artist_sort_albums)).mapIndexed { i, l ->
+                chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap("artists", i); toTopAfterRefresh() }
+            })
+            ctl.setPadding(dp(8), 0, 0, dp(8))
+            val lab: (Triple<String, List<LibAlbum>, Int>) -> String = { if (sort == 1) it.second.size.toString() else initialOf(it.first) }
+            // お気に入りだけに絞って 0 件のときは、その場で絞り込みを外せるようにする(本家と同じ)
+            val none = if (artists.isEmpty() && artistsFavOnly) {
+                val c = vbox(act)
+                c.setPadding(dp(16), dp(8), dp(16), dp(8))
+                c.add(text(act, S(R.string.no_favorite_artists_yet), Type.BodyMedium, Pal.onSurfaceVariant, lines = 0))
+                c.add(button(act, S(R.string.clear_filter), Btn.Text) { artistsFavOnly = false; refresh(-1) }, w = WRAP, t = 4)
+                listOf<Row>(StaticRow(c))
+            } else emptyList()
+            list.setRows(listOf<Row>(StaticRow(ctl, artists.firstOrNull()?.let(lab).orEmpty())) + none + artists.map { e ->
+                val (name, albums, n) = e
                 val a = albums.first()
-                GroupRowItem(name, S(R.string.albums_songs, albums.size, n), Lead.Art(Actions.albumArt(a), 24f), initialOf(name)) {
+                GroupRowItem(name, S(R.string.albums_songs, albums.size, n), Lead.Art(Actions.albumArt(a), 24f), lab(e)) {
                     act.libPush("artist:$name")
                 }
             })
@@ -533,7 +777,8 @@ object LibraryPages {
         override fun refresh(m: Int) {
             if (m == Bus.PLAYER) return
             val albums = app.lib.albums
-            val main = albums.filter { it.artist == name }.sortedByDescending { it.year }
+            // 発売年の並びは設定どおり(古い順・新しい順。年の無いアルバムは最後。本家と同じ)
+            val main = albums.filter { it.artist == name }.sortedWith(com.uyatame.ucrt.library.albumYearOrder(app.prefs.sp.getBoolean("albumYearAsc", false)))
             val guest = albums.filter { a -> a.artist != name && a.tracks.any { it.artist == name } }
             val tracks = main.flatMap { it.tracks } + guest.flatMap { a -> a.tracks.filter { it.artist == name } }
             setup(pageTop(act, name) { acts ->
@@ -570,16 +815,26 @@ object LibraryPages {
     // ---------------- 曲 ----------------
 
     class SongsPage(act: LegacyActivity) : ListBased(act, fast = true) {
-        private var sort: Int get() = sortOf["songs"] ?: 0; set(v) { sortOf["songs"] = v }
+        private val sort: Int get() = sortGet("songs").first
+        private val rev: Boolean get() = sortGet("songs").second
+        // 並べた結果(ライブラリ・並べ替え・向きが同じなら使い回す。再生・一時停止のたびに全曲を並べ直さない)
+        private var cacheFor: Triple<List<LibAlbum>, Int, Boolean>? = null
+        private var cached: List<LibTrack> = emptyList()
         init { refresh(-1) }
 
         override fun refresh(m: Int) {
-            val t = app.lib.albums.flatMap { it.tracks }
-            val all = when (sort) {
-                1 -> t.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.disc }, { it.track }))
-                2 -> t.sortedWith(compareBy({ it.album.lowercase() }, { it.disc }, { it.track }))
-                3 -> t.sortedByDescending { it.modified }
-                else -> t.sortedBy { it.title.lowercase() }
+            val albums = app.lib.albums
+            val ck = Triple(albums, sort, rev)
+            val c = cacheFor
+            val all = if (c != null && c.first === albums && c.second == sort && c.third == rev) cached else {
+                val t = albums.flatMap { it.tracks }
+                // 小文字にした鍵は曲ごとに 1 度だけ作る(並べ替えは安定なので、同じ鍵の曲は元の順のまま)
+                when (sort) {
+                    1 -> t.sortedWith(compareBy({ it.disc }, { it.track })).sortedByKey { it.artist.lowercase() + "\u0000" + it.album.lowercase() }
+                    2 -> t.sortedWith(compareBy({ it.disc }, { it.track })).sortedByKey { it.album.lowercase() }
+                    3 -> t.sortedByDescending { it.modified }
+                    else -> t.sortedByKey { it.title.lowercase() }
+                }.let { if (rev) it.asReversed() else it }.also { cached = it; cacheFor = ck }
             }
             val ym = java.text.SimpleDateFormat("yyyy/MM", java.util.Locale.getDefault())
             val lab: (LibTrack) -> String = { x ->
@@ -596,14 +851,14 @@ object LibraryPages {
             val ctl = vbox(act)
             ctl.setPadding(dp(8), 0, 0, dp(8))
             ctl.add(chipRow(act, listOf(S(R.string.title_2), S(R.string.artist), S(R.string.album_2), S(R.string.date_added)).mapIndexed { i, l ->
-                chip(act, l, sort == i) { sort = i; refresh(-1) }
+                chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap("songs", i); toTopAfterRefresh() }
             }), b = 4)
             ctl.add(playShuffle(act, { Actions.playTracks(all, 0) }, { Actions.playTracks(all, 0, true) }))
             rows.add(StaticRow(ctl, all.firstOrNull()?.let(lab).orEmpty()))
             all.forEachIndexed { i, x ->
                 rows.add(TrackRowItem(act, x, { Actions.playTracks(all, i) }, sub = x.artist + S(R.string.separator) + x.album, label = lab(x)))
             }
-            list.list.setPadding(dp(8), 0, dp(24), dp(24))
+            list.pad(dp(8), 0, dp(24), dp(24))
             list.setRows(rows)
             updateSelectionBar()
         }
@@ -644,7 +899,7 @@ object LibraryPages {
                 rows.add(StaticRow(h))
                 l.forEach { x -> rows.add(TrackRowItem(act, x, { Actions.playTracks(flat, flat.indexOf(x), source = src) }, number = if (x.track > 0) "${x.track}" else "", showArt = false)) }
             }
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(rows)
             updateSelectionBar()
         }
@@ -655,11 +910,19 @@ object LibraryPages {
 
         override fun refresh(m: Int) {
             if (m == Bus.PLAYER) return
-            val genres = app.lib.albums.flatMap { it.tracks }.groupBy { it.genre }.map { (g, l) -> Triple(g, l.size, l.map { it.album }.distinct().size) }
-                .sortedWith(compareBy({ it.first.isEmpty() }, { it.first.lowercase() }))
-            setup(pageTop(act, tileLabel("genres"), S(R.string.genres_2, genres.count { it.first.isNotEmpty() })))
-            list.list.setPadding(dp(12), 0, dp(12), dp(24))
-            list.setRows(genres.map { (g, n, al) ->
+            // 0 = 名前、1 = アルバムの数(多い順)。選んでいるチップをもう一度押すと逆の順(本家と同じ)
+            val (sort, rev) = sortGet("genres")
+            val genres = com.uyatame.ucrt.library.sortGenres(com.uyatame.ucrt.library.genreRows(app.lib.albums), sort, rev)
+            setup(pageTop(act, tileLabel("genres"), S(R.string.genres_2, genres.count { it.first.isNotEmpty() })) { acts ->
+                // ジャンルを選んでプレイリストを作る(本家と同じ)
+                acts.add(iconButton(act, Icons.PlaylistAdd, S(R.string.genre_playlist)) { Actions.genrePlaylistDialog(act, genres) }, w = 48, h = 48)
+            })
+            list.pad(dp(12), 0, dp(12), dp(24))
+            val ctl = chipRow(act, listOf(S(R.string.name), S(R.string.artist_sort_albums)).mapIndexed { i, l ->
+                chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap("genres", i); toTopAfterRefresh() }
+            })
+            ctl.setPadding(dp(8), 0, 0, dp(8))
+            list.setRows(listOf<Row>(StaticRow(ctl)) + genres.map { (g, n, al) ->
                 GroupRowItem(g.ifEmpty { S(R.string.unknown_genre) }, S(R.string.albums_songs, al, n), Lead.Round(Icons.Genre)) { act.libPush("genre:$g") }
             })
         }
@@ -670,10 +933,20 @@ object LibraryPages {
 
         override fun refresh(m: Int) {
             if (m == Bus.PLAYER) return
+            // 古い順・新しい順(右上のチップで切り替え。本家と同じ設定)
+            val asc = app.prefs.sp.getBoolean("albumYearAsc", false)
             val years = app.lib.albums.groupBy { it.year }.map { (y, l) -> Triple(y, l.size, l.sumOf { it.tracks.size }) }
-                .sortedWith(compareBy<Triple<String, Int, Int>> { it.first.isEmpty() }.thenByDescending { it.first })
-            setup(pageTop(act, tileLabel("years")))
-            list.list.setPadding(dp(12), 0, dp(12), dp(24))
+                .sortedWith(
+                    compareBy<Triple<String, Int, Int>> { it.first.isEmpty() }
+                        .then(if (asc) compareBy { it.first } else compareByDescending { it.first }),
+                )
+            setup(pageTop(act, tileLabel("years")) { acts ->
+                acts.add(chip(act, sortLabel(S(if (asc) R.string.year_old_first else R.string.year_new_first), true, asc), true) {
+                    app.prefs.set("albumYearAsc", !asc)
+                    toTopAfterRefresh()
+                }, w = WRAP, r = 8)
+            })
+            list.pad(dp(12), 0, dp(12), dp(24))
             list.setRows(years.map { (y, n, t) ->
                 GroupRowItem(y.ifEmpty { S(R.string.unknown_year) }, S(R.string.albums_songs, n, t), Lead.Round(Icons.DateRange)) { act.libPush("year:$y") }
             })
@@ -734,9 +1007,9 @@ object LibraryPages {
             // 今いる場所(パンくず)。タップでその階層へ
             val crumbs = hbox(act)
             parts.forEachIndexed { i, p ->
-                if (i > 0) crumbs.add(icon(act, Icons.ArrowRight, Pal.onSurfaceVariant, 16), w = 16, h = 16)
+                if (i > 0) crumbs.add(icon(act, Icons.ArrowRight, Glass.sub, 16), w = 16, h = 16)
                 val target = parts.take(i + 1).joinToString("/")
-                val t = text(act, p, Type.LabelLarge, if (i == parts.lastIndex) Pal.onSurface else Pal.primary)
+                val t = text(act, p, Type.LabelLarge, if (i == parts.lastIndex) Pal.onSurface else crumbColor())
                 t.setPadding(dp(6), dp(4), dp(6), dp(4))
                 if (i < parts.lastIndex) t.tap(6f) { act.libReplaceTop("dir:$target") }
                 crumbs.add(t, w = WRAP)
@@ -764,7 +1037,7 @@ object LibraryPages {
                 rows.add(GroupRowItem(c.name, S(R.string.albums_songs, c.albumCount, c.trackCount), Lead.Round(Icons.Folder)) { act.libPush("dir:" + c.path) })
             }
             n.albums.forEach { a -> rows.add(AlbumRowItem(act, a)) }
-            list.list.setPadding(dp(12), 0, dp(12), dp(24))
+            list.pad(dp(12), 0, dp(12), dp(24))
             list.setRows(rows)
         }
     }
@@ -788,7 +1061,10 @@ object LibraryPages {
                 openInit = true
                 if (tree.children.size == 1) openFolders.add(tree.children.values.first().path)
             }
-            setup(pageTop(act, tileLabel("folders")))
+            setup(pageTop(act, tileLabel("folders")) { acts ->
+                // 見せ方の切り替え(エクスプローラーのように、フォルダとファイルを並べる)
+                acts.add(iconButton(act, Icons.Folder, S(R.string.folder_view_files)) { app.prefs.set("folderView", 1); act.libReplaceTop("cat:folders") }, w = 48, h = 48)
+            })
             val rows = ArrayList<Row>()
             fun walk(n: FolderNode, depth: Int) {
                 for (c in n.children.values) {
@@ -799,10 +1075,10 @@ object LibraryPages {
                     })
                     if (open) walk(c, depth + 1)
                 }
-                for (a in n.albums) rows.add(AlbumRowItem(act, a, indentDp = depth * 20 + 20))
+                for (a in n.albums) rows.add(AlbumRowItem(act, a, indentDp = indentOf(act, depth + 1)))
             }
             walk(tree, 0)
-            list.list.setPadding(dp(8), 0, dp(12), dp(24))
+            list.pad(dp(8), 0, dp(12), dp(24))
             list.setRows(rows)
         }
     }
@@ -812,7 +1088,7 @@ object LibraryPages {
         override fun bind(v: View) {
             val r = v as LinearLayout
             r.removeAllViews()
-            r.setPadding(dp(depth * 20), dp(4), 0, dp(4))
+            r.setPadding(dp(indentOf(act, depth)), dp(4), 0, dp(4))
             r.add(icon(act, if (open) Icons.ArrowDown else Icons.ArrowRight, Pal.onSurfaceVariant, 24).also {
                 it.contentDescription = S(if (open) R.string.collapse else R.string.expand)
             }, w = 24, h = 24, r = 4)
@@ -842,21 +1118,22 @@ object LibraryPages {
             val map = lib.trackMap
             // 並べ替え(本家と同じ。追加した順・曲名・アーティスト・アルバム(アルバムは年))
             val sort = app.prefs.sp.getInt("favSort", 0)
+            val rev = sortGet("fav").second
             val songs = app.store.favTracks.mapNotNull { map[it] }.let { l ->
                 when (sort) {
                     1 -> l.sortedBy { it.title.lowercase() }
                     2 -> l.sortedWith(compareBy({ it.artist.lowercase() }, { it.album.lowercase() }, { it.disc }, { it.track }))
                     3 -> l.sortedWith(compareBy({ it.album.lowercase() }, { it.disc }, { it.track }))
                     else -> l
-                }
+                }.let { if (rev) it.asReversed() else it }
             }
             val albums = app.store.favAlbums.mapNotNull { lib.albumByKey(it) }.let { l ->
                 when (sort) {
                     1 -> l.sortedBy { it.title.lowercase() }
                     2 -> l.sortedWith(compareBy({ it.artist.lowercase() }, { it.title.lowercase() }))
-                    3 -> l.sortedWith(compareByDescending<LibAlbum> { it.year }.thenBy { it.title.lowercase() })
+                    3 -> l.sortedWith(com.uyatame.ucrt.library.albumYearOrder(app.prefs.sp.getBoolean("albumYearAsc", false)).thenBy { it.title.lowercase() })
                     else -> l
-                }
+                }.let { if (rev) it.asReversed() else it }
             }
             // お気に入りのアーティスト(ライブラリにいるアーティストだけ。追加した順)
             val byArtist = lib.albums.groupBy { it.artist }
@@ -872,7 +1149,13 @@ object LibraryPages {
                 S(R.string.fav_sort_added), S(R.string.fav_sort_title), S(R.string.fav_sort_artist),
                 if (favTab == 0) S(R.string.fav_sort_album) else S(R.string.fav_sort_year),
             )
-            if (favTab != 2) top.add(chipRow(act, sortNames.mapIndexed { i, n -> chip(act, n, sort == i) { app.prefs.set("favSort", i) } }), l = 16, r = 16, t = 6)
+            if (favTab != 2) top.add(chipRow(act, sortNames.mapIndexed { i, n ->
+                chip(act, sortLabel(n, sort == i, rev), sort == i) {
+                    if (sort == i) app.prefs.set("listSorts", com.uyatame.ucrt.library.ListSorts.put(sorts(), "fav", 0, !rev))
+                    else { app.prefs.sp.edit().putString("listSorts", com.uyatame.ucrt.library.ListSorts.put(sorts(), "fav", 0, false)).apply(); app.prefs.set("favSort", i) }
+                    toTopAfterRefresh()
+                }
+            }), l = 16, r = 16, t = 6)
             setup(top)
             val rows = ArrayList<Row>()
             if (favTab == 0) {
@@ -884,7 +1167,7 @@ object LibraryPages {
                     rows.add(StaticRow(c))
                     songs.forEachIndexed { i, t -> rows.add(TrackRowItem(act, t, { Actions.playTracks(songs, i) })) }
                 }
-                list.list.setPadding(dp(8), 0, dp(8), dp(24))
+                list.pad(dp(8), 0, dp(8), dp(24))
             } else if (favTab == 1) {
                 if (albums.isEmpty()) {
                     rows.add(StaticRow(emptyState(act, Icons.FavoriteBorder, S(R.string.no_favorite_albums_yet), S(R.string.add_albums_with_heart_button))))
@@ -896,7 +1179,7 @@ object LibraryPages {
                     rows.add(StaticRow(c))
                     rows.addAll(tileRows(act, albums))
                 }
-                list.list.setPadding(0, 0, 0, dp(24))
+                list.pad(0, 0, 0, dp(24))
             } else {
                 if (favArtists.isEmpty()) {
                     rows.add(StaticRow(emptyState(act, Icons.FavoriteBorder, S(R.string.no_favorite_artists_yet), S(R.string.add_artists_with_heart_button))))
@@ -913,7 +1196,7 @@ object LibraryPages {
                         })
                     }
                 }
-                list.list.setPadding(dp(12), 0, dp(12), dp(24))
+                list.pad(dp(12), 0, dp(12), dp(24))
             }
             list.setRows(rows)
         }
@@ -930,8 +1213,8 @@ object LibraryPages {
                 if (songs.size > 1) {
                     var sortBtn: View? = null
                     sortBtn = text(act, S(R.string.check_sort), Type.LabelLarge, Pal.primary).also { b ->
-                        b.setPadding(dp(8), dp(12), dp(8), dp(12))
-                        b.tap {
+                        b.setPadding(dp(12), dp(12), dp(12), dp(12))
+                        b.tap(if (Glass.on) 22f else 12f, if (Glass.on) Glass.pane(radiusDp = 22f) else null) {
                             Menu(sortBtn!!)
                                 .item(S(R.string.fav_sort_title)) { app.store.sortCheck { u -> map[u]?.title?.lowercase() ?: "" } }
                                 .item(S(R.string.fav_sort_artist)) { app.store.sortCheck { u -> map[u]?.let { (it.artist + "\u0000" + it.title).lowercase() } ?: "" } }
@@ -967,7 +1250,7 @@ object LibraryPages {
                     }))
                 }
             }
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(rows)
         }
     }
@@ -992,7 +1275,7 @@ object LibraryPages {
                 return
             }
             val now = System.currentTimeMillis()
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(items.mapIndexed { i, (t, time) ->
                 TrackRowItem(act, t, { Actions.playTracks(tracks, i) }, sub = t.artist,
                     trailing = android.text.format.DateUtils.getRelativeTimeSpanString(time, now, android.text.format.DateUtils.MINUTE_IN_MILLIS,
@@ -1018,7 +1301,7 @@ object LibraryPages {
             c.add(playShuffle(act, { Actions.playTracks(tracks, 0) }, { Actions.playTracks(tracks, 0, true) }), w = WRAP)
             rows.add(StaticRow(c))
             items.forEachIndexed { i, (t, n) -> rows.add(TrackRowItem(act, t, { Actions.playTracks(tracks, i) }, number = "${i + 1}", showArt = true, trailing = S(R.string.label, n))) }
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(rows)
         }
     }
@@ -1026,7 +1309,11 @@ object LibraryPages {
     // ---------------- プレイリスト ----------------
 
     class PlaylistsPage(act: LegacyActivity) : ListBased(act) {
-        init { refresh(-1) }
+        init {
+            // スマートプレイリストの曲の数を、今の記録に合わせておく
+            Actions.refreshSmart()
+            refresh(-1)
+        }
 
         override fun refresh(m: Int) {
             val map = app.lib.trackMap
@@ -1034,6 +1321,12 @@ object LibraryPages {
             setup(pageTop(act, tileLabel("playlists")) { acts ->
                 // ほかのアプリのプレイリスト(M3U など)を読み込む
                 acts.add(iconButton(act, Icons.Download, S(R.string.playlist_import)) { act.pickFiles("*/*", true) { PlaylistIO.import(act, it) } }, w = 48, h = 48)
+                // 条件で曲が自動で入るプレイリスト(本家と同じ)
+                if (app.lib.albums.isNotEmpty()) {
+                    // おすすめのプレイリスト(本家と同じ)
+                    acts.add(iconButton(act, Icons.Star, S(R.string.rec_make)) { Actions.recommendDialog(act) }, w = 48, h = 48)
+                    acts.add(iconButton(act, Icons.Tune, S(R.string.smart_playlist)) { Actions.smartDialog(act, null, null) }, w = 48, h = 48)
+                }
                 acts.add(iconButton(act, Icons.Add, S(R.string.new_playlist)) { create() }, w = 48, h = 48)
             })
             val pls = app.store.playlists
@@ -1041,8 +1334,15 @@ object LibraryPages {
                 list.setRows(listOf(StaticRow(emptyState(act, Icons.Queue, S(R.string.no_playlists_yet), S(R.string.create_one_from_song_or), S(R.string.new_playlist)) { create() })))
                 return
             }
-            list.list.setPadding(dp(12), 0, dp(12), dp(24))
-            list.setRows(pls.map { p ->
+            list.pad(dp(12), 0, dp(12), dp(24))
+            // 並べ替え(0 = 追加した順、1 = 名前)。選んでいるチップをもう一度押すと逆の順(本家と同じ)
+            val (sort, rev) = sortGet("playlists")
+            val shown = (if (sort == 1) pls.sortedByKey { it.name.lowercase() } else pls).let { if (rev) it.asReversed() else it }
+            val ctl = chipRow(act, listOf(S(R.string.fav_sort_added), S(R.string.name)).mapIndexed { i, l ->
+                chip(act, sortLabel(l, sort == i, rev), sort == i) { sortTap("playlists", i); toTopAfterRefresh() }
+            })
+            ctl.setPadding(dp(8), 0, 0, dp(8))
+            list.setRows(listOf<Row>(StaticRow(ctl)) + shown.map { p ->
                 val ts = p.uris.mapNotNull { map[it] }
                 val first = ts.firstOrNull()
                 val lead = if (first != null) Lead.Art(ArtRef(app.lib.albumKeyOf(first.uri) ?: first.uri, first.uri, first.coverUri), 8f) else Lead.Round(Icons.Queue)
@@ -1056,7 +1356,11 @@ object LibraryPages {
         private var picked: MutableSet<Int>? = null
         private var pickBar: View? = null
 
-        init { refresh(-1) }
+        init {
+            // スマートプレイリストは、開いたときに今の記録で作り直す(本家と同じ)
+            Actions.refreshSmart(id)
+            refresh(-1)
+        }
 
         override fun back(): Boolean {
             if (picked == null) return false
@@ -1071,9 +1375,15 @@ object LibraryPages {
             val map = app.lib.trackMap
             val entries = p.uris.mapIndexedNotNull { i, u -> map[u]?.let { i to it } }
             val tracks = entries.map { it.second }
+            // スマートプレイリスト: 手で並べ替える・外すことはできない(作り直すと戻るため)。条件を変えるボタンを出す
+            val rule = com.uyatame.ucrt.library.SmartRule.fromJson(p.rule)
+            if (rule != null) picked = null
             val pk = picked
             setup(pageTop(act, p.name, countText(tracks)) { acts ->
-                if (tracks.isNotEmpty()) {
+                if (rule != null) {
+                    acts.add(iconButton(act, Icons.Tune, S(R.string.smart_edit)) { Actions.smartDialog(act, p.id, rule, p.name) }, w = 48, h = 48)
+                    if (tracks.isNotEmpty()) acts.add(iconButton(act, Icons.Upload, S(R.string.playlist_export)) { PlaylistIO.export(act, p.id) }, w = 48, h = 48)
+                } else if (tracks.isNotEmpty()) {
                     // いくつかの曲を選んで、まとめて動かす・外す(本家と同じ)
                     acts.add(iconButton(act, Icons.CheckCircle, S(R.string.playlist_arrange), if (pk != null) Pal.primary else Pal.onSurfaceVariant) {
                         picked = if (picked == null) HashSet() else null
@@ -1092,8 +1402,13 @@ object LibraryPages {
                 }, w = 48, h = 48)
             })
             val rows = ArrayList<Row>()
+            if (rule != null) {
+                val n = text(act, S(R.string.smart_note), Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
+                n.setPadding(dp(12), 0, dp(12), dp(8))
+                rows.add(StaticRow(n))
+            }
             if (tracks.isEmpty()) {
-                val t = text(act, S(R.string.use_add_to_playlist_in), Type.BodyMedium, Pal.onSurfaceVariant, lines = 0)
+                val t = text(act, if (rule != null) S(R.string.smart_empty) else S(R.string.use_add_to_playlist_in), Type.BodyMedium, Pal.onSurfaceVariant, lines = 0)
                 t.setPadding(dp(16), dp(16), dp(16), dp(16))
                 rows.add(StaticRow(t))
             } else if (pk == null) {
@@ -1103,7 +1418,7 @@ object LibraryPages {
                 rows.add(StaticRow(c))
             }
             entries.forEachIndexed { i, (pos, t) ->
-                rows.add(TrackRowItem(act, t, { Actions.playTracks(tracks, i, source = ListQueue.Src(ListQueue.PLAYLIST, id)) }, playlist = p.id to pos, handle = { h ->
+                rows.add(TrackRowItem(act, t, { Actions.playTracks(tracks, i, source = ListQueue.Src(ListQueue.PLAYLIST, id)) }, playlist = if (rule != null) null else p.id to pos, handle = if (rule != null) null else { h ->
                     Drag.attach(list.list, h, i + 1) { from, to ->
                         val now = app.store.playlists.firstOrNull { it.id == id } ?: return@attach
                         val m2 = app.lib.trackMap
@@ -1117,15 +1432,20 @@ object LibraryPages {
                     refresh(-1)
                 }))
             }
-            list.list.setPadding(dp(4), 0, dp(8), dp(if (pk != null) 96 else 24))
+            list.pad(dp(4), 0, dp(8), dp(if (pk == null) 24 else if (LibraryPages.widthDp(act) < 440) 140 else 96))
             list.setRows(rows)
             // 選んでいる間は、下に動かすボタンの帯を出す
-            pickBar?.let { frame.removeView(it) }
+            pickBar?.let { bars.removeView(it) }
             pickBar = null
             if (pk != null) {
+                // 狭い画面では、曲数と動かすボタンを 2 段に分ける
+                val narrow = LibraryPages.widthDp(act) < 440
+                val box = vbox(act)
+                box.bgd(rounded(Pal.secondaryContainer, 20f))
+                box.setPadding(dp(8), dp(4), dp(8), dp(4))
                 val bar = hbox(act, Gravity.CENTER_VERTICAL)
-                bar.bgd(rounded(Pal.secondaryContainer, 20f))
-                bar.setPadding(dp(8), dp(4), dp(8), dp(4))
+                box.add(bar)
+                val moves = if (narrow) box.add(hbox(act, Gravity.CENTER)) else bar
                 bar.add(iconButton(act, Icons.Close, S(R.string.cancel), Pal.onSecondaryContainer) { back() }, w = 44, h = 44)
                 bar.add(text(act, S(R.string.playlist_picked, pk.size), Type.TitleSmall, Pal.onSecondaryContainer), w = 0, weight = 1f)
                 fun move(how: Int) {
@@ -1136,19 +1456,21 @@ object LibraryPages {
                 }
                 val en = pk.isNotEmpty()
                 val c = if (en) Pal.onSecondaryContainer else Pal.alpha(Pal.onSecondaryContainer, 0.4f)
-                bar.add(iconButton(act, Icons.ArrowUp, S(R.string.move_up), c) { move(-1) }, w = 44, h = 44)
-                bar.add(iconButton(act, Icons.ArrowDown, S(R.string.move_down), c) { move(1) }, w = 44, h = 44)
-                bar.add(text(act, S(R.string.move_top), Type.LabelLarge, c).also { it.setPadding(dp(8), dp(10), dp(8), dp(10)); it.tap(8f) { move(-2) } }, w = WRAP)
-                bar.add(text(act, S(R.string.move_bottom), Type.LabelLarge, c).also { it.setPadding(dp(8), dp(10), dp(8), dp(10)); it.tap(8f) { move(2) } }, w = WRAP)
+                moves.add(iconButton(act, Icons.ArrowUp, S(R.string.move_up), c) { move(-1) }, w = 44, h = 44)
+                moves.add(iconButton(act, Icons.ArrowDown, S(R.string.move_down), c) { move(1) }, w = 44, h = 44)
+                moves.add(text(act, S(R.string.move_top), Type.LabelLarge, c).also { it.setPadding(dp(8), dp(10), dp(8), dp(10)); it.tap(8f) { move(-2) } }, w = WRAP)
+                moves.add(text(act, S(R.string.move_bottom), Type.LabelLarge, c).also { it.setPadding(dp(8), dp(10), dp(8), dp(10)); it.tap(8f) { move(2) } }, w = WRAP)
                 bar.add(iconButton(act, Icons.Delete, S(R.string.remove_from_playlist_short), c) {
                     val cur = picked ?: return@iconButton
                     if (cur.isEmpty()) return@iconButton
+                    val before = app.store.playlistUris(id)
                     app.store.removePlaylistItems(id, cur)
+                    if (before != null) act.snackAction(S(R.string.removed_from_playlist), S(R.string.undo)) { app.store.restorePlaylist(id, before) }
                     picked = HashSet()
                     refresh(-1)
                 }, w = 44, h = 44)
-                frame.add(bar, h = WRAP, gravity = Gravity.BOTTOM, l = 12, r = 12, b = 12)
-                pickBar = bar
+                bars.add(box, h = WRAP, gravity = Gravity.BOTTOM, l = 12, r = 12, b = 12)
+                pickBar = box
             }
         }
     }
@@ -1159,10 +1481,25 @@ object LibraryPages {
 
     class SearchPage(act: LegacyActivity) : ListBased(act) {
         private val main = android.os.Handler(android.os.Looper.getMainLooper())
-        private var gen = 0
+        /** 「さらに表示」を押した回数(言葉を変えたら最初に戻す) */
+        @Volatile private var more = 1
+        @Volatile private var gen = 0
         private var index: Triple<List<Pair<String, String>>, List<Pair<LibAlbum, String>>, List<Pair<LibTrack, String>>>? = null
         private var indexFor: List<LibAlbum>? = null
         private val field = com.uyatame.ucrt.legacy.ui.field(act, lastQuery, S(R.string.songs_albums_artists))
+        /** キーボードを出す */
+        private val showKeys = Runnable {
+            (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).showSoftInput(field, 0)
+        }
+        /** いまの言葉で結果が出ていたか(検索を閉じたときに、最近の検索語として覚えるため) */
+        private var hadResults = false
+
+        // 最近の検索語(新しい順に 5 件まで。本家と同じ)。検索欄が空のときだけ出し、長押しで消す
+        private fun recent(): List<String> = (app.prefs.sp.getString("recentSearches", "") ?: "").split('\n').filter { it.isNotBlank() }
+        private fun saveRecent(w: String) {
+            val t = w.trim()
+            if (t.isNotEmpty()) app.prefs.set("recentSearches", (listOf(t) + recent().filter { it != t }).take(5).joinToString("\n"))
+        }
 
         init {
             val top = hbox(act)
@@ -1175,13 +1512,20 @@ object LibraryPages {
             field.addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: android.text.Editable?) { lastQuery = s?.toString().orEmpty(); search() }
+                override fun afterTextChanged(s: android.text.Editable?) { lastQuery = s?.toString().orEmpty(); more = 1; search() }
             })
+            // キーボードの「検索」キーで、キーボードを閉じて結果を見えるようにする(本家と同じ)
+            field.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+            field.setOnEditorActionListener { v, id, _ ->
+                if (id == android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) {
+                    (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
+                        .hideSoftInputFromWindow(v.windowToken, 0)
+                    saveRecent(lastQuery)
+                    true
+                } else false
+            }
             field.requestFocus()
-            main.postDelayed({
-                (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
-                    .showSoftInput(field, 0)
-            }, 200)
+            main.postDelayed(showKeys, 200)
             search()
         }
 
@@ -1190,38 +1534,76 @@ object LibraryPages {
         override fun refresh(m: Int) { if (m and Bus.LIBRARY != 0) { index = null; search() } else list.adapter.notifyDataSetChanged() }
 
         override fun dispose() {
+            // (閉じたあとにキーボードが出たり、探し終えた結果を並べ直したりしないように)
+            main.removeCallbacks(showKeys)
+            gen++
             (act.getSystemService(android.content.Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager)
                 .hideSoftInputFromWindow(field.windowToken, 0)
+            if (hadResults) saveRecent(lastQuery)
         }
 
         private fun search() {
             val key = norm(lastQuery.trim())
             val my = ++gen
             if (key.isEmpty()) {
+                hadResults = false
                 val t = text(act, S(R.string.search_ignores_kana_and_character), Type.BodySmall, Pal.onSurfaceVariant, lines = 0)
                 t.setPadding(dp(24), dp(24), dp(24), dp(24))
-                list.setRows(listOf(StaticRow(t)))
+                val rows = arrayListOf<Row>(StaticRow(t))
+                val words = recent()
+                if (words.isNotEmpty()) {
+                    rows.add(StaticRow(headingView(act, S(R.string.search_recent), padStart = 16)))
+                    for (w in words) {
+                        val r = text(act, w, Type.BodyLarge, Pal.onSurface)
+                        r.setPadding(dp(20), dp(12), dp(20), dp(12))
+                        r.setOnClickListener { field.setText(w); field.setSelection(w.length) }
+                        r.setOnLongClickListener {
+                            app.prefs.set("recentSearches", recent().filter { it != w }.joinToString("\n"))
+                            search()
+                            true
+                        }
+                        r.contentDescription = w
+                        rows.add(StaticRow(r))
+                    }
+                }
+                list.setRows(rows)
                 return
             }
             val albums = app.lib.albums
-            Thread({
-                if (indexFor !== albums || index == null) {
-                    index = Triple(
+            // 検索は 1 本のスレッドで順に(速く打っても、索引を同時にいくつも作らない)。
+            // 順番が来たときにもう次の文字が打たれていれば、その検索は飛ばす
+            searchExec.execute {
+                if (my != gen) return@execute
+                // 打っている間は待ち、入力が 0.15 秒止まってから絞り込む(本家と同じ)
+                runCatching { Thread.sleep(150) }
+                if (my != gen) return@execute
+                // (画面のスレッドが途中で index を消すことがあるので、手元の値で進める)
+                var ix = index
+                if (indexFor !== albums || ix == null) {
+                    ix = Triple(
                         albums.map { it.artist }.distinct().map { it to norm(it) },
                         albums.map { it to (norm(it.title) + "\u0000" + norm(it.artist)) },
                         albums.flatMap { it.tracks }.map { it to (norm(it.title) + "\u0000" + norm(it.artist)) },
                     )
+                    index = ix
                     indexFor = albums
                 }
-                val (ia, ial, isg) = index!!
-                val artists = ia.filter { it.second.contains(key) }.take(10).map { it.first }
-                val al = ial.filter { it.second.contains(key) }.take(30).map { it.first }
-                val songs = isg.filter { it.second.contains(key) }.take(200).map { it.first }
-                main.post { if (my == gen) show(artists, al, songs) }
-            }, "ucrt-search").start()
+                val (ia, ial, isg) = ix
+                // 必要な数が見つかったら、そこで探すのをやめる
+                val artists = ia.asSequence().filter { it.second.contains(key) }.take(10).map { it.first }.toList()
+                // 1 件多く探して、まだ続きがあるかを知る(続きがあれば「さらに表示」を出す。本家と同じ)
+                val m = more
+                val al = ial.asSequence().filter { it.second.contains(key) }.take(30 * m + 1).map { it.first }.toList()
+                val songs = isg.asSequence().filter { it.second.contains(key) }.take(200 * m + 1).map { it.first }.toList()
+                main.post { if (my == gen) show(artists, al, songs, m) }
+            }
         }
 
-        private fun show(artists: List<String>, al: List<LibAlbum>, songs: List<LibTrack>) {
+        private fun show(artists: List<String>, alAll: List<LibAlbum>, songsAll: List<LibTrack>, m: Int) {
+            hadResults = artists.isNotEmpty() || alAll.isNotEmpty() || songsAll.isNotEmpty()
+            val cut = alAll.size > 30 * m || songsAll.size > 200 * m
+            val al = alAll.take(30 * m)
+            val songs = songsAll.take(200 * m)
             if (artists.isEmpty() && al.isEmpty() && songs.isEmpty()) {
                 list.setRows(listOf(StaticRow(emptyState(act, Icons.Search, S(R.string.no_results), ""))))
                 return
@@ -1239,7 +1621,14 @@ object LibraryPages {
                 rows.add(StaticRow(headingView(act, S(R.string.songs_3), padStart = 8)))
                 songs.forEachIndexed { i, t -> rows.add(TrackRowItem(act, t, { Actions.playTracks(songs, i) }, sub = t.artist + S(R.string.separator) + t.album)) }
             }
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            if (cut) {
+                val b = button(act, S(R.string.search_show_more), Btn.Text) { more++; search() }
+                val f = FrameLayout(act)
+                f.setPadding(dp(8), dp(4), 0, dp(4))
+                f.add(b, w = WRAP, h = WRAP)
+                rows.add(StaticRow(f))
+            }
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(rows)
         }
     }
@@ -1257,7 +1646,6 @@ object LibraryPages {
                 return
             }
             act.selectionPool = a.tracks
-            setup(null)
             val discs = a.tracks.groupBy { it.disc }.toList().sortedBy { it.first }
             val fav = app.store.isFavAlbum(a.key)
             val rows = ArrayList<Row>()
@@ -1273,12 +1661,15 @@ object LibraryPages {
                 bar.add(iconButton(act, Icons.Edit, S(R.string.edit_track_info)) { Edit.editAlbum(act, a) }, w = 48, h = 48)
                 bar.add(iconButton(act, Icons.MoreVert, S(R.string.more_options)) { Actions.albumMenu(act, a) }, w = 48, h = 48)
             }
-            rows.add(StaticRow(bar))
+            // ガラスのときは上に重ねたままにする(一覧と一緒に流さない)
+            if (Glass.on) setup(bar) else { setup(null); rows.add(StaticRow(bar)) }
             // ジャケットと曲の情報
             val head = vbox(act, Gravity.CENTER_HORIZONTAL)
             head.setPadding(dp(24), 0, dp(24), 0)
             val art = ArtView(act, 16f)
-            val w = (LibraryPages.widthDp(act) * 0.66f).toInt()
+            // 広い画面・横向きでは、画面の高さの 6 割までにする(曲の一覧が見えるように)
+            val hDp = act.resources.displayMetrics.heightPixels / com.uyatame.ucrt.legacy.ui.Ui.density
+            val w = minOf(LibraryPages.widthDp(act) * 0.66f, hDp * 0.6f, 400f).toInt().coerceAtLeast(120)
             head.add(art, w = w, h = w)
             art.bind(Actions.albumArt(a), dp(w))
             val t = text(act, a.title, Type.HeadlineSmall, Pal.onSurface, lines = 0)
@@ -1298,6 +1689,8 @@ object LibraryPages {
                 if (fav) Pal.primary else Pal.onSurfaceVariant) { Actions.toggleFavAlbum(act, a.key) }, w = 48, h = 48)
             head.add(ctl, w = WRAP, t = 16, b = 16)
             rows.add(StaticRow(head))
+            // 曲のアルバムの中での位置(行ごとに全曲を比べて探さない)
+            val posOf = HashMap<String, Int>(a.tracks.size * 2).also { m -> a.tracks.forEachIndexed { i, t -> m[t.uri] = i } }
             for ((disc, l) in discs) {
                 if (discs.size > 1) {
                     val dt = text(act, "Disc $disc", Type.TitleSmall, Pal.primary).bold()
@@ -1305,12 +1698,12 @@ object LibraryPages {
                     rows.add(StaticRow(dt))
                 }
                 l.forEach { x ->
-                    val i = a.tracks.indexOf(x)
+                    val i = posOf[x.uri] ?: 0
                     rows.add(TrackRowItem(act, x, { Actions.playAlbum(a, i) }, number = if (x.track > 0) "${x.track}" else "${i + 1}", showArt = false,
                         sub = if (x.artist != a.artist) x.artist else ""))
                 }
             }
-            list.list.setPadding(dp(8), 0, dp(8), dp(24))
+            list.pad(dp(8), 0, dp(8), dp(24))
             list.setRows(rows)
             updateSelectionBar()
         }
@@ -1328,7 +1721,11 @@ object Drag {
     fun attach(list: android.widget.ListView, handle: View, index: Int, onMove: (Int, Int) -> Unit) {
         handle.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { cur = index; list.requestDisallowInterceptTouchEvent(true) }
+                MotionEvent.ACTION_DOWN -> {
+                    cur = index; list.requestDisallowInterceptTouchEvent(true)
+                    // つかんだことが指でわかるように、軽く震わせる(本家と同じ。端末の振動の設定に従う)
+                    handle.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                }
                 MotionEvent.ACTION_MOVE -> {
                     if (cur >= 0) {
                         val loc = IntArray(2)

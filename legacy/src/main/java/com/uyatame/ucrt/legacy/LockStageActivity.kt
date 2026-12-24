@@ -32,6 +32,7 @@ import com.uyatame.ucrt.legacy.ui.tap
 import com.uyatame.ucrt.legacy.ui.add
 import com.uyatame.ucrt.legacy.ui.bgd
 import com.uyatame.ucrt.legacy.ui.dp
+import com.uyatame.ucrt.legacy.ui.Glass
 import com.uyatame.ucrt.legacy.ui.hbox
 import com.uyatame.ucrt.legacy.ui.setIcon
 import com.uyatame.ucrt.legacy.ui.text
@@ -50,11 +51,12 @@ class LockStageActivity : Activity() {
     private var unsub: (() -> Unit)? = null
     private var present: BroadcastReceiver? = null
     private lateinit var root: FrameLayout
-    private val ambient = LegacyApp.app.prefs.ambientPlayer
-    private val col = PlayerColors.of(ambient)
+    // ロック画面は、背景が「なし」でなければ暗い地(アンビエント)で出す
+    private val ambient = LegacyApp.app.prefs.playerBg != 3
+    private val col by lazy { PlayerColors.of(ambient) }
     private lateinit var art: ArtView
-    private lateinit var bgArt: android.widget.ImageView
     private lateinit var tintView: View
+    private var stillView: android.widget.ImageView? = null
     private lateinit var dimView: View
     private lateinit var quality: TextView
     private lateinit var hiRes: TextView
@@ -69,12 +71,16 @@ class LockStageActivity : Activity() {
     private lateinit var play: android.widget.ImageView
     private var seeking: Float? = null
     private var playSize = 80
+    private var colDp = 300f
     private var dismissing = false
     private var shownUri: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val app = LegacyApp.app
+        // (アプリの画面を開かずにここから始まることがあるので、寸法の倍率と色はここでも用意する)
+        com.uyatame.ucrt.legacy.ui.Ui.init(this)
+        com.uyatame.ucrt.legacy.ui.Pal.apply(this, app.prefs.themeMode, app.prefs.themeColor, app.prefs.textColor)
         if (app.player.current == null && LockGuard.enabled) { finish(); return }
         // システムのロックの上に出す(画面は点けない。画面が消えたときに先に出しておくため)
         if (Build.VERSION.SDK_INT >= 27) com.uyatame.ucrt.legacy.compat.Api27.showWhenLocked(this)
@@ -104,6 +110,7 @@ class LockStageActivity : Activity() {
         }
         present = r
         runCatching { com.uyatame.ucrt.legacy.compat.Receivers.register(this, r, IntentFilter(Intent.ACTION_USER_PRESENT)) }
+        if (Build.VERSION.SDK_INT >= 33) com.uyatame.ucrt.legacy.compat.Api33.onBack(this) {}
         refresh()
         tick.run()
         AppLog.log("lock screen: opened")
@@ -139,15 +146,13 @@ class LockStageActivity : Activity() {
     private fun build() {
         root = FrameLayout(this)
         root.setBackgroundColor(if (ambient) Color.BLACK else com.uyatame.ucrt.legacy.ui.Pal.surface)
-        // ---- 背景(アンビエント: ジャケットを敷いて、その色で染める。一時停止中は暗く) ----
-        bgArt = android.widget.ImageView(this)
-        bgArt.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
-        bgArt.alpha = 0.85f
-        if (ambient) root.add(bgArt, h = MATCH)
+        // ---- 背景(Calm のアンビエント: ジャケットの基調色を暗くした単色の地。一時停止中は #121314 に寄せる) ----
+        // ガラスのときは、強くぼかして暗くしたジャケットを敷く
+        if (ambient && Glass.on) stillView = android.widget.ImageView(this).also { it.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; root.add(it, h = MATCH) }
         tintView = View(this)
         root.add(tintView, h = MATCH)
         dimView = View(this)
-        dimView.setBackgroundColor(Color.BLACK)
+        dimView.setBackgroundColor(0xFF121314.toInt())
         dimView.alpha = 0f
         if (ambient) root.add(dimView, h = MATCH)
 
@@ -160,8 +165,13 @@ class LockStageActivity : Activity() {
             2 -> dm.widthPixels > dm.heightPixels
             else -> dm.widthPixels > dm.heightPixels || shortDp >= 600
         }
-        playSize = if (small) 64 else 80
-        val skipSize = if (small) 50 else 60
+        // 右(縦向きでは全体)の欄の幅から、操作のボタンと札の大きさを決める(狭ければ縮める)
+        val wDp = dm.widthPixels / com.uyatame.ucrt.legacy.ui.Ui.density
+        colDp = (if (landscape) (wDp - 52) * 0.58f else wDp - if (small) 32 else 48) - if (Glass.on) 28 else 0
+        val fit = (colDp / ((if (small) 64 + 100 else 80 + 120) + 96 + 12)).coerceIn(0.6f, 1f)
+        playSize = ((if (small) 64 else 80) * fit).toInt()
+        val skipSize = ((if (small) 50 else 60) * fit).toInt()
+        val sideSize = (48 * fit).toInt()
         // 時計の場所(設定): 0 = 上、1 = 下、2 = 出さない
         val clockPos = LegacyApp.app.prefs.sp.getInt("lockClock", 0).coerceIn(0, 2)
         // 時計の色(設定。0 なら再生画面の文字の色)
@@ -169,6 +179,10 @@ class LockStageActivity : Activity() {
         clock = text(this, "", Type.HeadlineMedium, if (clockColor == 0) col.content else clockColor)
         if (!small) clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, com.uyatame.ucrt.legacy.ui.Ui.sp(40f))
         clock.gravity = Gravity.CENTER
+        // Liquid Glass: 時計は地に直接、大きく(操作の板 1 枚だけをガラスにする)
+        val glass = Glass.on
+        if (glass && !small && clockPos == 0) clock.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, com.uyatame.ucrt.legacy.ui.Ui.sp(60f))
+        val clockW = com.uyatame.ucrt.legacy.ui.MATCH
 
         // ---- ジャケットと、その上の鍵のマーク ----
         art = ArtView(this, 12f)
@@ -184,7 +198,7 @@ class LockStageActivity : Activity() {
         // ---- 曲の情報と操作 ----
         val ctl = vbox(this, Gravity.CENTER_HORIZONTAL)
         val ql = hbox(this, Gravity.CENTER)
-        hiRes = com.uyatame.ucrt.legacy.ui.badge(this, "Hi-Res", true)
+        hiRes = com.uyatame.ucrt.legacy.ui.badge(this, "Hi-Res", true, onDark = ambient)
         ql.add(hiRes, w = WRAP, r = 8)
         quality = text(this, " ", Type.TitleSmall, col.accent)
         quality.typeface = Type.mediumFace
@@ -207,12 +221,19 @@ class LockStageActivity : Activity() {
         tcol.add(title); tcol.add(artist); tcol.add(album)
         tr.add(tcol, w = 0, weight = 1f)
         tr.add(View(this), w = 48, h = 48)
-        ctl.add(tr, t = if (small) 4 else 10)
+        val plate = if (glass) vbox(this, Gravity.CENTER_HORIZONTAL) else ctl
+        plate.add(tr, t = if (small) 4 else 10)
         // スペクトラムアナライザー(再生画面で出す設定のとき)
         val sp = LegacyApp.app.prefs.sp
         if (sp.getBoolean("spectrum", false) && !(small && landscape)) {
             val c = sp.getInt("spectrumColor", 0).let { if (it == 0) col.accent else it }
             addMeters(ctl, this, c, col.sub, small)
+        }
+        if (glass) {
+            // 曲名・位置・操作を 1 枚の clear のガラス(角丸 32dp)に(メーターは板の外)
+            plate.bgd(if (ambient) Glass.clear(32f) else Glass.pane(radiusDp = 32f))
+            plate.setPadding(dp(14), 0, dp(14), dp(10))
+            ctl.add(plate, t = if (small) 4 else 10)
         }
         // 再生位置(動かせる)
         val pl = LegacyApp.app.player
@@ -223,44 +244,44 @@ class LockStageActivity : Activity() {
             updatePos()
         })
         if (ambient) { seek.activeColor = Color.WHITE; seek.thumbColor = Color.WHITE; seek.inactiveColor = com.uyatame.ucrt.legacy.ui.Pal.alpha(Color.WHITE, 0.28f) }
-        ctl.add(seek, t = if (small) 4 else 12)
+        plate.add(seek, t = if (small) 4 else 12)
         val times = hbox(this)
         posText = text(this, "0:00", Type.LabelMedium, col.sub)
         leftText = text(this, "-0:00", Type.LabelMedium, col.sub)
         times.add(posText, w = 0, weight = 1f)
         times.add(leftText, w = WRAP)
-        ctl.add(times, l = 10, r = 10)
+        plate.add(times, l = 10, r = 10)
         // 再生操作(並びは再生画面の設定と同じ。リピートとシャッフルは場所だけ)
         val ops = hbox(this)
         val prev = com.uyatame.ucrt.legacy.ui.icon(this, Icons.SkipPrevious, col.content, (skipSize * 0.47f).toInt())
         prev.contentDescription = S(R.string.previous_track)
-        prev.tap(16f, com.uyatame.ucrt.legacy.ui.rounded(0, 16f, col.content, 2f)) { pl.prev() }
+        prev.tap(16f, if (glass) null else com.uyatame.ucrt.legacy.ui.rounded(0, 16f, col.content, 2f), onDark = ambient) { pl.prev() }
         play = com.uyatame.ucrt.legacy.ui.icon(this, Icons.PlayArrow, col.content, (playSize * 0.52f).toInt())
         // 塗りの色を決めないと、Android 4.x では黒く塗られる
         val circ = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(0); setStroke(dp(2.5f), col.content) }
-        play.tap(oval = true, base = circ) { pl.toggle() }
+        play.tap(oval = true, base = if (glass) null else circ, onDark = ambient) { pl.toggle() }
         val next = com.uyatame.ucrt.legacy.ui.icon(this, Icons.SkipNext, col.content, (skipSize * 0.47f).toInt())
         next.contentDescription = S(R.string.next_track)
-        next.tap(16f, com.uyatame.ucrt.legacy.ui.rounded(0, 16f, col.content, 2f)) { pl.next() }
+        next.tap(16f, if (glass) null else com.uyatame.ucrt.legacy.ui.rounded(0, 16f, col.content, 2f), onDark = ambient) { pl.next() }
         controlOrder(sp.getString("controlOrder", null)).forEachIndexed { i, c ->
             if (i > 0) ops.add(View(this), w = 0, h = 1, weight = 1f)
             when (c) {
                 'P' -> ops.add(prev, w = skipSize, h = skipSize)
                 'X' -> ops.add(play, w = playSize, h = playSize)
                 'N' -> ops.add(next, w = skipSize, h = skipSize)
-                else -> ops.add(View(this), w = 48, h = 48)
+                else -> ops.add(View(this), w = sideSize, h = sideSize)
             }
         }
-        ctl.add(ops, t = if (small) 2 else 10)
+        plate.add(ops, t = if (small) 2 else 10)
         // 下の帯の場所(時計を下に出す設定なら、そこに)
-        if (clockPos == 1) ctl.add(clock, t = if (small) 4 else 10, b = if (small) 8 else 16)
+        if (clockPos == 1) ctl.add(clock, w = clockW, t = if (small) 4 else 10, b = if (small) 8 else 16)
         else ctl.add(View(this), h = 48, t = if (small) 0 else 6, b = if (small) 2 else 6)
 
         val top = if (clockPos == 0) clock else View(this)
         if (!landscape) {
             val v = vbox(this, Gravity.CENTER_HORIZONTAL)
             v.setPadding(dp(if (small) 16 else 24), dp(8), dp(if (small) 16 else 24), 0)
-            if (clockPos == 0) v.add(top, t = if (small) 8 else 20) else v.add(top, h = 48)
+            if (clockPos == 0) v.add(top, w = clockW, t = if (small) 8 else 20) else v.add(top, h = 48)
             v.add(artPane, h = 0, weight = 1f, t = if (small) 6 else 14, b = if (small) 6 else 14)
             v.add(ctl)
             root.add(v, h = MATCH)
@@ -268,20 +289,34 @@ class LockStageActivity : Activity() {
             val h = hbox(this)
             h.setPadding(dp(16), 0, dp(16), 0)
             val left = vbox(this, Gravity.CENTER_HORIZONTAL)
-            if (clockPos == 0) left.add(top, t = 8)
+            if (clockPos == 0) left.add(top, w = clockW, t = 8)
             left.add(artPane, h = 0, weight = 1f, t = 8, b = 8)
             h.add(left, w = 0, h = MATCH, weight = 0.42f)
             ctl.gravity = Gravity.CENTER
-            h.add(ctl, w = 0, h = MATCH, weight = 0.58f, l = 20)
+            // 入りきらないときだけスクロールする(収まっていれば、解除のスワイプの邪魔をしない)
+            val sc = com.uyatame.ucrt.legacy.ui.LooseScroll(this)
+            sc.isFillViewport = true
+            sc.isVerticalScrollBarEnabled = false
+            sc.addView(ctl)
+            h.add(sc, w = 0, h = MATCH, weight = 0.58f, l = 20)
             root.add(h, h = MATCH)
         }
         // 解除のスワイプ(設定の向きへ、画面の 25% 以上)
         root.setOnTouchListener(SwipeToUnlock())
+        // カメラの切り欠きに、時計や曲名が重ならないようにする(Android 15 からは、画面が切り欠きの下まで広がる)
+        if (Build.VERSION.SDK_INT >= 20) {
+            val content = root.getChildAt(root.childCount - 1)
+            val l = content.paddingLeft; val t = content.paddingTop; val r = content.paddingRight; val b = content.paddingBottom
+            com.uyatame.ucrt.legacy.compat.Insets20.watch(root) { i -> content.setPadding(l + i.left, t + i.top, r + i.right, b + i.bottom) }
+        }
     }
 
     /** 出力先・EQ などの札(再生画面と同じ。ロック画面では見せるだけ) */
     private fun buildChips() {
         chips.removeAllViews()
+        val s = LegacyApp.app.prefs
+        val two = s.sourceDirect || s.eqEnabled
+        val room = ((if (two) (colDp - 16) / 2 else colDp - 8) - 54).toInt().coerceAtLeast(40)
         val pal = com.uyatame.ucrt.legacy.ui.Pal
         fun chip(label: String?, d: String?, selected: Boolean) {
             val c = hbox(this, Gravity.CENTER)
@@ -289,14 +324,13 @@ class LockStageActivity : Activity() {
             c.setPadding(dp(if (label == null) 8 else 12), 0, dp(if (label == null) 8 else 16), 0)
             val fg = if (selected) (if (col.ambient) Color.BLACK else pal.onSecondaryContainer) else (if (col.ambient) col.sub else pal.onSurfaceVariant)
             if (d != null) c.add(com.uyatame.ucrt.legacy.ui.icon(this, d, if (col.ambient) (if (selected) Color.BLACK else col.sub) else pal.primary, 18), w = 18, h = 18, r = if (label != null) 8 else 0)
-            if (label != null) c.add(text(this, label, Type.LabelLarge, fg), w = WRAP)
+            if (label != null) c.add(text(this, label, Type.LabelLarge, fg).also { it.maxWidth = dp(room) }, w = WRAP)
             c.bgd(
                 if (selected) com.uyatame.ucrt.legacy.ui.rounded(if (col.ambient) col.accent else pal.secondaryContainer, 8f)
                 else com.uyatame.ucrt.legacy.ui.rounded(0, 8f, if (col.ambient) col.sub else pal.outlineVariant, 1f),
             )
-            chips.add(c, w = WRAP, r = 8)
+            chips.add(c, w = WRAP, l = if (chips.childCount > 0) 8 else 0)
         }
-        val s = LegacyApp.app.prefs
         chip(Output.name(this), Output.icon(this), false)
         if (s.sourceDirect) chip(S(R.string.chip_source_direct), null, true)
         if (!s.sourceDirect && s.eqEnabled) chip(S(R.string.chip_eq, Sound.eqName()), null, true)
@@ -319,11 +353,19 @@ class LockStageActivity : Activity() {
         art.bind(ref, px)
         Art.load(this, ref, px) { b ->
             if (isFinishing) return@load
-            if (ambient) bgArt.setImageBitmap(b)
-            val tint = if (b == null) 0xFF2A2A2A.toInt() else runCatching { dominantColor(b) }.getOrDefault(0xFF2A2A2A.toInt())
+            val tint = if (b == null) 0xFF2A2B2D.toInt() else runCatching { dominantColor(b) }.getOrDefault(0xFF2A2B2D.toInt())
             val pal = com.uyatame.ucrt.legacy.ui.Pal
+            val g = if (b == null) 0xFF2A2B2D.toInt() else calmGround(tint)
+            val still = stillView
+            if (still != null) {
+                root.setBackgroundColor(scaleRgb(g, 0.9f))
+                val my = t.uri
+                if (b == null) still.setImageBitmap(null)
+                else Glass.still(b) { s -> if (!isFinishing && shownUri == my) still.setImageBitmap(s) }
+                return@load
+            }
             tintView.bgd(
-                if (ambient) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(pal.alpha(tint, 0.55f), pal.alpha(tint, 0.35f), pal.alpha(Color.BLACK, 0.8f)))
+                if (ambient) android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(g, scaleRgb(g, 0.78f)))
                 else android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(pal.alpha(tint, 0.22f), 0)),
             )
         }
@@ -373,7 +415,7 @@ class LockStageActivity : Activity() {
         album.visibility = if (cur.album.isEmpty()) View.GONE else View.VISIBLE
         play.setIcon(if (pl.isPlaying) Icons.Pause else Icons.PlayArrow, col.content, (playSize * 0.52f).toInt())
         play.contentDescription = S(if (pl.isPlaying) R.string.pause else R.string.play)
-        dimView.animate().alpha(if (pl.isPlaying) 0f else 0.4f).setDuration(500).start()
+        dimView.animate().alpha(if (pl.isPlaying) 0f else if (stillView != null) 0.6f else 1f).setDuration(500).start()
         if (shownUri != cur.uri) {
             shownUri = cur.uri
             loadArt(cur.track)
@@ -383,6 +425,7 @@ class LockStageActivity : Activity() {
 
     /** システムのロックを解除して閉じる(ロックが無ければ、そのまま閉じる) */
     private fun unlock() {
+        if (dismissing || isFinishing) return // (返事を待っている間に、もう一度頼まない)
         val km = getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
         if (!km.inKeyguardRestrictedInputMode()) { LockGuard.showing = false; finish(); return }
         if (Build.VERSION.SDK_INT >= 26) {
@@ -429,6 +472,7 @@ class LockStageActivity : Activity() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (isFinishing) return
+        com.uyatame.ucrt.legacy.ui.Ui.init(this)
         shownUri = null
         build()
         setContentView(root)
@@ -455,6 +499,7 @@ class LockStageActivity : Activity() {
 
     override fun onDestroy() {
         LockGuard.showing = false
+        dismissing = false // 返事を待つ予約が残っていても、何もさせない
         main.removeCallbacks(tick)
         main.removeCallbacks(posTick)
         unsub?.invoke()

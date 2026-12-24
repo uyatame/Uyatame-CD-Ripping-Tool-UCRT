@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -11,13 +12,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.Icon
+import com.uyatame.ucrt.fluent.IconButton
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Surface
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,7 +36,7 @@ fun ExternalNowPlayingCard(vm: MainViewModel, modifier: Modifier = Modifier, onO
     Surface(
         onClick = { if (onOpen != null) onOpen() else vm.externalPlayerOpen = true },
         shape = RoundedCornerShape(themedCorner(16.dp)),
-        color = MaterialTheme.colorScheme.secondaryContainer,
+        color = FluentTheme.colors.brandBackgroundTint,
         modifier = modifier.fillMaxWidth(),
     ) {
         Row(Modifier.padding(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -45,20 +44,20 @@ fun ExternalNowPlayingCard(vm: MainViewModel, modifier: Modifier = Modifier, onO
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
-                    S(R.string.playing_in_app, n.appName), style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    S(R.string.playing_in_app, n.appName), style = FluentTheme.typography.caption2,
+                    color = FluentTheme.colors.brandForegroundTint, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
-                Text(n.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(n.title, style = FluentTheme.typography.body2Strong, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (n.artist.isNotEmpty()) {
                     Text(
-                        n.artist, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        n.artist, style = FluentTheme.typography.caption1, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = FluentTheme.colors.brandForegroundTint,
                     )
                 }
             }
             if (n.canPrev) IconButton({ ExternalMedia.previous() }) { Icon(AppIcons.SkipPrevious, S(R.string.previous_track)) }
             IconButton({ ExternalMedia.playPause() }) {
-                Icon(if (n.playing) AppIcons.Pause else Icons.Filled.PlayArrow, if (n.playing) S(R.string.pause) else S(R.string.play))
+                Icon(if (n.playing) AppIcons.Pause else FluentIcons.Play, if (n.playing) S(R.string.pause) else S(R.string.play))
             }
             if (n.canNext) IconButton({ ExternalMedia.next() }) { Icon(AppIcons.SkipNext, S(R.string.next_track)) }
         }
@@ -68,11 +67,11 @@ fun ExternalNowPlayingCard(vm: MainViewModel, modifier: Modifier = Modifier, onO
 @Composable
 private fun ExternalArt(n: ExternalMedia.NowPlaying, modifier: Modifier) {
     Box(
-        modifier.clip(RoundedCornerShape(themedCorner(10.dp))).background(MaterialTheme.colorScheme.surfaceVariant),
+        modifier.clip(RoundedCornerShape(themedCorner(10.dp))).background(FluentTheme.colors.background5),
         contentAlignment = Alignment.Center,
     ) {
         val art = n.art
         if (art != null) Image(art, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        else Icon(AppIcons.MusicNote, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        else Icon(AppIcons.MusicNote, null, tint = FluentTheme.colors.foreground2)
     }
 }

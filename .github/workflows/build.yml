@@ -55,6 +55,13 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      # アプリと Legacy を同時にコンパイルするので、gradle.properties の 1.5 GB では足りないことがある(OutOfMemoryError)。
+      # Termux などの小さな環境に合わせた値は変えず、ここだけ増やす(ホームの設定が優先される)
+      - name: Give the build more memory
+        run: |
+          mkdir -p ~/.gradle
+          printf '%s\n' 'org.gradle.jvmargs=-Xmx2g -Dfile.encoding=UTF-8' 'kotlin.daemon.jvmargs=-Xmx3g' >> ~/.gradle/gradle.properties
+
       - name: Run unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

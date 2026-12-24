@@ -158,6 +158,8 @@ object Lrclib {
      * stop() が true になったら null
      */
     fun solve(prefix: String, targetHex: String, stop: () -> Boolean = { false }): String? {
+        // SHA-256 と同じ長さでなければ、答えは見つからない(CPU を使い続けない)
+        if (targetHex.length != 64) return null
         val target = hex(targetHex)
         val n = Runtime.getRuntime().availableProcessors().coerceIn(1, 8)
         val found = AtomicLong(-1)

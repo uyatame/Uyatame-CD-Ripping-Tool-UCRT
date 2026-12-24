@@ -89,8 +89,8 @@ main() {
     # 以前の Legacy(legacy-v のタグしか見ない)への案内のリリース。「最新のリリース」にはしない
     echo "== 以前の UCRT Legacy への案内 ($ltag)"
     lnotes=~/.cache/ucrt-legacy-notes.md
-    printf '%s\n\n%s\n' "UCRT Legacy は v$ver から、本家と同じリリースにまとめました(版の番号も本家とそろえました)。変更点はこちら: $url" \
-        "Since v$ver, UCRT Legacy is released together with UCRT (same version number). Release notes: $url" > "$lnotes"
+    printf '%s\n\n%s\n' "UCRT Legacy v$ver です。v0.9.0 から、本家と同じリリースにまとめています(版の番号も本家と共通)。変更点はこちら: $url" \
+        "UCRT Legacy v$ver. Since v0.9.0, UCRT Legacy is released together with UCRT (same version number). Release notes: $url" > "$lnotes"
     if ! gh release view "$ltag" >/dev/null 2>&1; then
         gh release create "$ltag" --target main --draft --title "UCRT Legacy v$ver" --notes-file "$lnotes"
     fi

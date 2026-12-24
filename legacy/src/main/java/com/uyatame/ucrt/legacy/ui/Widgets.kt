@@ -7,10 +7,14 @@ import android.graphics.RectF
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import com.uyatame.ucrt.glass.GlassMath
 import kotlin.math.roundToInt
 
 // 本家の Switch・Slider・Checkbox・RadioButton・LinearProgressIndicator を、自分で描いて作る
 // (Android の版ごとに見た目が変わらないように)
+
+/** 幅いっぱいに広がる部品の幅(幅の決まらない親の中では 200dp) */
+private fun widthOf(spec: Int): Int = if (View.MeasureSpec.getMode(spec) == View.MeasureSpec.UNSPECIFIED) dp(200) else View.MeasureSpec.getSize(spec)
 
 /** スイッチ(本家の Switch。52×32dp) */
 class SwitchView(ctx: Context, on: Boolean, private val onChange: ((Boolean) -> Unit)?) : View(ctx) {
@@ -22,6 +26,8 @@ class SwitchView(ctx: Context, on: Boolean, private val onChange: ((Boolean) -> 
     init {
         if (onChange != null) setOnClickListener { checked = !checked; onChange.invoke(checked) }
     }
+
+    override fun setEnabled(enabled: Boolean) { super.setEnabled(enabled); alpha = if (enabled) 1f else 0.38f }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dp(52), dp(32))
 
@@ -43,7 +49,6 @@ class SwitchView(ctx: Context, on: Boolean, private val onChange: ((Boolean) -> 
         val cx = if (checked) w - h / 2 else h / 2
         p.color = if (checked) Pal.onPrimary else Pal.outline
         c.drawCircle(cx, h / 2, rad, p)
-        alpha = if (isEnabled) 1f else 0.38f
     }
 }
 
@@ -57,6 +62,8 @@ class CheckView(ctx: Context, on: Boolean, private val onChange: ((Boolean) -> U
     init {
         if (onChange != null) setOnClickListener { checked = !checked; onChange.invoke(checked) }
     }
+
+    override fun setEnabled(enabled: Boolean) { super.setEnabled(enabled); alpha = if (enabled) 1f else 0.38f }
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(dp(40), dp(40))
 
@@ -76,7 +83,6 @@ class CheckView(ctx: Context, on: Boolean, private val onChange: ((Boolean) -> U
             r.inset(dpf(1), dpf(1))
             c.drawRoundRect(r, dpf(2), dpf(2), p)
         }
-        alpha = if (isEnabled) 1f else 0.38f
     }
 }
 
@@ -115,9 +121,12 @@ class SliderView(ctx: Context, value: Float, private val onChange: (Float) -> Un
         private set
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(44))
+    override fun setEnabled(enabled: Boolean) { super.setEnabled(enabled); alpha = if (enabled) 1f else 0.38f }
 
-    private val padX get() = dpf(10)
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(widthOf(w), dp(44))
+
+    // 端まで動かしても、つまみ(触っている間は大きくなる)が切れない余白
+    private val padX get() = if (Glass.on) dpf(16) else dpf(12)
 
     override fun onDraw(c: Canvas) {
         val cy = height / 2f
@@ -131,12 +140,30 @@ class SliderView(ctx: Context, value: Float, private val onChange: (Float) -> Un
         c.drawLine(x0, cy, x, cy, p)
         p.style = Paint.Style.FILL
         p.color = thumbColor
-        c.drawCircle(x, cy, dpf(if (dragging) 11 else 10), p)
-        alpha = if (isEnabled) 1f else 0.38f
+        if (dragging && Glass.on) {
+            // Liquid Glass: 触っている間だけ、つまみが 28dp のレンズになる(溝を少し大きく見せる)
+            val r = dpf(14)
+            p.color = 0x24000000
+            c.drawCircle(x, cy + dpf(2), r + dpf(1), p)
+            val dark = GlassMath.luminance(thumbColor) > 0.5f
+            p.color = if (dark) 0xF03A3B3F.toInt() else 0xF0FFFFFF.toInt()
+            c.drawCircle(x, cy, r, p)
+            p.strokeCap = Paint.Cap.BUTT
+            p.strokeWidth = dpf(6)
+            p.color = activeColor
+            c.drawLine(x - r + dpf(1), cy, x, cy, p)
+            p.color = inactiveColor
+            c.drawLine(x, cy, x + r - dpf(1), cy, p)
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = dpf(1)
+            p.color = if (dark) 0xB3FFFFFF.toInt() else 0x33000000
+            c.drawCircle(x, cy, r - dpf(0.5f), p)
+            p.style = Paint.Style.FILL
+        } else c.drawCircle(x, cy, dpf(if (dragging) 11 else 10), p)
     }
 
     private fun at(ex: Float): Float {
-        var v = ((ex - padX) / (width - 2 * padX)).coerceIn(0f, 1f)
+        var v = ((ex - padX) / (width - 2 * padX).coerceAtLeast(1f)).coerceIn(0f, 1f)
         if (steps > 0) v = (v * steps).roundToInt() / steps.toFloat()
         return v
     }
@@ -171,7 +198,7 @@ class ProgressBarView(ctx: Context, progress: Float = -1f, private val heightDp:
     var barColor = Pal.primary
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(heightDp))
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(widthOf(w), dp(heightDp))
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
@@ -184,7 +211,7 @@ class ProgressBarView(ctx: Context, progress: Float = -1f, private val heightDp:
             val t = (SystemClock.uptimeMillis() % 1600) / 1600f
             val a = (t * 1.6f - 0.4f) * w
             c.drawRect(a.coerceAtLeast(0f), 0f, (a + w * 0.4f).coerceAtMost(w), h, p)
-            if (visibility == VISIBLE && windowVisibility == VISIBLE) postInvalidateDelayed(32)
+            if (isShown && windowVisibility == VISIBLE) postInvalidateDelayed(32)
         }
     }
 }

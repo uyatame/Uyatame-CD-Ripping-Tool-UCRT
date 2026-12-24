@@ -27,7 +27,7 @@ object UsbStabilizer {
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private var running = false
+    @Volatile private var running = false
     private var silence: Thread? = null
     private var track: AudioTrack? = null
     private var wake: PowerManager.WakeLock? = null
@@ -75,7 +75,7 @@ object UsbStabilizer {
             if (!running) return
             running = false
             if (track != null) lastPlayedAt = android.os.SystemClock.elapsedRealtime()
-            runCatching { track?.pause(); track?.flush() }
+            runCatching { track?.pause(); track?.flush(); track?.stop() }
             worker = silence
             worker?.interrupt()
             silence = null

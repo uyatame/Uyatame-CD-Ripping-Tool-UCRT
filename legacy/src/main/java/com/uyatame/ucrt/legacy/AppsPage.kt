@@ -21,6 +21,8 @@ import android.widget.TextView
 import com.uyatame.ucrt.R
 import com.uyatame.ucrt.S
 import com.uyatame.ucrt.legacy.compat.Receivers
+import com.uyatame.ucrt.legacy.ui.Glass
+import com.uyatame.ucrt.legacy.ui.GlassStack
 import com.uyatame.ucrt.legacy.ui.Pal
 import com.uyatame.ucrt.legacy.ui.Type
 import com.uyatame.ucrt.legacy.ui.bgd
@@ -47,8 +49,13 @@ class AppsPage(act: LegacyActivity) : Page(act) {
         val key: String = component.flattenToShortString()
     }
 
+    private var insTop = 0
+    private var insBottom = 0
+    /** ガラスのとき: 見出しと検索を一覧に重ねる入れ物 */
+    private val stack = if (Glass.on) GlassStack(act) { t, _ -> insTop = t; applyInsets() } else null
+    /** 見出しと検索(ガラスでなければ、一覧もこの下に並べる) */
     private val root = vbox(act)
-    override val view: View get() = root
+    override val view: View get() = stack ?: root
     override val mask: Int = Bus.SETTINGS
     private val search = EditText(act)
     private val grid = GridView(act)
@@ -78,14 +85,15 @@ class AppsPage(act: LegacyActivity) : Page(act) {
         val head = hbox(act)
         head.setPadding(dp(20), dp(16), dp(12), dp(8))
         head.addView(text(act, S(R.string.apps), Type.TitleLarge, Pal.onSurface), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val settings = text(act, S(R.string.apps_device_settings), Type.LabelLarge, Pal.primary)
+        val settings = text(act, S(R.string.apps_device_settings), Type.LabelLarge, if (Glass.on) Pal.onSurface else Pal.primary)
         settings.setPadding(dp(12), dp(8), dp(12), dp(8))
-        settings.tap { openDeviceSettings() }
+        settings.tap(if (Glass.on) 22f else 12f, if (Glass.on) Glass.pane(radiusDp = 22f) else null) { openDeviceSettings() }
         head.addView(settings, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         root.addView(head, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         search.hint = S(R.string.apps_search)
         search.setSingleLine(true)
+        search.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, com.uyatame.ucrt.legacy.ui.Ui.sp(16f))
         search.setTextColor(Pal.onSurface)
         search.setHintTextColor(Pal.onSurfaceVariant)
         search.setPadding(dp(14), dp(8), dp(14), dp(8))
@@ -108,7 +116,11 @@ class AppsPage(act: LegacyActivity) : Page(act) {
         body.addView(grid, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         empty.gravity = Gravity.CENTER
         body.addView(empty, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        if (stack != null) {
+            Glass.header(root, edge = true)
+            root.isClickable = true
+            stack.set(body, root)
+        } else root.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         search.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
@@ -128,6 +140,9 @@ class AppsPage(act: LegacyActivity) : Page(act) {
         Receivers.register(act, packageReceiver, f)
         load()
     }
+
+    private fun applyInsets() = grid.setPadding(dp(8), dp(8) + insTop, dp(8), dp(24) + insBottom)
+    override fun onBottomInset(px: Int) { insBottom = px; applyInsets() }
 
     private fun load() {
         val my = ++gen
@@ -179,6 +194,11 @@ class AppsPage(act: LegacyActivity) : Page(act) {
                     if (disposed || d == null) return@runOnUiThread
                     icons.put(e.key, d)
                     if (holder.key == e.key) holder.icon.setImageDrawable(d)
+                    // 読んでいる間に、同じアプリがほかのセルへ移っていることがある(読み込みは 1 回だけなので、ここで全部に入れる)
+                    for (i in 0 until grid.childCount) {
+                        val h = grid.getChildAt(i).tag as? Holder ?: continue
+                        if (h !== holder && h.key == e.key) h.icon.setImageDrawable(d)
+                    }
                 }
             }
         }.onFailure { loading.remove(e.key) }

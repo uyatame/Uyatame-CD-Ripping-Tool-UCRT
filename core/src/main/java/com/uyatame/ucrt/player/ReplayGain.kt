@@ -52,7 +52,9 @@ object ReplayGain {
         val g = (if (album) i.albumGain ?: i.trackGain else i.trackGain ?: i.albumGain) ?: return 1f
         val p = if (album) i.albumPeak ?: i.trackPeak else i.trackPeak ?: i.albumPeak
         var lin = 10.0.pow((g + preampDb) / 20.0).toFloat()
-        if (preventClipping && p != null && p > 0f) lin = min(lin, 1f / p)
+        if (lin.isNaN() || lin.isInfinite()) return 1f
+        lin = lin.coerceAtMost(16f) // 壊れた値で耳を痛めないように(+24 dB まで)
+        if (preventClipping && p != null && p > 0f && !p.isInfinite()) lin = min(lin, 1f / p)
         return lin
     }
 
@@ -231,13 +233,14 @@ object ReplayGain {
         fun u32(): Long = le32(b, p).also { p += 4 }
         if (b.size < 8) return RgInfo()
         val vendor = u32()
+        // (壊れた長さで、位置が負にならないように)
+        if (vendor > b.size - p - 4) return RgInfo()
         p += vendor.toInt()
-        if (p + 4 > b.size) return RgInfo()
         val count = u32()
         for (i in 0 until count) {
             if (p + 4 > b.size) break
             val n = u32().toInt()
-            if (n < 0 || p + n > b.size) break
+            if (n < 0 || n > b.size - p) break
             val s = String(b, p, n, Charsets.UTF_8)
             p += n
             val eq = s.indexOf('=')
@@ -277,7 +280,7 @@ object ReplayGain {
     private fun findBox(src: RandomInput, start: Long, end: Long, name: String): Pair<Long, Long>? {
         var pos = start
         while (pos + 8 <= end) {
-            val h = readAt(src, pos, 16.coerceAtMost((end - pos).toInt())) ?: return null
+            val h = readAt(src, pos, minOf(16L, end - pos).toInt()) ?: return null
             var size = be32(h, 0)
             val type = String(h, 4, 4, Charsets.ISO_8859_1)
             var head = 8

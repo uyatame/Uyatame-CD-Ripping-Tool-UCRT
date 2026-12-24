@@ -32,7 +32,10 @@ object Permissions {
         val missing = needed().filter { !Api23Perm.granted(a, it) }
         if (missing.isEmpty()) return
         if (asked && !force) return
-        if (force && asked && missing.none { Api23Perm.rationale(a, it) }) {
+        // (前に求めたことは、アプリを閉じても覚えておく。忘れると、「今後表示しない」のあとで求め直しても何も起きない)
+        val sp = LegacyApp.app.prefs.sp
+        val before = sp.getString("permAsked", "").orEmpty().split(',').filter { it.isNotEmpty() }.toSet()
+        if (force && missing.all { it in before } && missing.none { Api23Perm.rationale(a, it) }) {
             // 「今後表示しない」で断られている: アプリの設定の画面へ
             runCatching {
                 a.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.packageName)))
@@ -40,6 +43,7 @@ object Permissions {
             return
         }
         asked = true
+        sp.edit().putString("permAsked", (before + missing).joinToString(",")).apply()
         Api23Perm.request(a, missing.toTypedArray())
     }
 }

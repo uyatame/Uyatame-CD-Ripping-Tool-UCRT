@@ -4,6 +4,7 @@ import android.app.Notification
 import android.app.PendingIntent
 
 /** Android 4.1 から(通知のボタンと build) */
+@android.annotation.TargetApi(16) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 object Api16 {
     @Suppress("DEPRECATION")
     fun action(b: Notification.Builder, title: CharSequence, pi: PendingIntent, icon: Int = 0) { b.addAction(icon, title, pi) }

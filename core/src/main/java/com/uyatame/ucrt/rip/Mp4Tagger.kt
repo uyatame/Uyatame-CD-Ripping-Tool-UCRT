@@ -75,21 +75,32 @@ object Mp4Tagger {
         return box(type, box("data", be32(0), be32(0), p))
     }
 
-    private fun patch(b: ByteArray, start: Int, end: Int, delta: Long) {
+    /** 音声の位置の表(stco・co64)のうち、from 以降(moov より後ろ)を指すものだけを delta ずらす */
+    private fun patch(b: ByteArray, start: Int, end: Int, from: Long, delta: Long) {
         for (x in boxes(b, start, end)) {
             when (x.type) {
                 // エントリの数は、ボックスの大きさで抑える(壊れた moov で、後ろのボックスを書き換えたり範囲外を読んだりしないように)
                 "stco" -> {
                     if (x.size < 16) continue
                     val n = minOf(u32(b, x.off + 12), ((x.size - 16) / 4).toLong()).toInt()
-                    for (i in 0 until n) { val o = x.off + 16 + i * 4; put32(b, o, u32(b, o) + delta) }
+                    for (i in 0 until n) {
+                        val o = x.off + 16 + i * 4
+                        val v = u32(b, o)
+                        if (v < from) continue
+                        if (v + delta > 0xFFFFFFFFL) throw java.io.IOException("MP4: file too large")
+                        put32(b, o, v + delta)
+                    }
                 }
                 "co64" -> {
                     if (x.size < 16) continue
                     val n = minOf(u32(b, x.off + 12), ((x.size - 16) / 8).toLong()).toInt()
-                    for (i in 0 until n) { val o = x.off + 16 + i * 8; put64(b, o, u64(b, o) + delta) }
+                    for (i in 0 until n) {
+                        val o = x.off + 16 + i * 8
+                        val v = u64(b, o)
+                        if (v >= from) put64(b, o, v + delta)
+                    }
                 }
-                in containers -> patch(b, x.off + 8, x.off + x.size, delta)
+                in containers -> patch(b, x.off + 8, x.off + x.size, from, delta)
             }
         }
     }
@@ -110,13 +121,50 @@ object Mp4Tagger {
         return ""
     }
 
+    /** moov の位置と大きさ。無ければ書き込めない(黙って何もしないと、保存できたように見えてしまう) */
+    private fun findMoov(r: java.io.RandomAccessFile): Pair<Long, Long> {
+        val end = r.length()
+        val h = ByteArray(16)
+        var p = 0L
+        while (p + 8 <= end) {
+            r.seek(p)
+            r.readFully(h, 0, 8)
+            var size = u32(h, 0)
+            if (size == 1L) {
+                if (p + 16 > end) break
+                r.readFully(h, 8, 8)
+                size = u64(h, 8)
+                if (size < 16) break
+            } else if (size == 0L) size = end - p
+            if (size < 8 || size > end - p) break
+            if (String(h, 4, 4, Charsets.ISO_8859_1) == "moov") return p to size
+            p += size
+        }
+        throw java.io.IOException("MP4: no moov box")
+    }
+
+    private fun copy(r: java.io.RandomAccessFile, from: Long, to: Long, o: java.io.OutputStream) {
+        val buf = ByteArray(1 shl 16)
+        var left = to - from
+        r.seek(from)
+        while (left > 0) {
+            val n = r.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
+            if (n <= 0) throw java.io.IOException("MP4: read failed")
+            o.write(buf, 0, n)
+            left -= n
+        }
+    }
+
     /** extra: 詳しい情報(null の項目は書き換えない) */
     fun tag(file: File, t: Mp4Tags, cover: Cover?, extra: com.uyatame.ucrt.tags.TagExtra? = null) {
-        val b = file.readBytes()
-        val top = boxes(b, 0, b.size)
-        // moov が無ければ書き込めない(黙って何もしないと、保存できたように見えてしまう)
-        val moov = top.firstOrNull { it.type == "moov" } ?: throw java.io.IOException("MP4: no moov box")
-        val mdat = top.firstOrNull { it.type == "mdat" }
+        // 音声(mdat)は読み込まない(長い曲でもメモリが足りるように)。読むのは moov だけ
+        val (moovOff, moovSize) = java.io.RandomAccessFile(file, "r").use { findMoov(it) }
+        if (moovSize > 256L * 1024 * 1024) throw java.io.IOException("MP4: moov too large")
+        val raw = ByteArray(moovSize.toInt())
+        java.io.RandomAccessFile(file, "r").use { it.seek(moovOff); it.readFully(raw) }
+        // 大きさが 64 bit で書かれた moov は、中身の始まりが 8 バイト後ろ。普通の見出しにそろえる
+        val b = if (u32(raw, 0) == 1L) raw.copyOfRange(8, raw.size).also { System.arraycopy(raw, 0, it, 0, 8) } else raw
+        val moov = Box("moov", 0, b.size)
 
         val items = ArrayList<ByteArray>()
         if (t.title.isNotEmpty()) items.add(text("\u00A9nam", t.title))
@@ -132,6 +180,8 @@ object Mp4Tagger {
         extra?.comment?.takeIf { it.isNotBlank() }?.let { items.add(text("\u00A9cmt", it.trim())) }
         extra?.lyrics?.takeIf { it.isNotBlank() }?.let { items.add(text("\u00A9lyr", it.trim())) }
         extra?.lyricist?.takeIf { it.isNotBlank() }?.let { items.add(freeform("LYRICIST", it.trim())) }
+        extra?.isrc?.takeIf { it.isNotBlank() }?.let { items.add(freeform("ISRC", it.trim())) }
+        extra?.barcode?.takeIf { it.isNotBlank() }?.let { items.add(freeform("BARCODE", it.trim())) }
         if (cover != null) {
             items.add(box("covr", box("data", be32(if (cover.mime == "image/png") 14 else 13), be32(0), cover.data)))
         }
@@ -152,12 +202,19 @@ object Mp4Tagger {
             for (c in boxes(b, u.off + 8, u.off + u.size)) {
                 if (c.type != "meta") { keepUdta.add(b.copyOfRange(c.off, c.off + c.size)); continue }
                 // ISO 形式の meta は中身の前にバージョンとフラグ(4 バイト)がある。QuickTime 形式には無い
-                val iso = c.size >= 12 && b[c.off + 8].toInt() == 0 && b[c.off + 9].toInt() == 0 && b[c.off + 10].toInt() == 0 && b[c.off + 11].toInt() == 0
+                fun named(o: Int) = o + 4 <= c.off + c.size && String(b, o, 4, Charsets.ISO_8859_1) == "hdlr"
+                val iso = when {
+                    named(c.off + 16) -> true
+                    named(c.off + 12) -> false
+                    else -> c.size >= 12 && u32(b, c.off + 8) == 0L
+                }
                 val inner = c.off + 8 + if (iso) 4 else 0
                 boxes(b, inner, c.off + c.size).firstOrNull { it.type == "ilst" }?.let { il ->
                     for (item in boxes(b, il.off + 8, il.off + il.size)) {
                         if (item.type in written) continue
                         if (item.type == "----" && extra?.lyricist != null && freeformName(b, item) == "LYRICIST") continue
+                        if (item.type == "----" && extra?.isrc != null && freeformName(b, item) == "ISRC") continue
+                        if (item.type == "----" && extra?.barcode != null && freeformName(b, item) == "BARCODE") continue
                         items.add(b.copyOfRange(item.off, item.off + item.size))
                     }
                 }
@@ -172,19 +229,22 @@ object Mp4Tagger {
         }
         body.write(udta)
         val newMoov = box("moov", body.toByteArray())
-        val delta = newMoov.size - moov.size
-        if (mdat != null && mdat.off > moov.off && delta != 0) patch(newMoov, 8, newMoov.size, delta.toLong())
+        val delta = newMoov.size - moovSize
+        if (delta != 0L) patch(newMoov, 8, newMoov.size, moovOff + moovSize, delta)
 
         // 元のファイルは直接書き換えない(書き込み中にディスクが一杯になったり、アプリが止まったりしても、
         // タグを付ける前の音声ファイルごと失わないように)。一時ファイルに書き終えてから入れ替える
         val tmp = File(file.parentFile, file.name + ".tmp")
         try {
-            tmp.outputStream().buffered().use { o ->
-                for (x in top) {
-                    if (x === moov) o.write(newMoov) else o.write(b, x.off, x.size)
+            // moov のほかは、ファイルの終わりの半端な部分も含めて、そのまま写す
+            java.io.RandomAccessFile(file, "r").use { r ->
+                tmp.outputStream().buffered(1 shl 16).use { o ->
+                    copy(r, 0, moovOff, o)
+                    o.write(newMoov)
+                    copy(r, moovOff + moovSize, r.length(), o)
                 }
             }
-            if (tmp.length() <= 0L) throw java.io.IOException("MP4: empty output")
+            if (tmp.length() != file.length() + delta) throw java.io.IOException("MP4: empty output")
             if (!tmp.renameTo(file)) {
                 // 名前を変えて置き換えられないとき: 元のファイルを退避してから差し替え、だめなら元に戻す
                 val bak = File(file.parentFile, file.name + ".bak")

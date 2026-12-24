@@ -125,7 +125,7 @@ class Dsre(private val rate: Int, private val channels: Int, p: DsreParams, cutH
 
     init {
         val nyq = rate / 2.0
-        val cut = cutHz.coerceIn(4000.0, nyq * 0.95)
+        val cut = cutHz.coerceIn(minOf(4000.0, nyq * 0.95), nyq * 0.95) // (8 kHz などの低い周波数でも範囲が逆にならないように)
         // いちばん高い倍音 h × 帯域の上の端 が、ナイキスト周波数の 0.95 倍を超えないようにする
         val maxH = floor(nyq * 0.95 / (cut * 0.5)).toInt()
         order = minOf(p.harmonics + 1, maxH).coerceAtLeast(1)

@@ -87,26 +87,33 @@ class Converter internal constructor(
 
     fun probe(uri: Uri, name: String): SourceInfo {
         if (com.uyatame.ucrt.player.dsd.DsdFile.isDsd(name)) {
-            val f = com.uyatame.ucrt.player.dsd.RandomFile.open(ctx!!, uri) ?: throw IOException("cannot open")
-            f.use {
-                val i = com.uyatame.ucrt.player.dsd.DsdFile.parse(it)
-                return SourceInfo(0, 1, i.channels, true, i.rate, i.bytesPerChannel * 8)
-            }
+            return probeDsd(uri)
         }
         opener(uri, name).use { o ->
             val d = o.decoder
+            // (拡張子が無い・違う DSD)
+            if (d is com.uyatame.ucrt.player.dsd.DsdPcmDecoder) return probeDsd(uri)
             return SourceInfo(d.sampleRate, d.bitsPerSample, d.channels, false, 0, d.totalSamples)
         }
     }
 
-    private fun srcGain(name: String) = if (com.uyatame.ucrt.player.dsd.DsdFile.isDsd(name)) 2f else 1f
+    private fun probeDsd(uri: Uri): SourceInfo {
+        val f = com.uyatame.ucrt.player.dsd.RandomFile.open(ctx!!, uri) ?: throw IOException("cannot open")
+        f.use {
+            val i = com.uyatame.ucrt.player.dsd.DsdFile.parse(it)
+            return SourceInfo(0, 1, i.channels, true, i.rate, i.bytesPerChannel * 8)
+        }
+    }
+
+    private fun srcGain(name: String, d: com.uyatame.ucrt.player.PcmDecoder) =
+        if (d is com.uyatame.ucrt.player.dsd.DsdPcmDecoder || com.uyatame.ucrt.player.dsd.DsdFile.isDsd(name)) 2f else 1f
 
     /** 一度読んで調べる */
     private fun analyze(uri: Uri?, name: String, spec: ConvertSpec, total: Long, prog: ConvertProgress, cancel: () -> Boolean): Analysis {
         opener(uri, name).use { o ->
             val d = o.decoder
             val ch = d.channels
-            val scale = srcGain(name) / (1L shl (d.bitsPerSample - 1)).toFloat()
+            val scale = srcGain(name, d) / (1L shl (d.bitsPerSample - 1)).toFloat()
             val thr = 10.0.pow(spec.trimDb / 20.0).toFloat()
             var peak = 0f
             var first = -1L
@@ -192,7 +199,7 @@ class Converter internal constructor(
         val thr = floor + 15
         var top = n - 1 - half
         while (top > 0 && sm[top] < thr) top--
-        return ((top + 1) * hz).coerceIn(4000.0, nyq * 0.98)
+        return ((top + 1) * hz).coerceIn(minOf(4000.0, nyq * 0.98), nyq * 0.98)
     }
 
     private fun fft(re: DoubleArray, im: DoubleArray) {
@@ -273,7 +280,8 @@ class Converter internal constructor(
             "convert: $name ${srcRate}Hz ${ch}ch -> " + (if (dsdOut) "${spec.format} ${spec.dsdRate}Hz" else "${spec.format} ${rate}Hz ${spec.bits}bit") +
                 (if (dsre != null) " dsre order ${dsre.order}" else if (pure != null) " dsre pure" else "") + (if (spec.mode == 2) " (hybrid)" else "") +
                 (if (normGain != 1f) " gain ${"%.2f".format(20 * log10(normGain.toDouble()))}dB" else "") +
-                (if (keepFrom > 0 || keepTo < total) " keep $keepFrom..$keepTo" else ""),
+                (if (keepFrom > 0 || keepTo < total) " keep $keepFrom..$keepTo" else "") +
+                (if (srcRate != rate) " resampler ${res.label}" else ""),
         )
 
         val pcmW: PcmWriter? = if (dsdOut) null else when (spec.format) {
@@ -336,7 +344,7 @@ class Converter internal constructor(
         try {
             opener(uri, name).use { o ->
                 val d: PcmDecoder = o.decoder
-                val scale = srcGain(name) / (1L shl (d.bitsPerSample - 1)).toFloat()
+                val scale = srcGain(name, d) / (1L shl (d.bitsPerSample - 1)).toFloat()
                 var inBuf = FloatArray(0)
                 var outBuf = FloatArray(0)
                 var pos = 0L
@@ -419,6 +427,7 @@ class Converter internal constructor(
             prog.update(1f, false)
         } finally {
             pool?.shutdownNow()
+            res.close()
         }
         if (processed == 0L) throw IOException("no audio")
     }

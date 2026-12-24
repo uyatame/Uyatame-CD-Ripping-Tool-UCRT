@@ -28,7 +28,9 @@ class SoundDsp(private val ctx: Context) : LegacyPlayer.Dsp {
     private var rate = 0
     private var ch = 0
     @Volatile private var rgGain = 1f
-    @Volatile private var rgFor: String? = null
+    /** 鳴らしている曲(ReplayGain の設定を変えたときに、値を求め直すため) */
+    @Volatile private var playing: QItem? = null
+    private var rgSig = ""
 
     /** 設定を反映する(どのスレッドからでも) */
     fun apply(p: Prefs) {
@@ -36,10 +38,15 @@ class SoundDsp(private val ctx: Context) : LegacyPlayer.Dsp {
             (if (p.eqBands.isNotEmpty()) ParamEq.decode(p.eqBands) else ParamEq.fromGains(EqBands.decode(p.sp.getString("eqGains", "") ?: "")))
         setEq(p.eqActive, list, p.eqPreamp, p.eqAutoPreamp)
         val rgMode = p.rgEffective
-        if (ReplayGain.mode != rgMode) rgFor = null
         ReplayGain.mode = rgMode
         ReplayGain.preampDb = p.rgPreamp.toFloat()
         ReplayGain.preventClipping = p.rgNoClip
+        // 再生中の曲にも、すぐに反映する(曲のタグを読むので、別のスレッドで)
+        val sig = "$rgMode/${p.rgPreamp}/${p.rgNoClip}"
+        if (sig != rgSig) {
+            rgSig = sig
+            playing?.let { t -> Thread({ val g = gainOf(t); if (playing === t) rgGain = g }, "ucrt-rg").start() }
+        }
         appGain = if (p.sp.getBoolean("fineVolume", false)) appGainOf(p.sp.getInt("appVolumeStep", 200)) else 1f
     }
 
@@ -65,15 +72,13 @@ class SoundDsp(private val ctx: Context) : LegacyPlayer.Dsp {
             eqVersion = -1
         }
         // ReplayGain の値(曲に書かれたもの、無ければ解析したもの)
-        if (ReplayGain.mode != 0) {
-            val u = android.net.Uri.parse(item.uri)
-            val info = ReplayGain.read(ctx, u) ?: RgStore.get(item.uri)
-            rgGain = ReplayGain.linear(info)
-            rgFor = item.uri
-        } else {
-            rgGain = 1f
-            rgFor = null
-        }
+        playing = item
+        rgGain = gainOf(item)
+    }
+
+    private fun gainOf(item: QItem): Float {
+        if (ReplayGain.mode == 0) return 1f
+        return ReplayGain.linear(ReplayGain.read(ctx, android.net.Uri.parse(item.uri)) ?: RgStore.get(item.uri))
     }
 
     override fun process(buf: FloatArray, frames: Int, channels: Int) {

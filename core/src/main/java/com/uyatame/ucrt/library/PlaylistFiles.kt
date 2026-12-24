@@ -70,13 +70,22 @@ object PlaylistFiles {
         })
     }
 
-    private fun xml(s: String) = s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    private fun xml(s: String) = NUM_REF.replace(s) { m ->
+        // 番号で書いた文字(&#39; や &#x27;)
+        val v = m.groupValues[1]
+        val c = if (v.startsWith("x", true)) v.substring(1).toIntOrNull(16) else v.toIntOrNull()
+        if (c == null || !Character.isValidCodePoint(c) || c < 0x20) m.value else String(Character.toChars(c))
+    }.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+
+    private val NUM_REF = Regex("&#([xX][0-9a-fA-F]{1,6}|[0-9]{1,7});")
 
     private fun tag(block: String, name: String): String? =
-        Regex("<$name>(.*?)</$name>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(block)?.groupValues?.get(1)?.let { xml(it.trim()) }
+        Regex("<$name>(.*?)</$name>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(block)?.groupValues?.get(1)?.let { xml(it.trim()) }?.ifEmpty { null }
 
     private fun xspf(t: String): Parsed {
-        val name = Regex("<playlist[^>]*>.*?<title>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(t)
+        // (曲の一覧より前の題名だけ。題名の無いリストで、1 曲目の曲名を取らないように)
+        val headEnd = t.indexOf("<trackList", ignoreCase = true).let { if (it < 0) t.length else it }
+        val name = Regex("<playlist[^>]*>.*?<title>(.*?)</title>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).find(t.substring(0, headEnd))
             ?.groupValues?.get(1)?.let { xml(it.trim()) }
         val out = Regex("<track>(.*?)</track>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)).findAll(t).mapNotNull { m ->
             val b = m.groupValues[1]
@@ -101,7 +110,11 @@ object PlaylistFiles {
         return (parts.lastOrNull() ?: "").lowercase() to (parts.getOrNull(parts.size - 2) ?: "").lowercase()
     }
 
-    private fun norm(s: String?) = s.orEmpty().lowercase().filter { it.isLetterOrDigit() }
+    /** 比べるための形(文字と数字だけ)。記号だけの曲名(「!!!」など)は、そのまま比べる */
+    private fun norm(s: String?): String {
+        val t = s.orEmpty().trim().lowercase()
+        return t.filter { it.isLetterOrDigit() }.ifEmpty { t }
+    }
 
     /**
      * 曲に結び付ける。見つかった曲の uri の並び(見つからなかったものは除く)と、見つからなかった数を返す
@@ -112,7 +125,7 @@ object PlaylistFiles {
         for (t in tracks) {
             val (n, _) = nameParts(t.uri)
             if (n.isNotEmpty()) byName.getOrPut(n) { ArrayList() }.add(t)
-            byTitle.getOrPut(norm(t.title)) { ArrayList() }.add(t)
+            norm(t.title).let { k -> if (k.isNotEmpty()) byTitle.getOrPut(k) { ArrayList() }.add(t) }
         }
         val out = ArrayList<String>()
         var miss = 0
@@ -135,10 +148,12 @@ object PlaylistFiles {
 
     /** M3U8 にして書き出す(場所は、分かればファイルの絶対パス、分からなければ曲の uri) */
     fun toM3u8(name: String, tracks: List<LibTrack>, pathOf: (String) -> String?): String = buildString {
+        // (改行が入っていると、行の並びが崩れて読み込めなくなる)
+        fun line(s: String) = s.replace(Regex("[\\r\\n]+"), " ")
         append("#EXTM3U\n")
-        append("#PLAYLIST:").append(name).append('\n')
+        append("#PLAYLIST:").append(line(name)).append('\n')
         for (t in tracks) {
-            append("#EXTINF:").append(t.durationMs / 1000).append(',').append(t.artist).append(" - ").append(t.title).append('\n')
+            append("#EXTINF:").append(t.durationMs / 1000).append(',').append(line(t.artist)).append(" - ").append(line(t.title)).append('\n')
             append(pathOf(t.uri) ?: t.uri).append('\n')
         }
     }

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 
 /** 同じネットワークの Cast 機器を探す(mDNS。Android 4.1 から。本家の CastManager の探す部分) */
+@android.annotation.TargetApi(16) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 internal object Api16CastNsd {
     private val main = Handler(Looper.getMainLooper())
     private var nsd: NsdManager? = null
@@ -23,7 +24,10 @@ internal object Api16CastNsd {
         val l = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String?) {}
             override fun onDiscoveryStopped(serviceType: String?) {}
-            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) { com.uyatame.ucrt.legacy.AppLog.log("cast: discovery failed ($errorCode)") }
+            override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
+                com.uyatame.ucrt.legacy.AppLog.log("cast: discovery failed ($errorCode)")
+                main.post { if (listener === this) listener = null } // 次に開いたとき、探し直せるように
+            }
             override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
             override fun onServiceFound(info: NsdServiceInfo) { main.post { resolveQueue.addLast(info); resolveNext() } }
             override fun onServiceLost(info: NsdServiceInfo) {
@@ -70,6 +74,7 @@ internal object Api16CastNsd {
 }
 
 /** NsdServiceInfo の属性(Android 5.0 から) */
+@android.annotation.TargetApi(21) // 呼ぶ側で Android の版を確かめてから使う(lint に知らせる印)
 internal object Api21Attrs {
     fun of(si: NsdServiceInfo): Map<String, ByteArray> = runCatching { si.attributes }.getOrNull() ?: emptyMap()
 }

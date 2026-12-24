@@ -42,7 +42,16 @@ class WebDavFs(private val src: NetSource) : NetFs {
             if (resp.code == 404) return null
             if (resp.code == 401) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_auth_failed))
             if (resp.code != 207 && !resp.isSuccessful) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_webdav_error, resp.code.toString()))
-            return parseMultistatus(resp.body?.string() ?: "", base)
+            val b = resp.body ?: return parseMultistatus("", base)
+            // (全体を文字列にせず、読みながら解く。壊れたサーバーの終わらない答えは途中でやめる)
+            val limited = object : java.io.FilterReader(b.charStream()) {
+                var total = 0L
+                override fun read(buf: CharArray, off: Int, len: Int): Int = super.read(buf, off, len).also {
+                    if (it > 0) total += it
+                    if (total > MAX_LIST) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_webdav_error, "too large"))
+                }
+            }
+            return parseMultistatus(limited, base)
         }
     }
 
@@ -62,29 +71,53 @@ class WebDavFs(private val src: NetSource) : NetFs {
         val size = stat(p)?.size ?: throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_not_found))
         val raw = object : NetFile {
             override val size: Long = size
+            @Synchronized
             override fun read(pos: Long, buf: ByteArray, off: Int, len: Int): Int {
                 if (pos >= size) return -1
+                whole?.let { w ->
+                    if (wholeAt == pos) return fill(w.body?.byteStream() ?: return -1, buf, off, len).also { if (it > 0) wholeAt += it else dropWhole() }
+                    dropWhole()
+                }
                 val end = minOf(size - 1, pos + len - 1)
                 val r = req(p).get().header("Range", "bytes=$pos-$end").build()
-                client.newCall(r).execute().use { resp ->
+                val resp = client.newCall(r).execute()
+                var keep = false
+                try {
                     if (resp.code == 416) return -1
                     if (!resp.isSuccessful) throw IOException(com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.net_read_error, resp.code.toString()))
                     val ins = resp.body?.byteStream() ?: return -1
                     // Range に対応しないサーバーは 200 で全体を返す。先頭を読み飛ばす
                     if (resp.code == 200 && pos > 0) {
                         var skip = pos
-                        while (skip > 0) { val s = ins.skip(skip); if (s <= 0) return -1; skip -= s }
+                        while (skip > 0) {
+                            val s = ins.skip(skip)
+                            // (skip は、まだ続きがあっても 0 を返すことがある)
+                            if (s > 0) skip -= s else if (ins.read() < 0) return -1 else skip--
+                        }
                     }
-                    var total = 0
-                    while (total < len) {
-                        val n = ins.read(buf, off + total, len - total)
-                        if (n < 0) break
-                        total += n
-                    }
-                    return if (total == 0) -1 else total
-                }
+                    val n = fill(ins, buf, off, len)
+                    if (resp.code == 200 && n > 0) { keep = true; whole = resp; wholeAt = pos + n }
+                    return n
+                } finally { if (!keep) resp.close() }
             }
-            override fun close() {}
+            /** Range に対応しないサーバーからの、全体の答え(続きを読むたびに、先頭から取り直さないように、開いたまま使う) */
+            private var whole: okhttp3.Response? = null
+            private var wholeAt = 0L
+
+            private fun dropWhole() { runCatching { whole?.close() }; whole = null }
+
+            private fun fill(ins: java.io.InputStream, buf: ByteArray, off: Int, len: Int): Int {
+                var total = 0
+                while (total < len) {
+                    val n = try { ins.read(buf, off + total, len - total) } catch (e: IOException) { dropWhole(); throw e }
+                    if (n < 0) break
+                    total += n
+                }
+                return if (total == 0) -1 else total
+            }
+
+            @Synchronized
+            override fun close() = dropWhole()
         }
         return ReadAheadFile(raw)
     }
@@ -95,13 +128,17 @@ class WebDavFs(private val src: NetSource) : NetFs {
     }
 
     companion object {
+        /** 一覧の答えの大きさの上限 */
+        private const val MAX_LIST = 64L * 1024 * 1024
         private const val PROPFIND_BODY = "<?xml version=\"1.0\" encoding=\"utf-8\"?><d:propfind xmlns:d=\"DAV:\"><d:prop><d:resourcetype/><d:getcontentlength/><d:getlastmodified/></d:prop></d:propfind>"
 
         /** PROPFIND の応答(multistatus)を読む。href(サーバー上の絶対パス)から base を除いたものを path にする */
-        fun parseMultistatus(xml: String, base: String): List<NetEntry> {
+        fun parseMultistatus(xml: String, base: String): List<NetEntry> = parseMultistatus(java.io.StringReader(xml), base)
+
+        private fun parseMultistatus(xml: java.io.Reader, base: String): List<NetEntry> {
             val out = ArrayList<NetEntry>()
             val p = android.util.Xml.newPullParser()
-            p.setInput(java.io.StringReader(xml))
+            p.setInput(xml)
             var href = ""; var isDir = false; var len = 0L; var mod = 0L
             var inResp = false
             var ev = p.eventType

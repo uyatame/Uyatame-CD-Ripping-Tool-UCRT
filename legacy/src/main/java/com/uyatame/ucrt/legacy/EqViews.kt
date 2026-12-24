@@ -52,6 +52,9 @@ class GraphicEqView(ctx: Context, var gains: FloatArray, private val onSelect: (
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val path = Path()
     private val n = EqBands.FREQS.size
+    private val box = RectF()
+    private var curveFor: FloatArray? = null
+    private var curveOf = DoubleArray(0)
 
     override fun onMeasure(w: Int, h: Int) = setMeasuredDimension(MeasureSpec.getSize(w), dp(230))
 
@@ -60,13 +63,15 @@ class GraphicEqView(ctx: Context, var gains: FloatArray, private val onSelect: (
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
         val colW = w / n
         val a = if (on) 1f else 0.4f
         p.style = Paint.Style.FILL
         p.color = Pal.containerHighest
         c.drawRoundRect(RectF(0f, 0f, w, h), dpf(12), dpf(12), p)
         p.color = Pal.alpha(Pal.primary, 0.10f * a)
-        c.drawRect(sel * colW, 0f, (sel + 1) * colW, h, p)
+        box.set(sel * colW, 0f, (sel + 1) * colW, h)
+        c.drawRoundRect(box, dpf(12), dpf(12), p) // (両端の列でも、角の丸い面からはみ出さない)
         val dash = colW * 0.62f
         for (i in 0 until n) {
             val cx = (i + 0.5f) * colW
@@ -80,13 +85,14 @@ class GraphicEqView(ctx: Context, var gains: FloatArray, private val onSelect: (
             p.color = Pal.alpha(Pal.primary, 0.22f * a)
             c.drawRect(cx - dash / 2, minOf(y, y0), cx + dash / 2, maxOf(y, y0), p)
             p.color = Pal.alpha(Pal.primary, a)
-            c.drawRoundRect(RectF(cx - dash / 2 - dpf(2), y - dpf(3), cx + dash / 2 + dpf(2), y + dpf(3)), dpf(3), dpf(3), p)
+            box.set(cx - dash / 2 - dpf(2), y - dpf(3), cx + dash / 2 + dpf(2), y + dpf(3))
+            c.drawRoundRect(box, dpf(3), dpf(3), p)
         }
         // 周波数特性の曲線(列の中心が各帯域の周波数。1 オクターブずつ)
-        val bands = ParamEq.fromGains(gains)
         val steps = 120
         val f0 = EqBands.FREQS.first().toDouble()
-        val curve = ParamEq.responseCurve(bands, DoubleArray(steps + 1) { k -> (f0 * Math.pow(2.0, (k.toFloat() / steps * w / colW - 0.5f).toDouble())).coerceIn(10.0, 22000.0) })
+        // (利得が変わったときだけ計算し直す。利得は変えるたびに新しい配列になる)
+        val curve = if (curveFor === gains) curveOf else ParamEq.responseCurve(ParamEq.fromGains(gains), DoubleArray(steps + 1) { k -> (f0 * Math.pow(2.0, (k.toFloat() / steps * w / colW - 0.5f).toDouble())).coerceIn(10.0, 22000.0) }).also { curveOf = it; curveFor = gains }
         path.reset()
         for (k in 0..steps) {
             val x = k.toFloat() / steps * w
@@ -105,7 +111,7 @@ class GraphicEqView(ctx: Context, var gains: FloatArray, private val onSelect: (
     private var col = 0
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!on) return false
+        if (!on || width <= 0) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
@@ -153,12 +159,18 @@ class EqCurveView(
 
     private val pad get() = dpf(18)
     private fun xOf(f: Float) = freqToPos(f) * width
+    /** 点の横の位置(両端でも半分に切れないよう、枠の中に収める) */
+    private fun dotX(b: EqBand): Float { val r = dpf(11); return xOf(b.freq).coerceIn(r, (width - r).coerceAtLeast(r)) }
+    private fun dotY(b: EqBand): Float { val r = dpf(11); return handleY(b).coerceIn(r, (height - r).coerceAtLeast(r)) }
+    private var curveFor: List<EqBand>? = null
+    private var curveOf = DoubleArray(0)
     private fun yOf(db: Float) = height / 2f - db / maxDb * (height / 2f - pad)
     private fun dbAt(y: Float) = (height / 2f - y) / (height / 2f - pad) * maxDb
     private fun handleY(b: EqBand) = yOf(if (b.type.hasGain) b.gain else ParamEq.responseDb(listOf(b), b.freq.toDouble()).toFloat())
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
         val a = if (on) 1f else 0.4f
         p.style = Paint.Style.FILL
         p.color = Pal.surfaceVariant
@@ -171,7 +183,7 @@ class EqCurveView(
             c.drawLine(x, 0f, x, h, p)
             if (f != 200f && f != 2000f) {
                 p.color = Pal.onSurfaceVariant
-                c.drawText(if (f >= 1000f) "${(f / 1000).toInt()}k" else "${f.toInt()}", x + 3, h - dpf(4), p)
+                c.drawText(if (f >= 1000f) "${(f / 1000).toInt()}k" else "${f.toInt()}", x + dpf(2), h - dpf(4), p)
             }
         }
         for (db in listOf(-12f, -6f, 0f, 6f, 12f)) {
@@ -180,11 +192,11 @@ class EqCurveView(
             p.strokeWidth = if (db == 0f) 2f else 1f
             c.drawLine(0f, y, w, y, p)
             p.color = Pal.onSurfaceVariant
-            c.drawText((if (db > 0) "+" else "") + db.toInt(), 4f, y - dpf(3), p)
+            c.drawText((if (db > 0) "+" else "") + db.toInt(), dpf(4), y - dpf(3), p)
         }
         val list = bands.toList()
         val n = 160
-        val curve = ParamEq.responseCurve(list, DoubleArray(n + 1) { posToFreq(it.toFloat() / n).toDouble() })
+        val curve = if (curveFor == list) curveOf else ParamEq.responseCurve(list, DoubleArray(n + 1) { posToFreq(it.toFloat() / n).toDouble() }).also { curveOf = it; curveFor = list }
         path.reset(); fill.reset()
         for (i in 0..n) {
             val x = i.toFloat() / n * w
@@ -203,8 +215,8 @@ class EqCurveView(
         p.textSize = dpf(11)
         p.textAlign = Paint.Align.CENTER
         list.forEachIndexed { i, b ->
-            val cx = xOf(b.freq)
-            val cy = handleY(b).coerceIn(r, h - r)
+            val cx = dotX(b)
+            val cy = dotY(b)
             if (i == sel) {
                 p.style = Paint.Style.FILL; p.color = Pal.alpha(Pal.primary, a)
                 c.drawCircle(cx, cy, r, p)
@@ -228,14 +240,14 @@ class EqCurveView(
     private var lastY = 0f
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!on) return false
+        if (!on || width <= 0) return false
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 parent?.requestDisallowInterceptTouchEvent(true)
                 hit = -1; moved = false
                 var best = Float.MAX_VALUE
                 bands.forEachIndexed { i, b ->
-                    val d = hypot(xOf(b.freq) - e.x, handleY(b) - e.y)
+                    val d = hypot(dotX(b) - e.x, dotY(b) - e.y)
                     if (d < dpf(28) && d < best) { best = d; hit = i }
                 }
                 if (hit >= 0) { sel = hit; onSelect(hit) }
@@ -276,6 +288,7 @@ class CurveThumbView(ctx: Context, private val bands: List<EqBand>) : View(ctx) 
 
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val h = height.toFloat()
+        if (w <= 0f || h <= 0f) return
         p.style = Paint.Style.FILL
         p.color = Pal.containerHighest
         c.drawRoundRect(RectF(0f, 0f, w, h), dpf(8), dpf(8), p)

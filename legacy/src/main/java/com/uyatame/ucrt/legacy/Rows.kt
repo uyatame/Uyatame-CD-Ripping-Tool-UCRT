@@ -137,8 +137,8 @@ class TrackRowItem(
         h.badge.text = b
         h.badge.visibility = if (b.isEmpty()) View.GONE else View.VISIBLE
         val hi = Quality.classOf(t) == QualityClass.HiRes
-        h.badge.setTextColor(if (hi) Pal.HIRES_INK else Pal.onSurfaceVariant)
-        h.badge.bgd(if (hi) rounded(Pal.HIRES_GOLD, 4f) else rounded(0, 4f, Pal.alpha(Pal.onSurfaceVariant, 0.6f), 0.8f))
+        h.badge.setTextColor(if (hi) Pal.gold else Pal.onSurfaceVariant)
+        h.badge.bgd(if (hi) rounded(0, 3f, Pal.gold, 1.2f) else rounded(0, 3f, Pal.alpha(Pal.onSurfaceVariant, 0.6f), 0.8f))
         h.sub.text = sub ?: t.artist
         h.trail.text = trailing ?: fmtMs(t.durationMs)
         h.more.setOnClickListener { Actions.trackMenu(act, t, playlist) }
@@ -186,7 +186,9 @@ class TilesRow(
             val box = FrameLayout(ctx)
             val art = ArtView(ctx, 12f)
             box.add(art, w = MATCH, h = WRAP)
-            val bd = badge(ctx, "", true)
+            // (ジャケットの上でも読めるよう、暗い札に載せる)
+            val bd = badge(ctx, "", true, onDark = true)
+            bd.bgd(rounded(0xB3000000.toInt(), 3f, Pal.ON_MEDIA_GOLD, 1.2f))
             box.add(bd, w = WRAP, h = WRAP, l = 6, t = 6, gravity = Gravity.TOP or Gravity.START)
             val play = icon(ctx, Icons.PlayArrow, Pal.onPrimary, 22)
             play.bgd(pressBg(circle(Pal.primary), 19f, Pal.alpha(Pal.onPrimary, 0.2f), oval = true))
@@ -253,8 +255,8 @@ class AlbumRowItem(private val act: LegacyActivity, val a: LibAlbum, private val
         val hi = Quality.classOf(a) == QualityClass.HiRes
         bd.text = Quality.badge(a)
         bd.visibility = if (bd.text.isEmpty()) View.GONE else View.VISIBLE
-        bd.setTextColor(if (hi) Pal.HIRES_INK else Pal.onSurfaceVariant)
-        bd.bgd(if (hi) rounded(Pal.HIRES_GOLD, 4f) else rounded(0, 4f, Pal.alpha(Pal.onSurfaceVariant, 0.6f), 0.8f))
+        bd.setTextColor(if (hi) Pal.gold else Pal.onSurfaceVariant)
+        bd.bgd(if (hi) rounded(0, 3f, Pal.gold, 1.2f) else rounded(0, 3f, Pal.alpha(Pal.onSurfaceVariant, 0.6f), 0.8f))
         (line.getChildAt(1) as TextView).text = sub ?: (a.artist + S(R.string.songs_5, a.tracks.size))
         row.getChildAt(2).setOnClickListener { Actions.playAlbum(a, 0) }
         row.bgd(pressBg(null, 12f))
@@ -379,7 +381,7 @@ fun pageTop(act: LegacyActivity, title: String, sub: String? = null, onBack: () 
     row.add(iconButton(act, Icons.ArrowBack, S(R.string.back), Pal.onSurface) { onBack() }, w = 48, h = 48)
     val col = vbox(act)
     col.add(text(act, title, Type.TitleLarge))
-    if (!sub.isNullOrEmpty()) col.add(text(act, sub, Type.BodySmall, Pal.onSurfaceVariant))
+    if (!sub.isNullOrEmpty()) col.add(text(act, sub, Type.BodySmall, com.uyatame.ucrt.legacy.ui.Glass.sub))
     row.add(col, w = 0, weight = 1f, l = 4)
     val acts = hbox(act)
     actions(acts)

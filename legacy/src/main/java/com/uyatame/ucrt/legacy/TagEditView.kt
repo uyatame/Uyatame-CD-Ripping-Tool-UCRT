@@ -89,6 +89,8 @@ class TagEditView(
     private val note: String? = null,
     /** ジャケットとその変更のボタン(上に置く) */
     private val cover: View? = null,
+    /** 開いたときに見せる曲(何番目か。曲のメニューから開いたとき、その曲までスクロールする。-1 なら上から) */
+    private val focus: Int = -1,
 ) {
     val view: LinearLayout = vbox(act)
     private val progress = ProgressBarView(act, -1f, 4)
@@ -96,6 +98,10 @@ class TagEditView(
     private val list = vbox(act)
     private var genreField: EditText? = null
     private val trackViews = ArrayList<() -> Unit>()
+    private val cards = ArrayList<View>()
+    private lateinit var sc: ScrollView
+    /** 自動でスクロールした位置(利用者が動かしていなければ、作り直したあともその曲に合わせ直す) */
+    private var autoY = -1
 
     /** 曲の詳しい情報を読み込んでいる間 */
     var loading = false
@@ -117,12 +123,23 @@ class TagEditView(
         view.add(bar)
         progress.visibility = View.GONE
         view.add(progress)
-        val sc = ScrollView(act)
+        sc = ScrollView(act)
         sc.isFillViewport = true
         list.setPadding(dp(16), dp(8), dp(16), dp(48))
         sc.addView(list)
         view.add(sc, h = 0, weight = 1f)
         build()
+        scrollToFocus()
+    }
+
+    /** 開いた曲のカードまでスクロールする(並べ終えてから) */
+    private fun scrollToFocus() {
+        val c = cards.getOrNull(focus) ?: return
+        sc.post {
+            val y = (c.top - dp(8)).coerceAtLeast(0)
+            sc.scrollTo(0, y)
+            autoY = sc.scrollY
+        }
     }
 
     private fun watch(e: EditText, set: (String) -> Unit) {
@@ -182,7 +199,8 @@ class TagEditView(
         list.addDivider()
         list.add(text(act, S(R.string.mb_tracks), Type.TitleMedium), t = 8)
         list.add(text(act, S(R.string.tag_detail_hint), Type.BodySmall, Pal.onSurfaceVariant, lines = 0), b = 10)
-        form.tracks.forEach { t -> list.add(trackCard(t), b = 10) }
+        cards.clear()
+        form.tracks.forEach { t -> trackCard(t).also { cards += it; list.add(it, b = 10) } }
     }
 
     private fun trackCard(t: TrackForm): View {
@@ -297,9 +315,11 @@ class TagEditView(
     /** 読み込んだ詳しい情報を入れて作り直す(form の値で) */
     fun reload() {
         trackViews.clear()
+        val keep = autoY >= 0 && sc.scrollY == autoY
         list.removeAllViews()
         build()
         loading = loading
+        if (keep) scrollToFocus()
     }
 
     private fun summary(t: TrackForm): String = buildList {

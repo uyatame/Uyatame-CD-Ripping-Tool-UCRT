@@ -77,7 +77,7 @@ class Upsampler(private val factor: Int, private val channels: Int) {
  * 1 段の多相 FIR。fc は出力の周波数に対する遮断周波数、taps は 1 位相あたりのタップ数。
  * ステレオは左右を同じループで計算する(係数の読み込みを半分にする)
  */
-internal class FirStage(val factor: Int, private val taps: Int, fc: Double, private val channels: Int, private val beta: Double = 9.0) {
+internal class FirStage(val factor: Int, internal val taps: Int, fc: Double, private val channels: Int, private val beta: Double = 9.0) {
     /** cr[phase][j]: 古い順に並べた履歴に掛ける係数 */
     private val cr: Array<FloatArray>
     private val hist = Array(channels) { FloatArray(taps * 2) }

@@ -58,17 +58,31 @@ class Pager(ctx: Context) : FrameLayout(ctx) {
             MotionEvent.ACTION_MOVE -> {
                 vt?.addMovement(e)
                 val dx = e.x - downX; val dy = e.y - downY
-                if (!dragging && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.5f) { dragging = true; downX = e.x }
+                if (!dragging && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.5f) {
+                    dragging = true; downX = e.x
+                    // めくる途中でまた触ったときは、動きを止めて指に任せる
+                    for (i in 0 until childCount) getChildAt(i).animate().cancel()
+                }
             }
+            // 中のボタンが受け取った操作の終わり(こちらの onTouchEvent には来ない)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { vt?.recycle(); vt = null }
         }
         return dragging
     }
+
+    override fun onDetachedFromWindow() { vt?.recycle(); vt = null; super.onDetachedFromWindow() }
 
     override fun onTouchEvent(e: MotionEvent): Boolean {
         vt?.addMovement(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> {
-                if (!dragging) return true
+                // 触った場所の部品が操作を受け取らなかったときは、ここに直接来る(onInterceptTouchEvent には来ない)
+                if (!dragging) {
+                    val mx = e.x - downX; val my = e.y - downY
+                    if (abs(mx) <= slop * 2 || abs(mx) <= abs(my) * 1.5f) return true
+                    dragging = true; downX = e.x
+                    for (i in 0 until childCount) getChildAt(i).animate().cancel()
+                }
                 var dx = e.x - downX
                 if ((page == 0 && dx > 0) || (page == childCount - 1 && dx < 0)) dx *= 0.3f
                 offset = dx
@@ -80,6 +94,7 @@ class Pager(ctx: Context) : FrameLayout(ctx) {
                 vt?.recycle(); vt = null
                 val w = width
                 val target = when {
+                    !dragging -> page
                     offset < -w / 3 || v < -1200 -> page + 1
                     offset > w / 3 || v > 1200 -> page - 1
                     else -> page

@@ -46,6 +46,9 @@ internal class Mp4Track private constructor(
     }
 
     companion object {
+        /** 1 パケットの大きさの上限(壊れた値が負の数にならないように) */
+        private const val MAX_PACKET = 1L shl 28
+
         /**
          * 最初の音声トラックで、サンプルエントリーが accept に入るものを読む。
          * 見つからなければ IOException(音声はあるが形式が違うときは "MP4: audio track is <形式>")
@@ -106,7 +109,7 @@ internal class Mp4Track private constructor(
                 if (n < 0 || (constant != 0 && n * u32(stsz, 4) > src.size)) throw IOException("MP4: bad stsz")
                 sizes = if (constant != 0) IntArray(n) { constant } else {
                     if (stsz.size < 12 + 4L * n) throw IOException("MP4: short stsz")
-                    IntArray(n) { u32(stsz, 12 + 4 * it).toInt() }
+                    IntArray(n) { u32(stsz, 12 + 4 * it).coerceAtMost(MAX_PACKET).toInt() }
                 }
             } else {
                 val stz2 = st.find("stz2")?.let { r.load(it) } ?: throw IOException("MP4: no stsz")

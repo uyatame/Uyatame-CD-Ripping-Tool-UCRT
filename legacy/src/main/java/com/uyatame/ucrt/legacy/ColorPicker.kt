@@ -64,24 +64,39 @@ object ColorPicker {
 
     private class SvView(ctx: Context, val hsv: FloatArray, val onChange: () -> Unit) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        private var sat: Shader? = null
+        private var dark: Shader? = null
+        private var hueFor = -1f
         override fun onMeasure(w: Int, h: Int) { val s = MeasureSpec.getSize(w); setMeasuredDimension(s, (s / 1.4f).toInt()) }
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { sat = null; dark = null }
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
-            val r = RectF(0f, 0f, w, h)
-            p.shader = LinearGradient(0f, 0f, w, 0f, Color.WHITE, Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)), Shader.TileMode.CLAMP)
+            if (w <= 0f || h <= 0f) return
+            r.set(0f, 0f, w, h)
+            if (sat == null || hueFor != hsv[0]) {
+                hueFor = hsv[0]
+                sat = LinearGradient(0f, 0f, w, 0f, Color.WHITE, Color.HSVToColor(floatArrayOf(hsv[0], 1f, 1f)), Shader.TileMode.CLAMP)
+            }
+            if (dark == null) dark = LinearGradient(0f, 0f, 0f, h, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP)
+            p.shader = sat
             c.drawRoundRect(r, dpf(12), dpf(12), p)
-            p.shader = LinearGradient(0f, 0f, 0f, h, Color.TRANSPARENT, Color.BLACK, Shader.TileMode.CLAMP)
+            p.shader = dark
             c.drawRoundRect(r, dpf(12), dpf(12), p)
             p.shader = null
-            val x = hsv[1] * w; val y = (1f - hsv[2]) * h
+            // 印は枠の中に収める
+            val m = dpf(13)
+            val x = (hsv[1] * w).coerceIn(m, (w - m).coerceAtLeast(m)); val y = ((1f - hsv[2]) * h).coerceIn(m, (h - m).coerceAtLeast(m))
             p.style = Paint.Style.STROKE
             p.strokeWidth = dpf(3); p.color = Color.WHITE
             c.drawCircle(x, y, dpf(10), p)
             p.strokeWidth = dpf(1); p.color = 0x80000000.toInt()
             c.drawCircle(x, y, dpf(12), p)
             p.style = Paint.Style.FILL
+            p.color = Color.BLACK // (グラデーションの濃さは色の不透明度に従うので、元に戻す)
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (width <= 0 || height <= 0) return false
             parent?.requestDisallowInterceptTouchEvent(true)
             hsv[1] = (e.x / width).coerceIn(0f, 1f)
             hsv[2] = 1f - (e.y / height).coerceIn(0f, 1f)
@@ -92,17 +107,23 @@ object ColorPicker {
 
     private class HueView(ctx: Context, val hsv: FloatArray, val onChange: () -> Unit) : View(ctx) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val r = RectF()
+        private var band: Shader? = null
+        override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { band = null }
         override fun onDraw(c: Canvas) {
             val w = width.toFloat(); val h = height.toFloat()
-            val cols = IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }
-            p.shader = LinearGradient(0f, 0f, w, 0f, cols, null, Shader.TileMode.CLAMP)
-            c.drawRoundRect(RectF(0f, 0f, w, h), h / 2, h / 2, p)
+            if (w <= 0f || h <= 0f) return
+            if (band == null) band = LinearGradient(0f, 0f, w, 0f, IntArray(7) { Color.HSVToColor(floatArrayOf(it * 60f, 1f, 1f)) }, null, Shader.TileMode.CLAMP)
+            r.set(0f, 0f, w, h)
+            p.shader = band
+            c.drawRoundRect(r, h / 2, h / 2, p)
             p.shader = null
             p.style = Paint.Style.STROKE; p.strokeWidth = dpf(3); p.color = Color.WHITE
-            c.drawCircle(hsv[0] / 360f * w, h / 2, h / 2 - dpf(2), p)
+            c.drawCircle((hsv[0] / 360f * w).coerceIn(h / 2, (w - h / 2).coerceAtLeast(h / 2)), h / 2, (h / 2 - dpf(2)).coerceAtLeast(0f), p)
             p.style = Paint.Style.FILL
         }
         override fun onTouchEvent(e: MotionEvent): Boolean {
+            if (width <= 0) return false
             parent?.requestDisallowInterceptTouchEvent(true)
             hsv[0] = (e.x / width).coerceIn(0f, 1f) * 360f
             onChange()

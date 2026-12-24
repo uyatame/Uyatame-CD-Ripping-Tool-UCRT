@@ -1,5 +1,6 @@
 package com.uyatame.ucrt
 
+import com.uyatame.ucrt.fluent.FluentIcons
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
@@ -12,13 +13,14 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import com.uyatame.ucrt.fluent.FluentTheme
+import com.uyatame.ucrt.fluent.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -37,13 +39,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -67,7 +69,8 @@ fun BoxScope.FastScroller(
     if (total <= visible || total < 2) return
     val scope = rememberCoroutineScope()
     val curLabel by rememberUpdatedState(label)
-    val curScrollTo by rememberUpdatedState(scrollTo)
+    val head = com.uyatame.ucrt.glass.LocalHeaderScroll.current
+    val curScrollTo by rememberUpdatedState<suspend (Int) -> Unit> { i -> scrollTo(i); head?.jump(i == 0) }
     val curTotal by rememberUpdatedState(total)
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
@@ -85,17 +88,34 @@ fun BoxScope.FastScroller(
     val frac = if (dragging) dragFrac else (first.toFloat() / (total - visible).coerceAtLeast(1)).coerceIn(0f, 1f)
     val thumbH = with(density) { 52.dp.toPx() }
     val thumbY = (frac * (height - thumbH)).coerceAtLeast(0f)
+    val curThumbY by rememberUpdatedState(thumbY)
+    val grip = with(density) { 12.dp.toPx() }
+    // (描くのには使わないので、State にしない)
+    val spots = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(2) }
     val index = (frac * (total - 1)).roundToInt().coerceIn(0, total - 1)
 
     Box(
-        // (リキッドグラスでは、下のタブ・ミニプレーヤーに隠れる部分を除いた高さで動かす)
-        Modifier.align(Alignment.TopEnd).padding(bottom = barInset()).fillMaxHeight().width(40.dp)
+        // (Liquid Glass では、下のタブ・ミニプレーヤーに隠れる部分を除いた高さで動かす)
+        Modifier.align(Alignment.TopEnd).padding(top = com.uyatame.ucrt.glass.topInset(), bottom = barInset()).fillMaxHeight().width(40.dp)
             .onSizeChanged { height = it.height.coerceAtLeast(1) }
+            .onGloballyPositioned { spots[0] = it },
+    ) {
+        // 触れるのは、つまみが見えている間の、つまみのまわりだけ
+        // (右の端の全体で受けると、一覧の「⋮」や再生ボタンを押せない)
+        if (shown || dragging) Box(
+            Modifier.offset { IntOffset(0, (thumbY - grip).roundToInt()) }.width(40.dp).height(52.dp + 24.dp)
+            .onGloballyPositioned { spots[1] = it }
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown()
+                    // つまみと一緒にこの部品も動くので、位置はいつも帯の上から測る
+                    fun yOf(p: androidx.compose.ui.geometry.Offset): Float {
+                        val t = spots[0]; val g = spots[1]
+                        return if (t == null || g == null || !t.isAttached || !g.isAttached) p.y else t.localPositionOf(g, p).y
+                    }
+                    val hold = yOf(down.position) - curThumbY
                     fun jump(y: Float) {
-                        dragFrac = ((y - thumbH / 2) / (height - thumbH).coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        dragFrac = ((y - hold) / (height - thumbH).coerceAtLeast(1f)).coerceIn(0f, 1f)
                         val i = (dragFrac * (curTotal - 1)).roundToInt().coerceAtLeast(0)
                         scope.launch { curScrollTo(i) }
                         val l = curLabel(i)
@@ -105,19 +125,20 @@ fun BoxScope.FastScroller(
                         }
                     }
                     dragging = true
-                    jump(down.position.y)
-                    down.consume()
-                    while (true) {
-                        val ev = awaitPointerEvent()
-                        val c = ev.changes.firstOrNull() ?: break
-                        if (!c.pressed) break
-                        jump(c.position.y)
-                        c.consume()
-                    }
-                    dragging = false
+                    try {
+                        jump(yOf(down.position))
+                        down.consume()
+                        while (true) {
+                            val ev = awaitPointerEvent()
+                            val c = ev.changes.firstOrNull() ?: break
+                            if (!c.pressed) break
+                            jump(yOf(c.position))
+                            c.consume()
+                        }
+                    } finally { dragging = false }
                 }
             },
-    ) {
+        )
         Box(
             Modifier.align(Alignment.TopEnd)
                 .offset { IntOffset(0, thumbY.roundToInt()) }
@@ -125,7 +146,7 @@ fun BoxScope.FastScroller(
                 .alpha(alpha)
                 .size(width = if (dragging) 8.dp else 6.dp, height = 52.dp)
                 .background(
-                    if (dragging) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    if (dragging) FluentTheme.colors.brandForeground1 else FluentTheme.colors.foreground2.copy(alpha = 0.6f),
                     RoundedCornerShape(4.dp),
                 ),
         )
@@ -135,18 +156,18 @@ fun BoxScope.FastScroller(
         visible = dragging,
         enter = fadeIn() + scaleIn(),
         exit = fadeOut() + scaleOut(),
-        modifier = Modifier.align(Alignment.TopEnd)
+        modifier = Modifier.align(Alignment.TopEnd).padding(top = com.uyatame.ucrt.glass.topInset())
             .offset { IntOffset(-with(density) { 52.dp.roundToPx() }, (thumbY + thumbH / 2 - with(density) { 72.dp.toPx() }).roundToInt().coerceAtLeast(0)) },
     ) {
         Box(
             Modifier.size(72.dp).background(
-                MaterialTheme.colorScheme.secondary,
+                FluentTheme.colors.brandForegroundTint,
                 RoundedCornerShape(topStartPercent = 50, topEndPercent = 50, bottomEndPercent = 8, bottomStartPercent = 50),
             ),
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                label(index), color = MaterialTheme.colorScheme.onSecondary,
+                label(index), color = FluentTheme.colors.foregroundOnColor,
                 fontSize = 30.sp, fontWeight = FontWeight.Bold, maxLines = 1,
             )
         }
@@ -185,19 +206,21 @@ fun initialOf(s: String): String {
 @Composable
 fun BoxScope.ScrollTopButton(show: Boolean, scrollTop: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
+    val head = com.uyatame.ucrt.glass.LocalHeaderScroll.current
+    val host = com.uyatame.ucrt.glass.LocalGlassHost.current
     androidx.compose.animation.AnimatedVisibility(
         visible = show,
         enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(),
         exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(),
-        // リキッドグラスでは中身が下のタブ・ミニプレーヤーの後ろまで続くので、その分だけ上に出す(隠れて押せなくならないように)
+        // Liquid Glass では中身が下のタブ・ミニプレーヤーの後ろまで続くので、その分だけ上に出す(隠れて押せなくならないように)
         modifier = Modifier.align(Alignment.BottomEnd).padding(end = 48.dp, bottom = 16.dp + barInset()),
     ) {
-        androidx.compose.material3.SmallFloatingActionButton(
-            onClick = { scope.launch { scrollTop() } },
-            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.secondaryContainer,
+        com.uyatame.ucrt.fluent.SmallFloatingActionButton(
+            onClick = { scope.launch { scrollTop(); head?.reset(); host?.shrunk = false } },
+            containerColor = com.uyatame.ucrt.fluent.FluentTheme.colors.brandBackgroundTint,
         ) {
-            androidx.compose.material3.Icon(
-                androidx.compose.material.icons.Icons.Filled.KeyboardArrowUp,
+            com.uyatame.ucrt.fluent.Icon(
+                com.uyatame.ucrt.fluent.FluentIcons.ChevronUp,
                 com.uyatame.ucrt.S(com.uyatame.ucrt.R.string.back_to_top),
             )
         }

@@ -73,7 +73,8 @@ class LoudnessMeter(rate: Int, private val channels: Int) {
         for (f in 0 until frames) {
             var e = 0.0
             for (c in 0 until ch) {
-                val s = buf[p + c]
+                // (float の音源にまれにある NaN・無限大は無音とみなす。1 つでも入ると、曲全体の値が出なくなる)
+                val s = buf[p + c].let { if (abs(it) <= Float.MAX_VALUE) it else 0f }
                 val a = abs(s)
                 if (a > peak) peak = a
                 // 1 段目(高い音を持ち上げる。直接形 II の転置)
@@ -168,14 +169,17 @@ object RgStore {
         save()
     }
 
+    /** (JSON は NaN・無限大を書けず、例外になる) */
+    private fun Float.isFiniteCompat() = abs(this) <= Float.MAX_VALUE
+
     private fun save() {
         val o = JSONObject()
         for ((k, v) in map) {
             val e = JSONObject()
-            v.trackGain?.let { e.put("tg", it.toDouble()) }
-            v.trackPeak?.let { e.put("tp", it.toDouble()) }
-            v.albumGain?.let { e.put("ag", it.toDouble()) }
-            v.albumPeak?.let { e.put("ap", it.toDouble()) }
+            v.trackGain?.takeIf { it.isFiniteCompat() }?.let { e.put("tg", it.toDouble()) }
+            v.trackPeak?.takeIf { it.isFiniteCompat() }?.let { e.put("tp", it.toDouble()) }
+            v.albumGain?.takeIf { it.isFiniteCompat() }?.let { e.put("ag", it.toDouble()) }
+            v.albumPeak?.takeIf { it.isFiniteCompat() }?.let { e.put("ap", it.toDouble()) }
             o.put(k, e)
         }
         val f = file ?: return

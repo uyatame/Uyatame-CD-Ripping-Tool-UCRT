@@ -15,5 +15,7 @@ abstract class Page(val act: LegacyActivity) {
     open fun back(): Boolean = false
     open fun scrollState(): IntArray? = null
     open fun restoreScroll(p: IntArray?) {}
+    /** 下の帯(ガラスのとき、中身に重なる)の高さ。中身はその分の余白を取る(px) */
+    open fun onBottomInset(px: Int) {}
     open fun dispose() {}
 }

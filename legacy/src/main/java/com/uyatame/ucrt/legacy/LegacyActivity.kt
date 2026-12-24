@@ -19,6 +19,9 @@ import com.uyatame.ucrt.S
 import com.uyatame.ucrt.legacy.compat.Api21
 import com.uyatame.ucrt.legacy.compat.Api23
 import com.uyatame.ucrt.legacy.compat.Insets20
+import com.uyatame.ucrt.legacy.ui.Glass
+import com.uyatame.ucrt.legacy.ui.GlassDock
+import com.uyatame.ucrt.legacy.ui.GlassStack
 import com.uyatame.ucrt.legacy.ui.ArtView
 import com.uyatame.ucrt.legacy.ui.Icons
 import com.uyatame.ucrt.legacy.ui.MATCH
@@ -63,6 +66,8 @@ class LegacyActivity : Activity() {
     private var snackText: TextView? = null
     private var snackAct: TextView? = null
     var ripBar: View? = null
+    /** 中身に重なる下の帯の高さ(px。ガラスのときだけ) */
+    private var bottomInset = 0
 
     /** 今のタブ(0 = ライブラリ、1 = ディスク、2 = 設定、3 = アプリ。アプリは UCRT Legacy をホーム画面にしているときだけ) */
     var tab = 0; private set
@@ -98,7 +103,12 @@ class LegacyActivity : Activity() {
         if (tab == 3 && !isHome) tab = 0
         // ホームボタンで起動された(ホーム画面のとき)ら、前の画面を戻さず、最初の画面(ライブラリのトップ)から
         if (isHomeIntent(intent)) { tab = 0; libStack.clear(); settingsPage = 0 }
+        com.uyatame.ucrt.legacy.ui.Ui.init(this)
         build()
+        // 通知を押して始まったときは、再生画面を開く(すでに開いているときは onNewIntent に来る)
+        if (savedInstanceState == null && intent?.getBooleanExtra("openPlayer", false) == true) {
+            if (app.player.current != null) openPlayer(false) else openWhenReady = true
+        }
         // 新しい Android(Android 16 から。この版向けに作ったアプリ)では、戻る操作で onBackPressed が呼ばれず、
         // 画面がすぐ閉じてしまうので、戻る操作を直接受け取る(何も開いていなければ、本家と同じく裏に回す)
         if (Build.VERSION.SDK_INT >= 33) com.uyatame.ucrt.legacy.compat.Api33.onBack(this) { if (!handleBack() && !isHome) moveTaskToBack(true) }
@@ -106,6 +116,8 @@ class LegacyActivity : Activity() {
         app.player.onError = { snack(it) }
         Permissions.ask(this)
         CrashLog.showIfAny(this)
+        // 設定の「起動時に更新を確認」(アプリを起動して 1 回だけ)
+        Update.check(this, false)
     }
 
     override fun onSaveInstanceState(out: Bundle) {
@@ -142,8 +154,9 @@ class LegacyActivity : Activity() {
     }
 
     override fun onDestroy() {
-        if (current === this) current = null
+        if (current === this) { current = null; Glass.onOverlay = null }
         unsubs.forEach { it() }
+        Burn.leave(this)
         page?.dispose()
         app.player.onError = null
         super.onDestroy()
@@ -154,8 +167,22 @@ class LegacyActivity : Activity() {
         app.writeResume()
     }
 
+    // 再生位置などの表示の更新(0.25 秒ごと)は、画面が見えている間だけ。
+    // 画面を消している間・ほかのアプリの間は止め、戻ったらすぐに今の位置を出す
+    override fun onStart() {
+        super.onStart()
+        main.removeCallbacks(tick)
+        main.post(tick)
+    }
+
+    override fun onStop() {
+        main.removeCallbacks(tick)
+        super.onStop()
+    }
+
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        com.uyatame.ucrt.legacy.ui.Ui.init(this) // 画面の大きさ・文字の大きさが変わっていることがある
         // 向きが変わったら、並びを作り直す(横向きでは左のレール)
         val wasPlayer = nowPlaying != null
         savePageScroll()
@@ -195,29 +222,59 @@ class LegacyActivity : Activity() {
 
     private fun build() {
         Pal.apply(this, app.prefs.themeMode, app.prefs.themeColor, app.prefs.textColor)
-        themeSig = app.prefs.let { "${it.themeMode}/${it.themeColor}/${it.textColor}" }
+        themeSig = app.prefs.let { "${it.themeMode}/${it.themeColor}/${it.textColor}/${it.appBg}/${it.navLabels}/${it.look}/${it.glassContrast}/${it.glassStill}" }
         layoutSig = "$tablet/${app.prefs.sp.getBoolean("hideNavBar", false)}/${app.prefs.sp.getBoolean("hideStatusBar", false)}"
         window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Pal.surface))
-        if (Build.VERSION.SDK_INT >= 21) {
-            Api21.statusBar(window, Pal.surface)
-            Api21.navBar(window, Pal.container)
-        }
+        // 背景は画面いっぱい(状態バーなどの下まで)に敷き、中身(root)はその上に重ねて、バーと切り欠きの分だけ内側に寄せる
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(Pal.surface)
         root = FrameLayout(this)
-        root.setBackgroundColor(Pal.surface)
-        if (Build.VERSION.SDK_INT >= 23) Api23.lightStatusBar(root, !Pal.dark)
+        // 背景「和紙」(本家と同じ): 地の色の上に、とても小さく縮めた再生中の曲のジャケットを 12% だけ透かし、和紙の繊維を重ねる
+        washiArt = null
+        washiKey = null
+        if (app.prefs.appBg == 0) {
+            val art = android.widget.ImageView(this)
+            art.scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+            // (View の alpha だと描くたびに裏の面を作って重いので、画像そのものの濃さで薄くする)
+            @Suppress("DEPRECATION")
+            art.setAlpha(31)
+            frame.add(art, h = MATCH)
+            washiArt = art
+            val fiber = View(this)
+            val tile = android.graphics.drawable.BitmapDrawable(resources, com.uyatame.ucrt.ui.Washi.fiber(Pal.dark))
+            tile.setTileModeXY(android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
+            fiber.bgd(tile)
+            frame.add(fiber, h = MATCH)
+        }
+        frame.add(root, h = MATCH)
+        systemBars(false)
         content = FrameLayout(this)
         bottom = vbox(this)
+        bottomInset = 0
+        // Liquid Glass: 下部バーとミニプレーヤーを、中身の上に浮かぶカプセルにする(中身はその下まで流れる)
+        dock = null
+        val glass = if (Glass.on) GlassStack(this) { _, b -> bottomInset = b; page?.onBottomInset(b) } else null
+        if (glass != null) {
+            val d = GlassDock(this)
+            dock = d
+            content = ScrollWatch(this) { down -> d.shrink(down) }
+            glass.set(content, bottom = d)
+        }
+        Glass.onOverlay = { dock?.hide(it) }
         val shell: LinearLayout
         paneView?.dispose()
         paneView = null
+        nowPlaying?.dispose()
         if (useRail) {
             shell = hbox(this, Gravity.TOP)
             rail = buildRail()
             shell.add(rail!!, w = 80, h = MATCH)
             val col = vbox(this)
-            col.add(content, h = 0, weight = 1f)
-            col.add(bottom)
-            shell.add(col, w = 0, h = MATCH, weight = 1f)
+            if (glass == null) {
+                col.add(content, h = 0, weight = 1f)
+                col.add(bottom)
+            }
+            shell.add(glass ?: col, w = 0, h = MATCH, weight = 1f)
             navBar = null
             if (wantPane) {
                 val pv = NowPlayingView(this, inPane = true)
@@ -226,11 +283,14 @@ class LegacyActivity : Activity() {
             }
         } else {
             shell = vbox(this)
-            shell.add(content, h = 0, weight = 1f)
-            shell.add(bottom)
+            if (glass != null) shell.add(glass, h = MATCH) else {
+                shell.add(content, h = 0, weight = 1f)
+                shell.add(bottom)
+            }
             rail = null
         }
         root.add(shell, h = MATCH)
+        shellView = shell
         buildBottom()
         val snack = hbox(this)
         snack.bgd(rounded(Pal.inverseSurface, 4f))
@@ -245,17 +305,44 @@ class LegacyActivity : Activity() {
         snack.visibility = View.GONE
         root.add(snack, h = WRAP, l = 12, r = 12, b = 96, gravity = Gravity.BOTTOM)
         snackView = snack; snackText = st; snackAct = sa
-        setContentView(root)
-        if (Build.VERSION.SDK_INT >= 20) Insets20.apply(root)
+        setContentView(frame)
+        applySys()
+        if (Build.VERSION.SDK_INT >= 20) Insets20.watch(frame) { r -> if (r != sys) { sys.set(r); applySys() } }
         applyNavBar()
         nowPlaying = null
         pageKey = ""
         show()
         // 向きが変わっても、編集中の画面はそのまま出しておく
         for (o in overlays) {
-            (o.view.parent as? ViewGroup)?.removeView(o.view)
-            root.addView(o.view, root.indexOfChild(snack), FrameLayout.LayoutParams(MATCH, MATCH))
+            (o.holder.parent as? ViewGroup)?.removeView(o.holder)
+            root.addView(o.holder, root.indexOfChild(snack), FrameLayout.LayoutParams(MATCH, MATCH))
         }
+    }
+
+    /** 状態バー・ナビゲーションバー・切り欠きの幅(px。Android 14 までは、たいてい 0) */
+    private val sys = android.graphics.Rect()
+    private var shellView: View? = null
+
+    /** 重なりの分だけ、中身を内側に寄せる(背景は寄せない) */
+    private fun applySys() {
+        shellView?.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+        nowPlaying?.insets(sys)
+        for (o in overlays) o.holder.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+    }
+
+    /**
+     * 状態バーとナビゲーションバーの色。dark: 暗い地の画面(再生画面)を出している。
+     * ボタンや文字を暗い色にできない版(状態バーは Android 5、ナビゲーションバーは 7 まで)では、明るいテーマでも黒にする
+     */
+    fun systemBars(dark: Boolean) {
+        val light = !dark && !Pal.dark
+        if (Build.VERSION.SDK_INT >= 21) {
+            val black = 0xFF000000.toInt()
+            Api21.statusBar(window, if (dark || (light && Build.VERSION.SDK_INT < 23)) black else Pal.surface)
+            Api21.navBar(window, if (dark || (light && Build.VERSION.SDK_INT < 26)) black else Pal.container)
+        }
+        if (Build.VERSION.SDK_INT >= 23) Api23.lightStatusBar(root, light)
+        if (Build.VERSION.SDK_INT >= 26) com.uyatame.ucrt.legacy.compat.Api26.lightNavBar(root, light)
     }
 
     private val tabs: List<Triple<String, String, Int>>
@@ -265,35 +352,51 @@ class LegacyActivity : Activity() {
             Triple(Icons.Settings, S(R.string.settings), 2),
         ) + if (isHome) listOf(Triple(Icons.Grid, S(R.string.apps), 3)) else emptyList()
 
-    /** 下のタブ(本家の NavigationBar) */
+    /**
+     * 下のタブ(本家の CalmNavBar): 地の色の上に細い線、選んだタブは差し色の薄い面とアイコン。
+     * 名前は設定で出すときだけ(出さないときは、長押しで名前を出す)
+     */
     private fun buildNav(): LinearLayout {
+        val outer = vbox(this)
+        outer.setBackgroundColor(Pal.surface)
+        val line = View(this)
+        line.setBackgroundColor(Pal.outlineVariant)
+        outer.add(line, h = 1)
+        val off = Pal.onSurfaceVariant
+        val labels = app.prefs.navLabels
         val bar = hbox(this, Gravity.CENTER)
-        bar.setBackgroundColor(Pal.container)
         for ((ic, label, i) in tabs) {
             val item = vbox(this, Gravity.CENTER)
             val pill = FrameLayout(this)
             val sel = tab == i
-            pill.bgd(rounded(if (sel) Pal.secondaryContainer else 0, 16f))
-            pill.add(icon(this, ic, if (sel) Pal.onSecondaryContainer else Pal.onSurfaceVariant, 24), w = 24, h = 24, gravity = Gravity.CENTER)
-            item.add(pill, w = 64, h = 32)
-            item.add(text(this, label, Type.LabelMedium, if (sel) Pal.onSurface else Pal.onSurfaceVariant), w = WRAP, t = 4)
-            item.setPadding(0, dp(12), 0, dp(16))
+            pill.bgd(rounded(if (sel) Pal.primaryContainer else 0, 16f))
+            pill.add(icon(this, ic, if (sel) Pal.primary else off, 24), w = 24, h = 24, gravity = Gravity.CENTER)
+            item.add(pill, w = 56, h = 32)
+            if (labels) item.add(text(this, label, Type.LabelMedium, if (sel) Pal.onSurface else off), w = WRAP, t = 4)
+            item.contentDescription = label
+            item.minimumHeight = dp(if (labels) 72 else 64)
             item.tap(0f) { onTab(i) }
+            if (!labels) item.setOnLongClickListener { snack(label); true }
             bar.add(item, w = 0, weight = 1f)
         }
-        return bar
+        outer.add(bar)
+        return outer
     }
 
     /** 横向きの左のレール(本家の NavigationRail) */
     private fun buildRail(): LinearLayout {
+        // 本家の横向きのレール(Calm): 平らな地と右の線。選んだタブは差し色の薄い面
         val bar = vbox(this, Gravity.CENTER)
-        bar.setBackgroundColor(Pal.container)
+        bar.bgd(android.graphics.drawable.LayerDrawable(arrayOf(
+            android.graphics.drawable.ColorDrawable(Pal.outlineVariant),
+            android.graphics.drawable.ColorDrawable(Pal.surface),
+        )).apply { setLayerInset(1, 0, 0, dp(1), 0) })
         for ((ic, label, i) in tabs) {
             val item = vbox(this, Gravity.CENTER)
             val pill = FrameLayout(this)
             val sel = tab == i
-            pill.bgd(rounded(if (sel) Pal.secondaryContainer else 0, 16f))
-            pill.add(icon(this, ic, if (sel) Pal.onSecondaryContainer else Pal.onSurfaceVariant, 24), w = 24, h = 24, gravity = Gravity.CENTER)
+            pill.bgd(rounded(if (sel) Pal.primaryContainer else 0, 16f))
+            pill.add(icon(this, ic, if (sel) Pal.primary else Pal.onSurfaceVariant, 24), w = 24, h = 24, gravity = Gravity.CENTER)
             item.add(pill, w = 56, h = 32)
             item.add(text(this, label, Type.LabelMedium, if (sel) Pal.onSurface else Pal.onSurfaceVariant), w = WRAP, t = 4)
             item.setPadding(0, dp(6), 0, dp(10))
@@ -303,23 +406,81 @@ class LegacyActivity : Activity() {
         return bar
     }
 
+    /** 下に浮かぶカプセル(Liquid Glass のとき) */
+    private var dock: GlassDock? = null
+    /** 前に選んでいたタブ(泡をそこから流す) */
+    private var bubbleFrom = -1
+
+    /** 中身が流れた向きを見る入れ物(下へ流すと true。触るのを横取りはしない) */
+    private class ScrollWatch(ctx: android.content.Context, private val onDir: (Boolean) -> Unit) : FrameLayout(ctx) {
+        private var y0 = 0f
+        private var dir = 0
+        private val l = android.view.ViewTreeObserver.OnScrollChangedListener { if (dir != 0) { onDir(dir > 0); dir = 0 } }
+        override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+            when (e.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> { y0 = e.y; dir = 0 }
+                android.view.MotionEvent.ACTION_MOVE -> { val d = e.y - y0; if (abs(d) > dp(24)) { dir = if (d < 0) 1 else -1; y0 = e.y } }
+            }
+            return super.dispatchTouchEvent(e)
+        }
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnScrollChangedListener(l) }
+        override fun onDetachedFromWindow() { viewTreeObserver.removeOnScrollChangedListener(l); super.onDetachedFromWindow() }
+    }
+
+    /** Liquid Glass の下部バーの中身(アイコンだけ。選んだタブに泡) */
+    private fun buildGlassTabs(): View {
+        val list = tabs
+        val to = list.indexOfFirst { it.third == tab }.coerceAtLeast(0)
+        val from = if (bubbleFrom in list.indices) bubbleFrom else to
+        bubbleFrom = to
+        val row = com.uyatame.ucrt.legacy.ui.GlassTabs(this, list.size, from, to)
+        val labels = app.prefs.navLabels
+        for ((ic, label, i) in list) {
+            val item = vbox(this, Gravity.CENTER)
+            val sel = tab == i
+            item.add(icon(this, ic, if (sel) Pal.primary else Pal.onSurface, if (labels) 22 else 24), w = 24, h = 24)
+            if (labels) item.add(text(this, label, Type.LabelMedium, if (sel) Pal.onSurface else Glass.sub), w = WRAP, t = 2)
+            item.contentDescription = label
+            item.isSelected = sel
+            item.isClickable = true
+            item.setOnClickListener { onTab(i) }
+            if (!labels) item.setOnLongClickListener { snack(label); true }
+            row.add(item, w = 0, h = MATCH, weight = 1f)
+        }
+        return row
+    }
+
     private fun buildBottom() {
+        val d = dock
+        if (d != null) {
+            bottom.removeAllViews()
+            ripBar = Rip.bar(this)?.also { it.bgd(rounded(Pal.primaryContainer, 28f)) }
+            buildMini()
+            val now = tabs.firstOrNull { it.third == tab }
+            val dot = if (now == null) null else icon(this, now.first, Pal.primary, 24).also { v ->
+                v.contentDescription = now.second
+                v.setOnClickListener { d.shrink(false) }
+            }
+            d.set(if (useRail) null else buildGlassTabs(), dot, listOfNotNull(miniBox, ripBar))
+            if (useRail) refreshRail()
+            return
+        }
         bottom.removeAllViews()
         ripBar = Rip.bar(this)?.also { bottom.add(it) }
         buildMini()
         if (!useRail) {
             navBar = buildNav()
             bottom.add(navBar!!)
-        } else {
-            val r = rail
-            if (r != null) {
-                val parent = r.parent as ViewGroup
-                val idx = parent.indexOfChild(r)
-                parent.removeView(r)
-                rail = buildRail()
-                parent.addView(rail, idx, LinearLayout.LayoutParams(dp(80), MATCH))
-            }
-        }
+        } else refreshRail()
+    }
+
+    private fun refreshRail() {
+        val r = rail ?: return
+        val parent = r.parent as ViewGroup
+        val idx = parent.indexOfChild(r)
+        parent.removeView(r)
+        rail = buildRail()
+        parent.addView(rail, idx, LinearLayout.LayoutParams(dp(80), MATCH))
     }
 
     // ---- ミニプレーヤー(本家の MiniPlayer。左右にスワイプで前後の曲) ----
@@ -330,34 +491,55 @@ class LegacyActivity : Activity() {
         // 右に再生画面を出しているときは、ミニプレーヤーはいらない
         if (cur == null || paneView != null) { miniBox = null; return }
         val box = vbox(this)
-        box.setBackgroundColor(Pal.containerLow)
+        // 本家のミニプレーヤー(Calm): 地の色より一段明るい面
+        val cap = dock != null
+        if (cap) box.bgd(Glass.pane(radiusDp = 28f, floating = true)) else box.setBackgroundColor(Pal.containerLow)
         val prog = ProgressBarView(this, 0f, 2)
         prog.trackColor = Pal.secondaryContainer
-        box.add(prog)
+        // (カプセルでは、進み具合を下の縁に細く出す)
+        if (!cap) box.add(prog)
         val row = hbox(this)
-        row.setPadding(dp(12), dp(8), dp(4), dp(8))
-        val art = ArtView(this, 6f)
-        row.add(art, w = 44, h = 44, r = 12)
+        if (cap) row.setPadding(dp(8), dp(4), dp(8), 0) else row.setPadding(dp(12), dp(8), dp(4), dp(8))
+        val art = ArtView(this, if (cap) 20f else 6f)
+        if (cap) row.add(art, w = 40, h = 40, r = 12) else row.add(art, w = 44, h = 44, r = 12)
         val col = vbox(this)
         val t = text(this, cur.title, Type.TitleSmall)
-        val s = text(this, cur.artist, Type.BodySmall, Pal.onSurfaceVariant)
+        val s = text(this, cur.artist, Type.BodySmall, Glass.sub)
         col.add(t); col.add(s)
         row.add(col, w = 0, weight = 1f)
         val play = iconButton(this, if (p.isPlaying) Icons.Pause else Icons.PlayArrow, S(R.string.play), Pal.onSurface) { p.toggle() }
-        row.add(play, w = 48, h = 48)
-        row.add(iconButton(this, Icons.SkipNext, S(R.string.next_track), Pal.onSurface) { p.next() }, w = 48, h = 48)
+        row.add(play, w = if (cap) 44 else 48, h = if (cap) 44 else 48)
+        row.add(iconButton(this, Icons.SkipNext, S(R.string.next_track), Pal.onSurface) { p.next() }, w = if (cap) 44 else 48, h = if (cap) 44 else 48)
         box.add(row)
+        if (cap) box.add(prog, l = 28, r = 28, t = 3)
         box.isClickable = true
         box.setOnClickListener { openPlayer(true) }
         swipe(row, onLeft = { p.next() }, onRight = { p.prev(fromSwipe = true) }, onTap = { openPlayer(true) })
-        bottom.addView(box, if (ripBar != null) 1 else 0)
+        if (!cap) bottom.addView(box, if (ripBar != null) 1 else 0)
         miniBox = box; miniArt = art; miniTitle = t; miniSub = s; miniPlay = play; miniProgress = prog
         updateMini()
         main.removeCallbacks(tick)
         main.post(tick)
     }
 
+    /** 和紙に透かすジャケット(曲が変わったときだけ読み直す) */
+    private var washiArt: android.widget.ImageView? = null
+    private var washiKey: String? = null
+
+    private fun updateWashi() {
+        val v = washiArt ?: return
+        val cur = app.player.current
+        val key = cur?.track?.uri
+        if (key == washiKey) return
+        washiKey = key
+        if (cur == null) { v.setImageBitmap(null); return }
+        Art.load(this, Actions.artRef(this, cur.track), dp(96)) { b ->
+            if (washiKey == key) v.setImageBitmap(b?.let { runCatching { com.uyatame.ucrt.ui.Washi.small(it) }.getOrNull() })
+        }
+    }
+
     private fun updateMini() {
+        updateWashi()
         val p = app.player
         val cur = p.current ?: return
         miniTitle?.text = cur.title
@@ -412,9 +594,14 @@ class LegacyActivity : Activity() {
     // =====================================================================
 
     fun onTab(t: Int) {
-        if (t == 0 && tab == 0) { libHome(); return }
+        if (t == 0 && tab == 0) {
+            // トップにいるときは、一覧の先頭へ戻す(本家と同じ)。開いている画面があればトップへ
+            if (libStack.isEmpty()) (page as? LibraryPages.ListBased)?.list?.list?.setSelection(0) else libHome()
+            return
+        }
         if (t == 2 && tab == 2 && settingsPage != 0) { settingsPage = 0; show(); return }
         savePageScroll()
+        dock?.shrink(false)
         tab = t
         buildBottom()
         show()
@@ -446,6 +633,7 @@ class LegacyActivity : Activity() {
         }
         page = pg
         pageKey = key
+        if (bottomInset > 0) pg.onBottomInset(bottomInset)
         content.addView(pg.view, FrameLayout.LayoutParams(MATCH, MATCH))
         pg.restoreScroll(scroll[key])
     }
@@ -504,24 +692,29 @@ class LegacyActivity : Activity() {
     // 画面いっぱいに重ねる画面(曲情報の編集など)
     // =====================================================================
 
-    private class Overlay(val view: View, val onBack: () -> Unit)
+    private class Overlay(val view: View, val holder: FrameLayout, val onBack: () -> Unit)
     private val overlays = ArrayList<Overlay>()
 
     /** 画面いっぱいに重ねて出す(戻るボタンで onBack) */
     fun openOverlay(v: View, onBack: () -> Unit) {
-        v.setBackgroundColor(Pal.surface)
-        v.isClickable = true
-        overlays += Overlay(v, onBack)
+        // (テーマを変えても、開いている間は文字と地の色がそろうように、地の色は入れ物が持つ)
+        val holder = FrameLayout(this)
+        holder.setBackgroundColor(Pal.surface)
+        holder.isClickable = true
+        holder.setPadding(sys.left, sys.top, sys.right, sys.bottom)
+        holder.add(v, h = MATCH)
+        overlays += Overlay(v, holder, onBack)
         // スナックより下に置く
         val idx = snackView?.let { root.indexOfChild(it) }?.takeIf { it >= 0 } ?: root.childCount
-        root.addView(v, idx, FrameLayout.LayoutParams(MATCH, MATCH))
+        root.addView(holder, idx, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     fun closeOverlay(v: View) {
         val o = overlays.firstOrNull { it.view === v } ?: return
         overlays.remove(o)
         hideKeyboard(v)
-        root.removeView(v)
+        root.removeView(o.holder)
+        o.holder.removeAllViews()
     }
 
     // ---- 画像を選ぶ(ジャケットの変更) ----
@@ -635,6 +828,7 @@ class LegacyActivity : Activity() {
         if (app.player.current == null || nowPlaying != null || paneView != null) return
         val v = NowPlayingView(this)
         nowPlaying = v
+        v.insets(sys)
         root.addView(v.view, FrameLayout.LayoutParams(MATCH, MATCH))
         if (animate) {
             v.view.translationY = resources.displayMetrics.heightPixels.toFloat()
@@ -652,8 +846,7 @@ class LegacyActivity : Activity() {
             .setListener(object : android.animation.AnimatorListenerAdapter() {
                 override fun onAnimationEnd(animation: android.animation.Animator) { root.removeView(v.view) }
             }).start()
-        if (Build.VERSION.SDK_INT >= 21) Api21.statusBar(window, Pal.surface)
-        if (Build.VERSION.SDK_INT >= 23) Api23.lightStatusBar(root, !Pal.dark)
+        systemBars(false)
     }
 
     // =====================================================================
@@ -674,20 +867,32 @@ class LegacyActivity : Activity() {
         if (m and Bus.SETTINGS != 0) {
             // テーマが変わったら作り直す
             val p = app.prefs
-            val sig = "${p.themeMode}/${p.themeColor}/${p.textColor}"
+            val sig = "${p.themeMode}/${p.themeColor}/${p.textColor}/${p.appBg}/${p.navLabels}/${p.look}/${p.glassContrast}/${p.glassStill}"
             if (sig != themeSig) { themeSig = sig; savePageScroll(); build(); return }
             // タブレットモード・ナビゲーションバー・ステータスバーの設定が変わったら作り直す
             val lay = "$tablet/${p.sp.getBoolean("hideNavBar", false)}/${p.sp.getBoolean("hideStatusBar", false)}"
             if (lay != layoutSig) { layoutSig = lay; savePageScroll(); build(); return }
+            // メーターの設定が変わったら、出ている再生画面(タブレットの横の再生画面・全画面の再生画面)を作り直して、すぐ反映する
+            // (以前は開き直すまで前の設定のままだった)
+            val ms = meterSigNow()
+            if (meterSig != null && ms != meterSig) {
+                meterSig = ms
+                if (paneView != null) { savePageScroll(); build(); return }
+                if (nowPlaying != null) { closePlayer(); openPlayer(false) }
+            }
+            meterSig = ms
         }
         if (m and Bus.PLAYER != 0 && wantPane != (paneView != null)) { savePageScroll(); build(); return }
         if (m and (Bus.PLAYER or Bus.RIP) != 0) {
             val has = app.player.current != null
             if (m and Bus.RIP != 0) keepOn()
             // 取り込みの帯は、出す・消すときだけ作り直す(進み具合は書き換えるだけ)
-            if (has != (miniBox != null) || Disc.busy != (ripBar != null)) buildBottom() else { updateMini(); Rip.update(this, ripBar) }
+            // (右に再生画面を出している間は、ミニプレーヤーを出さない。それも「出ている」と数えないと、毎回作り直してしまう)
+            if ((has && paneView == null) != (miniBox != null) || Disc.busy != (ripBar != null)) buildBottom() else { updateMini(); Rip.update(this, ripBar) }
             if (!has && hadCurrent) closePlayer()
             hadCurrent = has
+            // 通知から始まって、前の続きを読み終えた
+            if (has && openWhenReady) { openWhenReady = false; openPlayer(false) }
         }
         if (m and (Bus.SETTINGS or Bus.ART) != 0) updateMini()
         nowPlaying?.refresh(m)
@@ -697,6 +902,20 @@ class LegacyActivity : Activity() {
     }
 
     private var themeSig = ""
+    /** 前の続きを読み終えたら、再生画面を開く */
+    private var openWhenReady = false
+    /** スペクトラム・VU メーターの設定(変わったら、開いている再生画面のメーターを作り直す) */
+    private var meterSig: String? = null
+    /** 再生画面の中でメーターを押して見せ方を変えたとき(その画面はもう合っているので、作り直さない) */
+    fun syncMeterSig() { meterSig = meterSigNow() }
+    private fun meterSigNow(): String {
+        val sp = app.prefs.sp
+        return listOf(
+            sp.getBoolean("spectrum", false), sp.getInt("meterShow", 0), sp.getInt("vuStyle", 0), sp.getInt("vuMode", 0),
+            sp.getInt("vuRefDb", 18), sp.getInt("vuRedDb", 6), sp.getBoolean("vuHold", true), sp.getInt("legacySpectrumMs", 50),
+            sp.getInt("spectrumColor", 0),
+        ).joinToString("/")
+    }
     private var layoutSig = ""
 
     /**
@@ -741,6 +960,12 @@ class LegacyActivity : Activity() {
             a.visibility = View.VISIBLE
             a.tap(4f) { v.visibility = View.GONE; onAction() }
         } else a.visibility = View.GONE
+        // 下の帯(ガラスでは浮かぶカプセル)の上に出す。再生画面・編集の画面を出しているときは、画面の下から決まった高さに
+        val under = if (nowPlaying != null || overlays.isNotEmpty()) dp(84) else if (dock != null) bottomInset else bottom.height
+        (v.layoutParams as? FrameLayout.LayoutParams)?.let { lp ->
+            lp.setMargins(dp(12) + sys.left, 0, dp(12) + sys.right, under + dp(12) + sys.bottom)
+            v.layoutParams = lp
+        }
         v.visibility = View.VISIBLE
         v.bringToFront()
         main.removeCallbacks(hideSnack)
@@ -793,7 +1018,8 @@ class LegacyActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         val up = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP
         val down = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
-        if ((up || down) && UsbAudio.inUse && UsbAudio.hasVolume) {
+        // (設定でオフにしていれば、いつも Android の音量。本家と同じ)
+        if ((up || down) && UsbAudio.inUse && UsbAudio.hasVolume && app.prefs.sp.getBoolean("dacVolumeKeys", true)) {
             val step = app.prefs.sp.getInt("usbVolumeStep", 4)
             val v = (UsbAudio.volume + if (up) step else -step).coerceIn(0, 100)
             UsbAudio.setVolume(v, true)
