@@ -13,6 +13,8 @@ v0.9.0 からの大幅アップデートです。
 - Liquid Glass は端末性能や状態（省電力・取り込み中など）に応じて描画負荷を自動調整します（背景のぼかしは Android 12+、レンズ効果は Android 13+）。
 
 #### AirPlay 送受信（AirPlay 2 / AirPlay 1）
+[CrossDarkrix](https://github.com/CrossDarkrix) さんの提案をもとにした機能です。
+
 - **受信**: iPhone・iPad・Mac の音声を UCRT で再生できます（AirPlay 2 のバッファ再生 / AirPlay 1 互換モードの両対応）。UCRT 側の再生・一時停止・曲送り・シーク操作で送信元をコントロールできます（送信元のアプリによっては、効かない操作があります）。
 - **送信（試験的）**: UCRT の再生音声を同じ Wi-Fi 内の AirPlay 対応機器へ送信できます（受信機側からのリモコン操作にも対応）。
 
@@ -23,11 +25,13 @@ v0.9.0 からの大幅アップデートです。
 
 #### 再生・音質・ライブラリ・設定の強化
 - **再生**: クロスフェード（1〜12 秒）、再生速度変更（0.5〜2 倍）を追加しました。アップサンプリングなどの周波数変換に **SoX Resampler** を選べるようになりました。再生画面のジャケットを隠すこともできます。
+- **アップサンプル**: DSRE で高域を補ってから DSD / PCM に変換する「DSRE+DSD」と、DSRE の「オリジナル」エンジンを追加しました（[CrossDarkrix](https://github.com/CrossDarkrix) さんの提案）。
 - **ライブラリ**: スマートプレイリスト、おすすめプレイリスト、ジャンルからのプレイリスト作成、フォルダー階層を辿る「エクスプローラー」、全曲シャッフルからの除外設定、重複曲の検索を追加しました。
 - **その他**: ListenBrainz への再生履歴記録（任意設定）、設定内検索、使わない機能の非表示、用語ヘルプ、アプリ内アップデート機能を追加しました。
 
 ### 主な改善・不具合修正
 - **USB DAC**: 直接出力の CPU 負荷を軽減し、初めて接続する DAC は保護のため控えめな音量から開始するようにしました。DSD / PCM 切替時の待機時間も DAC ごとに設定できます。
+- **通常の出力**: 384 kHz / 352.8 kHz の曲が、Bluetooth などの通常の出力で再生できない問題を修正しました（[CrossDarkrix](https://github.com/CrossDarkrix) さんの修正、[#12](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/pull/12)）。
 - **CD 書き込み**: 10 曲目以降のトラック番号の誤りや、ファイナライズ失敗時に完了扱いになる問題を修正しました。
 - **安定性・互換性**: 破損ファイルや拡張子と中身が異なるファイルの再生・変換時のクラッシュを修正し、狭い画面・横向き・大きな文字・タブレットでのレイアウト崩れを見直しました。
 - **パフォーマンス・日本語**: 起動・スクロール・再生時の負荷とバッテリー消費を抑え、アプリ全体の日本語表現を見直しました。
@@ -51,9 +55,10 @@ v0.9.0 からの大幅アップデートです。
 Major update from v0.9.0. Existing settings, favorites, playlists, and playback history are preserved.
 
 - **New UI ("Calm" & "Liquid Glass")**: Redesigned across player, library, disc, settings, lock screen, and widgets (light & dark).
-- **AirPlay**: Receive audio from iPhone/iPad/Mac via AirPlay 2 (buffered) or AirPlay 1 with remote playback controls. Streaming from UCRT to AirPlay speakers is experimental.
+- **AirPlay**: Receive audio from iPhone/iPad/Mac via AirPlay 2 (buffered) or AirPlay 1 with remote playback controls. Streaming from UCRT to AirPlay speakers is experimental. Based on a proposal by [CrossDarkrix](https://github.com/CrossDarkrix).
 - **CD Ripping Verification & Repair**: AccurateRip and CUETools DB (CTDB) verification, CTDB repair when recovery data is available, secure mode, automatic drive read offset, CD-TEXT/ISRC, rip logs, and CUE sheet export.
 - **Playback & Library**: Crossfade (1–12s), playback speed (0.5–2x), SoX Resampler, smart playlists, folder explorer, shuffle exclusions, duplicate finder, and ListenBrainz scrobbling.
+- **Upsampling & Output**: New "DSRE+DSD" conversion and "Original" DSRE engine (proposed by CrossDarkrix); fixed 384 / 352.8 kHz tracks not playing through standard outputs such as Bluetooth (fixed by CrossDarkrix, #12).
 - **Settings & Polish**: Settings search, hide unused features, in-app glossary/help, in-app updates, extensive stability/layout fixes, and redesigned **UCRT Legacy** (Android 4.0+, no AirPlay).
 - **Breaking Changes**: Settings moved to the top-right gear icon; themes consolidated into Calm and Liquid Glass (custom JSON themes are no longer supported).
 
