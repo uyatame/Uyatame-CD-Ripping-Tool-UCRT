@@ -336,7 +336,7 @@ internal object FlacTags {
         fun le32(x: Int) {
             b.write(x and 0xFF); b.write((x shr 8) and 0xFF); b.write((x shr 16) and 0xFF); b.write((x shr 24) and 0xFF)
         }
-        val vendor = "Uyatame CD Ripping Tool".toByteArray()
+        val vendor = "USB CD Ripping Tool (UCRT)".toByteArray()
         le32(vendor.size); b.write(vendor); le32(tags.size + extra.size)
         for ((k, value) in tags) {
             val s = "$k=$value".toByteArray(Charsets.UTF_8)

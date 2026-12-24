@@ -37,6 +37,7 @@ v0.9.0 からの大幅アップデートです。
 - **パフォーマンス・日本語**: 起動・スクロール・再生時の負荷とバッテリー消費を抑え、アプリ全体の日本語表現を見直しました。
 
 ### v0.9.0 からの変更点・注意点
+- **アプリの名前**: 正式な名前を「Uyatame CD Ripping Tool」から「**USB CD Ripping Tool (UCRT)**」に変えました。ホーム画面の名前は「UCRT」のままで、これまでどおり上書きで更新できます。
 - **設定の場所**: 下部タブから、各画面右上の歯車アイコンへ移動しました。
 - **テーマの統合**: テーマは「Calm」と「Liquid Glass」に統合されました（従来の Glass は Liquid Glass に、その他のテーマは Calm に移行されます）。**自作テーマ（JSON）は利用できなくなりました。**
 
@@ -60,6 +61,7 @@ Major update from v0.9.0. Existing settings, favorites, playlists, and playback 
 - **Playback & Library**: Crossfade (1–12s), playback speed (0.5–2x), SoX Resampler, smart playlists, folder explorer, shuffle exclusions, duplicate finder, and ListenBrainz scrobbling.
 - **Upsampling & Output**: New "DSRE+DSD" conversion and "Pure" DSRE engine (proposed by CrossDarkrix); fixed 384 / 352.8 kHz tracks not playing through standard outputs such as Bluetooth (fixed by CrossDarkrix, #12).
 - **Settings & Polish**: Settings search, hide unused features, in-app glossary/help, in-app updates, extensive stability/layout fixes, and redesigned **UCRT Legacy** (Android 4.0+, no AirPlay).
+- **New Name**: "Uyatame CD Ripping Tool" is now "USB CD Ripping Tool (UCRT)". It still updates in place.
 - **Breaking Changes**: Settings moved to the top-right gear icon; themes consolidated into Calm and Liquid Glass (custom JSON themes are no longer supported).
 
 ## テスト版の記録(v0.9.0 のあと)

@@ -174,7 +174,7 @@ object Mp4Tagger {
         if (t.year.isNotEmpty()) items.add(text("\u00A9day", t.year))
         items.add(pair("trkn", t.track, t.trackTotal, true))
         items.add(pair("disk", t.disc, t.discTotal, false))
-        items.add(text("\u00A9too", "Uyatame CD Ripping Tool"))
+        items.add(text("\u00A9too", "USB CD Ripping Tool (UCRT)"))
         extra?.genre?.takeIf { it.isNotBlank() }?.let { items.add(text("\u00A9gen", it.trim())) }
         extra?.composer?.takeIf { it.isNotBlank() }?.let { items.add(text("\u00A9wrt", it.trim())) }
         extra?.comment?.takeIf { it.isNotBlank() }?.let { items.add(text("\u00A9cmt", it.trim())) }

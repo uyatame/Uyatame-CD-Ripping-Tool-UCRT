@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Uyatame CD Ripping Tool</string>
+    <string name="app_name">USB CD Ripping Tool (UCRT)</string>
     <string name="launcher_name">UCRT</string>
     <string name="legacy_aac_needs_43">"Ripping to AAC needs Android 4.3 or later."</string>
     <string name="legacy_allow">"Allow"</string>

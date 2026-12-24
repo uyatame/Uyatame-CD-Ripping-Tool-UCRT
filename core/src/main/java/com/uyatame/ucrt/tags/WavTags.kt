@@ -179,7 +179,7 @@ object WavTags {
         item("IPRD", t.album)
         item("ICRD", t.year.take(4))
         if (t.track > 0) item("ITRK", t.track.toString())
-        item("ISFT", "Uyatame CD Ripping Tool")
+        item("ISFT", "USB CD Ripping Tool (UCRT)")
         for ((id, v) in extra) o.write(chunk(id, v))
         return chunk("LIST", o.toByteArray())
     }

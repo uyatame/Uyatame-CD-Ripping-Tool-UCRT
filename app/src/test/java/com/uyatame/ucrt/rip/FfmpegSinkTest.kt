@@ -68,7 +68,7 @@ class FfmpegSinkTest {
         assertEquals(0, flac[4].toInt())
         val viAt = 4 + 4 + 34
         assertEquals(0x84, flac[viAt].toInt() and 0xFF)
-        assertTrue(String(flac, viAt + 4, 200, Charsets.UTF_8).contains("Uyatame CD Ripping Tool"))
+        assertTrue(String(flac, viAt + 4, 200, Charsets.UTF_8).contains("USB CD Ripping Tool (UCRT)"))
         val input = Bytes(flac)
         val d = BuiltinCodecs.create(BuiltinCodecs.sniff(input)!!, input).also { it.open() }
         val got = ByteArrayOutputStream()

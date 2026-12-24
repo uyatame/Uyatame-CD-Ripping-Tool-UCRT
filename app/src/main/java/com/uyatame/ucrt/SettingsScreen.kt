@@ -1258,7 +1258,7 @@ private const val LGPL21 = "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.h
 
 private val LICENSES: List<LicenseInfo> get() = listOf(
     LicenseInfo(
-        "Uyatame CD Ripping Tool", "", "Copyright (C) 2026 uyatame",
+        "USB CD Ripping Tool (UCRT)", "", "Copyright (C) 2026 uyatame",
         "GNU General Public License v3.0", "https://www.gnu.org/licenses/gpl-3.0.html",
         com.uyatame.ucrt.meta.MusicBrainz.PROJECT_URL,
         S(R.string.this_app_is_open_source),
@@ -1435,7 +1435,7 @@ private fun LicensePage(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(top = topInset(), bottom = 24.dp + barInset()),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Section("Uyatame CD Ripping Tool (UCRT)") {
+            Section("USB CD Ripping Tool (UCRT)") {
                 Text(S(R.string.version) + BuildConfigVersion.name(ctx), style = FluentTheme.typography.body2)
                 Text(
                     S(R.string.rip_and_play_audio_cds),

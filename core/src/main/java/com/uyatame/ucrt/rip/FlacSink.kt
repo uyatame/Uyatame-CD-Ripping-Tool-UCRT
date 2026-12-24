@@ -265,7 +265,7 @@ object FlacHeader {
             vc.write(v and 0xFF); vc.write((v shr 8) and 0xFF)
             vc.write((v shr 16) and 0xFF); vc.write((v shr 24) and 0xFF)
         }
-        val vendor = "Uyatame CD Ripping Tool".toByteArray()
+        val vendor = "USB CD Ripping Tool (UCRT)".toByteArray()
         le32(vendor.size); vc.write(vendor); le32(tags.size)
         for ((k, v) in tags) {
             val s = "$k=$v".toByteArray(Charsets.UTF_8)

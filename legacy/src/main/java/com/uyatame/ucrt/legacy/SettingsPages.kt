@@ -772,7 +772,7 @@ object SettingsPages {
     private const val LGPL21 = "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html"
 
     private val licenses: List<LicenseInfo> get() = listOf(
-        LicenseInfo("Uyatame CD Ripping Tool", "", "Copyright (C) 2026 uyatame", "GNU General Public License v3.0", "https://www.gnu.org/licenses/gpl-3.0.html",
+        LicenseInfo("USB CD Ripping Tool (UCRT)", "", "Copyright (C) 2026 uyatame", "GNU General Public License v3.0", "https://www.gnu.org/licenses/gpl-3.0.html",
             com.uyatame.ucrt.meta.MusicBrainz.PROJECT_URL, S(R.string.this_app_is_open_source), "GPL-3.0.txt"),
         LicenseInfo(S(R.string.jump3r_mp3_encoder), "1.0.5", S(R.string.java_port_ken_h_ndel), S(R.string.gnu_lesser_general_public_license), LGPL21,
             "https://codeberg.org/sciss/jump3r", S(R.string.this_app_uses_jump3r_unmodified) + S(R.string.source_code_is_available_from) +
@@ -797,7 +797,7 @@ object SettingsPages {
 
     private fun aboutPage(act: LegacyActivity): List<View> {
         val out = ArrayList<View>()
-        val s1 = Section(act, "Uyatame CD Ripping Tool (UCRT) Legacy")
+        val s1 = Section(act, "USB CD Ripping Tool (UCRT) Legacy")
         s1.add(text(act, S(R.string.version) + version(act), Type.BodyMedium))
         s1.add(note(act, S(R.string.rip_and_play_audio_cds)))
         out.add(s1.view)

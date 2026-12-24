@@ -1,4 +1,4 @@
-# UCRT（Uyatame CD Ripping Tool）
+# USB CD Ripping Tool (UCRT)
 
 [![Build](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/actions/workflows/build.yml)
 [![Release](https://img.shields.io/github/v/release/uyatame/Uyatame-CD-Ripping-Tool-UCRT)](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/releases/latest)
@@ -130,7 +130,7 @@ Spotify、Qobuz、Amazon Musicなどの名称は、各社の商標または登�
 
 ## English
 
-UCRT rips and plays audio CDs on Android using a USB optical drive.
+USB CD Ripping Tool (UCRT) rips and plays audio CDs on Android using a USB optical drive.
 
 - Rip to FLAC / AAC / MP3 / WAV with tags and cover art (MusicBrainz), with retries, C2 error detection, read offset correction, AccurateRip and CUETools DB verification, and CUETools DB repair
 - Copy CDs or burn library tracks to CD-R / CD-RW
