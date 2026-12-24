@@ -58,7 +58,7 @@ Major update from v0.9.0. Existing settings, favorites, playlists, and playback 
 - **AirPlay**: Receive audio from iPhone/iPad/Mac via AirPlay 2 (buffered) or AirPlay 1 with remote playback controls. Streaming from UCRT to AirPlay speakers is experimental. Based on a proposal by [CrossDarkrix](https://github.com/CrossDarkrix).
 - **CD Ripping Verification & Repair**: AccurateRip and CUETools DB (CTDB) verification, CTDB repair when recovery data is available, secure mode, automatic drive read offset, CD-TEXT/ISRC, rip logs, and CUE sheet export.
 - **Playback & Library**: Crossfade (1–12s), playback speed (0.5–2x), SoX Resampler, smart playlists, folder explorer, shuffle exclusions, duplicate finder, and ListenBrainz scrobbling.
-- **Upsampling & Output**: New "DSRE+DSD" conversion and "Original" DSRE engine (proposed by CrossDarkrix); fixed 384 / 352.8 kHz tracks not playing through standard outputs such as Bluetooth (fixed by CrossDarkrix, #12).
+- **Upsampling & Output**: New "DSRE+DSD" conversion and "Pure" DSRE engine (proposed by CrossDarkrix); fixed 384 / 352.8 kHz tracks not playing through standard outputs such as Bluetooth (fixed by CrossDarkrix, #12).
 - **Settings & Polish**: Settings search, hide unused features, in-app glossary/help, in-app updates, extensive stability/layout fixes, and redesigned **UCRT Legacy** (Android 4.0+, no AirPlay).
 - **Breaking Changes**: Settings moved to the top-right gear icon; themes consolidated into Calm and Liquid Glass (custom JSON themes are no longer supported).
 
