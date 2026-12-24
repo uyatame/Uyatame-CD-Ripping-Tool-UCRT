@@ -33,32 +33,45 @@ data class ApkAsset(
  */
 object UpdateCheck {
     private const val REPO = "uyatame/Uyatame-CD-Ripping-Tool-UCRT"
-    const val RELEASES_PAGE = "https://github.com/$REPO/releases/latest"
 
-    /** 最新のリリース。リリースが無い・つながらないときは null */
-    fun latest(appVersion: String): ReleaseInfo? {
-        val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "UCRT/$appVersion")
+    /**
+     * リリースを探すリポジトリ(上から順に見て、無ければ次)。アプリの名前を変えたのに合わせてリポジトリの名前も変えるので、
+     * 新しい名前と、変える前の名前のどちらでも見つかるようにしておく(GitHub の転送だけに頼らない)
+     */
+    internal val REPOS = listOf("uyatame/USB-CD-Ripping-Tool-UCRT", REPO)
+
+    /** REPOS を順に見て、最初に読めたもの。fetch はリポジトリの名前から中身(無ければ null)。つながらないとき(例外)は次を試さない */
+    internal fun firstFound(fetch: (String) -> String?): String? = REPOS.firstNotNullOfOrNull(fetch)
+
+    /** GitHub の API を読む。path はリポジトリより後ろ。どの名前でも 200 が返らなければ null */
+    private fun api(path: String, userAgent: String): String? = firstFound { repo ->
+        val c = URL("https://api.github.com/repos/$repo/$path").openConnection() as HttpURLConnection
+        c.setRequestProperty("User-Agent", userAgent)
         c.setRequestProperty("Accept", "application/vnd.github+json")
         c.connectTimeout = 10000
         c.readTimeout = 15000
         try {
-            if (c.responseCode != 200) return null
-            val j = JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-            if (j.optBoolean("draft") || j.optBoolean("prerelease")) return null
-            val tag = j.optString("tag_name").trim()
-            // UCRT Legacy(legacy-v)・FFmpeg などのリリースが「最新」になっていても、本家の版として扱わない
-            if (tag.isEmpty() || !(tag.startsWith("v") || tag.startsWith("V"))) return null
-            return ReleaseInfo(
-                version = tag.removePrefix("v").removePrefix("V"),
-                title = j.optString("name").ifBlank { tag },
-                notes = j.optString("body").trim(),
-                pageUrl = j.optString("html_url").ifBlank { RELEASES_PAGE },
-                apk = apkAsset(j, legacy = false),
-            )
+            if (c.responseCode != 200) null else c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
         }
+    }
+    const val RELEASES_PAGE = "https://github.com/$REPO/releases/latest"
+
+    /** 最新のリリース。リリースが無い・つながらないときは null */
+    fun latest(appVersion: String): ReleaseInfo? {
+        val j = JSONObject(api("releases/latest", "UCRT/$appVersion") ?: return null)
+        if (j.optBoolean("draft") || j.optBoolean("prerelease")) return null
+        val tag = j.optString("tag_name").trim()
+        // UCRT Legacy(legacy-v)・FFmpeg などのリリースが「最新」になっていても、本家の版として扱わない
+        if (tag.isEmpty() || !(tag.startsWith("v") || tag.startsWith("V"))) return null
+        return ReleaseInfo(
+            version = tag.removePrefix("v").removePrefix("V"),
+            title = j.optString("name").ifBlank { tag },
+            notes = j.optString("body").trim(),
+            pageUrl = j.optString("html_url").ifBlank { RELEASES_PAGE },
+            apk = apkAsset(j, legacy = false),
+        )
     }
 
     /**
@@ -67,17 +80,7 @@ object UpdateCheck {
      * 無い・つながらないときは null
      */
     fun latestLegacy(appVersion: String): ReleaseInfo? {
-        val c = URL("https://api.github.com/repos/$REPO/releases?per_page=30").openConnection() as HttpURLConnection
-        c.setRequestProperty("User-Agent", "UCRT-Legacy/$appVersion")
-        c.setRequestProperty("Accept", "application/vnd.github+json")
-        c.connectTimeout = 10000
-        c.readTimeout = 15000
-        try {
-            if (c.responseCode != 200) return null
-            return pickLegacy(c.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            c.disconnect()
-        }
+        return pickLegacy(api("releases?per_page=30", "UCRT-Legacy/$appVersion") ?: return null)
     }
 
     /** リリースの一覧(GitHub の API の JSON)から、UCRT Legacy の最新のリリースを選ぶ(下書きは除く) */
