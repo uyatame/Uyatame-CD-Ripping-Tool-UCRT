@@ -4,8 +4,8 @@
 # 版は app/build.gradle.kts の versionName と legacy/build.gradle.kts の legacyVersion(同じにしておく)。
 # タグは v<版>、通常のリリースで「最新のリリース」にする(本家の更新の確認は「最新のリリース」を見る)。
 # 置くもの: UCRT_v<版>.apk(本家)・UCRT_Legacy_v<版>.apk(Legacy)。
-# 以前の Legacy(v0.3.0 まで)は legacy-v のタグしか見ないので、移行のため legacy-v<版> の案内のリリースにも Legacy の APK を置く
-# (「最新のリリース」にはしない)。
+# 以前の Legacy(v0.3.0 まで)は legacy-v のタグしか見ない。legacy-v0.9.0 のリリースを残してあるので、そこへ更新すれば、
+# 次からはこのリリースを見つけられる(legacy-v0.9.0 は消さない。新しい legacy-v のリリースは作らない)。
 # リリースの説明は CHANGELOG.md の「## v<版>」の項。
 # 前もって: pkg install gh && gh auth login(GitHub にログイン)
 # 使い方: bash ~/UyatameCdRipper/tools/termux-release.sh
@@ -29,22 +29,15 @@ main() {
     lver=$(sed -n 's/^val legacyVersion = "\(.*\)"/\1/p' legacy/build.gradle.kts)
     [ "$ver" = "$lver" ] || { echo "!! 本家の版 ($ver) と Legacy の版 ($lver) が違います。同じにしてください"; exit 1; }
     tag="v$ver"
-    ltag="legacy-v$ver"
     # 前に途中で止まった(APK を上げる途中で通信が切れたなど)ときは、下書きのリリースが残っている。それを使って続きからやる
     resume=""
-    done_main=""
     if gh release view "$tag" >/dev/null 2>&1; then
         if [ "$(gh release view "$tag" --json isDraft -q .isDraft)" = "true" ]; then
             resume=1
             echo "== 途中で止まった下書きのリリースがあるので、続きからやります ($tag)"
-        elif gh release view "$ltag" >/dev/null 2>&1 && [ "$(gh release view "$ltag" --json isDraft -q .isDraft)" = "false" ]; then
+        else
             echo "!! $tag はもうリリースされています(versionName・legacyVersion と versionCode を上げてください)"
             exit 1
-        else
-            # 本家のリリースは済んで、以前の Legacy への案内の途中で止まった: 案内だけ続きからやる
-            done_main=1
-            resume=1
-            echo "== $tag は公開済み。以前の UCRT Legacy への案内 ($ltag) の続きからやります"
         fi
     fi
 
@@ -77,27 +70,12 @@ main() {
         exit 1
     }
 
-    if [ -z "$done_main" ]; then
-        echo "== リリース ($tag)"
-        # まず下書きを作り、APK を上げ終わってから公開する(途中で通信が切れても、もう一度実行すれば続きからやる)
-        [ -n "$resume" ] || gh release create "$tag" --target main --draft --title "$tag" --notes-file "$notes"
-        upload "$tag" "$out" "$lout"
-        gh release edit "$tag" --draft=false --prerelease=false --latest --notes-file "$notes"
-    fi
+    echo "== リリース ($tag)"
+    # まず下書きを作り、APK を上げ終わってから公開する(途中で通信が切れても、もう一度実行すれば続きからやる)
+    [ -n "$resume" ] || gh release create "$tag" --target main --draft --title "$tag" --notes-file "$notes"
+    upload "$tag" "$out" "$lout"
+    gh release edit "$tag" --draft=false --prerelease=false --latest --notes-file "$notes"
     url=$(gh release view "$tag" --json url -q .url)
-
-    # 以前の Legacy(legacy-v のタグしか見ない)への案内のリリース。「最新のリリース」にはしない
-    echo "== 以前の UCRT Legacy への案内 ($ltag)"
-    lnotes=~/.cache/ucrt-legacy-notes.md
-    printf '%s\n\n%s\n' "UCRT Legacy v$ver です。v0.9.0 から、本家と同じリリースにまとめています(版の番号も本家と共通)。変更点はこちら: $url" \
-        "UCRT Legacy v$ver. Since v0.9.0, UCRT Legacy is released together with UCRT (same version number). Release notes: $url" > "$lnotes"
-    if ! gh release view "$ltag" >/dev/null 2>&1; then
-        gh release create "$ltag" --target main --draft --title "UCRT Legacy v$ver" --notes-file "$lnotes"
-    fi
-    upload "$ltag" "$lout"
-    gh release edit "$ltag" --draft=false --prerelease=false --latest=false --notes-file "$lnotes"
-    # 案内のリリースを作ったあとも、本家のリリースが「最新のリリース」のままにする
-    gh release edit "$tag" --latest
 
     echo "== できました"
     echo "$url"
