@@ -1,5 +1,29 @@
 # 変更履歴
 
+## v0.11.1 (2026-12-30)
+
+再生画面の表示を修正したアップデートです。設定・お気に入り・プレイリスト・再生履歴はそのまま引き継がれます。前回の変更点は [v0.11.0のリリース](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/releases/tag/v0.11.0) をご覧ください。
+
+### 修正
+
+- 再生画面のアーティスト名・アルバム名が、1行に収まらないときに横に流れず、途中で切れていた問題を修正しました（v0.10.0からの不具合）。
+
+UCRT Legacyの変更点はバージョン番号のみです。
+
+### ダウンロード
+
+- **UCRT（Android 6.0 以上）**: `UCRT_v0.11.1.apk`
+- **UCRT Legacy（Android 4.0 以上）**: `UCRT_Legacy_v0.11.1.apk`
+
+---
+
+### English Summary
+
+Small display fix for the player screen. Existing settings, favorites, playlists, and playback history are preserved. See the [v0.11.0 release](https://github.com/uyatame/Uyatame-CD-Ripping-Tool-UCRT/releases/tag/v0.11.0) for previous changes.
+
+- **Player screen**: Fixed long artist and album names being cut off instead of scrolling (since v0.10.0).
+- **UCRT Legacy**: No changes other than the version number.
+
 ## v0.11.0 (2026-12-29)
 
 FIIO製プレーヤーの内蔵DACに対応し、再生画面にシグナルパスや1行歌詞などを追加したアップデートです。設定・お気に入り・プレイリスト・再生履歴はそのまま引き継がれます。

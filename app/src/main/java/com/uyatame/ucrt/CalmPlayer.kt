@@ -881,11 +881,7 @@ internal fun CalmPlayerPage(
                             .padding(vertical = 2.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        MarqueeText(cur.title, TextStyle(fontSize = 20.sp, lineHeight = 28.sp), CalmInk.Text, FontWeight.SemiBold)
-                        Text(
-                            listOf(cur.artist, cur.album).filter { it.isNotEmpty() }.joinToString(S(R.string.separator)),
-                            fontSize = 14.sp, lineHeight = 20.sp, color = CalmInk.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                        )
+                        TitleLines(cur.title, cur.artist, cur.album)
                     }
                     if (lib != null) {
                         DropdownMenu(related, { related = false }) {
@@ -1109,6 +1105,16 @@ internal fun CalmPlayerPage(
             }
         }
     }
+}
+
+/** 曲名と、その下のアーティスト・アルバム。1 行に収まらないときは、どちらも横に流して全部見せる */
+@Composable
+internal fun TitleLines(title: String, artist: String, album: String) {
+    MarqueeText(title, TextStyle(fontSize = 20.sp, lineHeight = 28.sp), CalmInk.Text, FontWeight.SemiBold)
+    MarqueeText(
+        listOf(artist, album).filter { it.isNotEmpty() }.joinToString(S(R.string.separator)),
+        com.uyatame.ucrt.fluent.LocalTextStyle.current.copy(fontSize = 14.sp, lineHeight = 20.sp), CalmInk.Sub,
+    )
 }
 
 /** 縦の画面で、最低限残すジャケットの高さ */

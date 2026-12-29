@@ -10,9 +10,9 @@ plugins {
 
 // UCRT Legacy の版(v0.9.0 から、本家の versionName と同じにして、同じリリースに置く)。
 // リリースのときは legacyVersion を書き換え、legacyVersionCode を 1 上げる
-val legacyVersion = "0.11.0"
+val legacyVersion = "0.11.1"
 // これまでのテスト版(本家の版の番号 44 で作っていた)の上に入れられるように、45 から始める
-val legacyVersionCode = 51
+val legacyVersionCode = 52
 
 android {
     // R(文言など)とソースのパッケージは app と同じ(core のソースが com.uyatame.ucrt.R を使うため)。アプリ ID は別
