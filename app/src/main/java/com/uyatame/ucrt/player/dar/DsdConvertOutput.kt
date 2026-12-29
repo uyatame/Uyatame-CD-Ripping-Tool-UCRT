@@ -10,6 +10,8 @@ import com.uyatame.ucrt.player.ParamEqualizer
 import com.uyatame.ucrt.player.PcmOut
 import com.uyatame.ucrt.player.dsd.DopSink
 import com.uyatame.ucrt.player.dsd.DsdSink
+import com.uyatame.ucrt.player.dsd.FiioDsd
+import com.uyatame.ucrt.player.dsd.FiioDsdSink
 import com.uyatame.ucrt.player.dsd.NativeDsdSink
 import com.uyatame.ucrt.player.pcmBytes
 import com.uyatame.ucrt.player.PcmToFloat
@@ -18,7 +20,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * DAR の DSD 変換: PCM を DSD に変換し、USB DAC へネイティブ DSD か DoP で送る。
+ * DAR の DSD 変換: PCM を DSD に変換し、USB DAC へネイティブ DSD か DoP で送る(FIIO のプレーヤーでは内蔵 DAC へも送れる)。
  * 再生側からは普通の PCM の出力と同じに見える(位置は入力の周波数で数える)。
  */
 internal class DsdConvertOutput private constructor(
@@ -112,7 +114,8 @@ internal class DsdConvertOutput private constructor(
         toFloat.read(src, enc, frames, srcChannels, OUT_CH, fbuf)
         // DAC 本体で音量を変えられないときは、ソフトウェアの音量を変換の前に掛ける。
         // ReplayGain と、スリープタイマーのフェードアウトも、ここで掛ける
-        var gain = (UsbDac.softGain * com.uyatame.ucrt.player.ReplayGain.linear(rg) * AudioEngine.fadeGain()).toFloat()
+        val vol = if (sink is FiioDsdSink) AudioEngine.appVolume.toDouble() else UsbDac.softGain
+        var gain = (vol * com.uyatame.ucrt.player.ReplayGain.linear(rg) * AudioEngine.fadeGain()).toFloat()
         if (AudioEngine.eqEnabled) {
             // 番号を先に読む(読むあいだに設定が変わっても、古い帯域のまま新しい番号を覚えてしまわないように)
             val v = AudioEngine.version
@@ -148,10 +151,10 @@ internal class DsdConvertOutput private constructor(
                 else -> listOf(64)
             }.filter { limit <= 0 || it <= limit }.ifEmpty { listOf(64) }
             for (m in mults) {
-                val dsdRate = family * m
+                var dsdRate = family * m
+                if (dsdRate.toDouble() / srcRate < 2) continue
+                val sink = openSink(ctx, attrs, dsdRate) ?: openFiio(ctx, attrs, 44100 * m, m, srcRate)?.also { dsdRate = 44100 * m } ?: continue
                 val ratio = dsdRate.toDouble() / srcRate
-                if (ratio < 2) continue
-                val sink = openSink(ctx, attrs, dsdRate) ?: continue
                 // ネイティブ DSD は 4 バイト、DoP は 2 バイト単位で送る
                 val align = if (sink.label == "DoP") 2 else 4
                 val how = if (sink.label == "DoP") "DoP" else S(R.string.native_dsd)
@@ -160,6 +163,16 @@ internal class DsdConvertOutput private constructor(
                     S(R.string.dar_dsd_conversion, m) + " · ${AudioEngine.khz(srcRate)} → ${"%.4f".format(java.util.Locale.US, dsdRate / 1e6)} MHz ($how)",
                     "DAR · DSD$m ($how) · ${AudioEngine.khz(srcRate)} → ${"%.4f".format(java.util.Locale.US, dsdRate / 1e6)} MHz · " +
                         AudioEngine.bitrateText(dsdRate.toLong() * OUT_CH),
+                )
+                AudioEngine.setChain(
+                    com.uyatame.ucrt.player.OutChain(
+                        when {
+                            sink is com.uyatame.ucrt.player.dsd.FiioDsdSink -> com.uyatame.ucrt.player.OutRoute.FIIO_DSD
+                            sink.label == "DoP" -> com.uyatame.ucrt.player.OutRoute.USB_DOP
+                            else -> com.uyatame.ucrt.player.OutRoute.USB_DSD
+                        },
+                        srcRate, dsdRate, 1, conv = com.uyatame.ucrt.player.OutConv.DSD, dsd = m,
+                    ),
                 )
                 AudioEngine.log("dar: pcm ${AudioEngine.khz(srcRate)} ${srcChannels}ch -> DSD$m ($dsdRate Hz, x${"%.4g".format(java.util.Locale.US, ratio)}) via $how")
                 return DsdConvertOutput(srcRate, srcChannels, sink, dsdRate, align, m, rg)
@@ -171,7 +184,7 @@ internal class DsdConvertOutput private constructor(
         private fun openSink(ctx: Context, attrs: AudioAttributes, dsdRate: Int): DsdSink? {
             val mode = AudioEngine.dsdMode
             // 「常に PCM に変換」のときは DSD で送らない
-            if (mode == 2) return null
+            if (mode == 2 || !AudioEngine.wantUsbDirect) return null
             if (mode == 0) {
                 val f = runCatching { UsbDac.prepareDsd(dsdRate, OUT_CH, softGain = true) }.getOrNull()
                 if (f != null) return NativeDsdSink(f, OUT_CH, AudioEngine.dsdSwap)
@@ -183,5 +196,10 @@ internal class DsdConvertOutput private constructor(
             }
             return null
         }
+
+        /** FIIO のプレーヤーの内蔵 DAC(48 kHz 系の DSD は FIIO の資料に無いので、いつも 44.1 kHz 系で送る) */
+        private fun openFiio(ctx: Context, attrs: AudioAttributes, dsdRate: Int, mult: Int, srcRate: Int): DsdSink? =
+            if (AudioEngine.dsdMode != 0 || UsbDac.active || mult > FiioDsd.info.max || dsdRate < srcRate * 2L) null
+            else FiioDsd.open(ctx, attrs, dsdRate, "DAR DSD$mult", OUT_CH)
     }
 }

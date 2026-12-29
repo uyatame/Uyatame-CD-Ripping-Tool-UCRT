@@ -14,7 +14,7 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
     private val nb = if (hq) 64 else 16
     val outRate: Int
     private val m2: Int
-    private val tab: Array<FloatArray> // [バイト位置 0..15][バイト値]
+    private val tab: FloatArray // [バイト位置 × 256 + バイト値](1 つの配列にまとめて、読む手間を減らす)
     private val hist1 = Array(channels) { ByteArray(nb * 2) }
     private var p1 = 0
     private var phase1 = 0
@@ -34,16 +34,15 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
         val fc1 = 70000.0 / dsdRate * (dsdRate / 2822400.0).coerceAtLeast(1.0) // 周波数が高いほど広く取り、2 段目で絞る
         // 高音質: タップを長く・窓を深くして、可聴帯域に折り返す DSD の高域の雑音を約 120 dB 落とす(再生用は約 80 dB)
         val h1 = kaiserLowpass(n1, fc1.coerceAtMost(0.5 / 16 * 0.9), if (hq) 12.0 else 8.0)
-        tab = Array(nb) { j ->
-            FloatArray(256) { b ->
-                var s = 0.0
-                for (i in 0 until 8) {
-                    // 新しいバイトの LSB がいちばん新しいビット
-                    val t = 8 * j + i
-                    s += h1[t] * (if ((b shr i) and 1 != 0) 1.0 else -1.0)
-                }
-                s.toFloat()
+        tab = FloatArray(nb * 256) { e ->
+            val j = e shr 8
+            var s = 0.0
+            for (i in 0 until 8) {
+                // 新しいバイトの LSB がいちばん新しいビット
+                val t = 8 * j + i
+                s += h1[t] * (if ((e shr i) and 1 != 0) 1.0 else -1.0)
             }
+            s.toFloat()
         }
         // 2 段目(約 45 kHz より上を落とす)
         taps2 = (if (m2 == 1) 64 else 32 * m2) * (if (hq) 2 else 1)
@@ -91,6 +90,7 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
      * in[c] の先頭 n バイト(MSB 先頭)を変換し、out にチャンネル交互の float を書く。書いたフレーム数を返す。
      */
     fun process(input: Array<ByteArray>, n: Int, out: FloatArray): Int {
+        if (channels == 2) return processStereo(input[0], input[1], n, out)
         var frames = 0
         for (i in 0 until n) {
             for (c in 0 until channels) {
@@ -109,7 +109,7 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
                 // p1 は次に書く位置 = いちばん古いもの。新しい順に j = 0..nb-1
                 var idx = p1 + nb - 1
                 for (j in 0 until nb) {
-                    acc += tab[j][h[idx].toInt() and 0xFF]
+                    acc += tab[(j shl 8) + (h[idx].toInt() and 0xFF)]
                     idx--
                 }
                 val h2c = hist2[c]
@@ -131,6 +131,57 @@ class DsdToPcm(dsdRate: Int, private val channels: Int, hq: Boolean = false) {
                 }
                 out[frames * channels + c] = acc
             }
+            frames++
+        }
+        return frames
+    }
+
+    /** ステレオは左右を同じループで計算する(速い)。足す順番は同じなので、結果もまったく同じ */
+    private fun processStereo(inL: ByteArray, inR: ByteArray, n: Int, out: FloatArray): Int {
+        val tab = tab
+        val h2 = h2
+        val bl = hist1[0]; val br = hist1[1]
+        val fl = hist2[0]; val fr = hist2[1]
+        val nb = nb
+        val t2 = taps2
+        var frames = 0
+        for (i in 0 until n) {
+            val l = inL[i]
+            val r = inR[i]
+            bl[p1] = l; bl[p1 + nb] = l
+            br[p1] = r; br[p1 + nb] = r
+            p1 = (p1 + 1) and (nb - 1)
+            phase1++
+            if (phase1 < 2) continue
+            phase1 = 0
+            var al = 0f
+            var ar = 0f
+            var idx = p1 + nb - 1
+            var q = 0
+            for (j in 0 until nb) {
+                al += tab[q + (bl[idx].toInt() and 0xFF)]
+                ar += tab[q + (br[idx].toInt() and 0xFF)]
+                q += 256
+                idx--
+            }
+            fl[p2] = al; fl[p2 + t2] = al
+            fr[p2] = ar; fr[p2 + t2] = ar
+            p2++
+            if (p2 == t2) p2 = 0
+            phase2++
+            if (phase2 < m2) continue
+            phase2 = 0
+            al = 0f
+            ar = 0f
+            idx = (if (p2 == 0) t2 else p2) - 1 + t2
+            for (k in 0 until t2) {
+                val c = h2[k]
+                al += c * fl[idx]
+                ar += c * fr[idx]
+                idx--
+            }
+            out[frames * 2] = al
+            out[frames * 2 + 1] = ar
             frames++
         }
         return frames

@@ -158,6 +158,19 @@ class VuPainter(private val density: Float) {
      * −1 dBFS を超えたら右上の PEAK のランプを灯す
      */
     fun drawNeedles(c: Canvas, w: Float, h: Float, vuL: Float, vuR: Float, peakL: Float = -100f, peakR: Float = -100f) {
+        drawDials(c, w, h)
+        drawMoving(c, w, h, vuL, vuR, peakL, peakR)
+    }
+
+    /** 針の VU 計のうち、動かない部分(枠・文字盤・目盛り・文字)。大きさ・文字盤・色が同じ間は、1 回描いたものを使い回せる */
+    fun drawDials(c: Canvas, w: Float, h: Float) = eachMeter(w, h) { ch, x0, y0, mw, mh -> drawDial(c, ch, x0, y0, mw, mh, if (ch == 0) "L" else "R") }
+
+    /** 針の VU 計のうち、毎回描く部分(針と、その上に重なる PEAK のランプ・ガラスの映り込み)。drawDials の上に描く */
+    fun drawMoving(c: Canvas, w: Float, h: Float, vuL: Float, vuR: Float, peakL: Float = -100f, peakR: Float = -100f) =
+        eachMeter(w, h) { ch, x0, y0, mw, mh -> drawNeedle(c, ch, x0, y0, mw, mh, if (ch == 0) vuL else vuR, if (ch == 0) peakL else peakR) }
+
+    /** 左右それぞれの、窓の場所と大きさ */
+    private inline fun eachMeter(w: Float, h: Float, draw: (Int, Float, Float, Float, Float) -> Unit) {
         val gap = max(6f * density, w * 0.04f)
         // 窓の縦横は、いつも横 1 : 縦 0.56(横向きの画面などで幅が余っても、横に伸ばさない。2 つを真ん中に寄せる)
         val mw = min((w - gap) / 2, h / 0.56f)
@@ -168,11 +181,11 @@ class VuPainter(private val density: Float) {
         val left = (w - (mw * 2 + gap)) / 2
         for (ch in 0..1) {
             val x0 = left + ch * (mw + gap)
-            drawOne(c, ch, x0, top, mw, mh, if (ch == 0) vuL else vuR, if (ch == 0) "L" else "R", if (ch == 0) peakL else peakR)
+            draw(ch, x0, top, mw, mh)
         }
     }
 
-    private fun drawOne(c: Canvas, idx: Int, x0: Float, y0: Float, mw: Float, mh: Float, vu: Float, label: String, peak: Float) {
+    private fun drawDial(c: Canvas, idx: Int, x0: Float, y0: Float, mw: Float, mh: Float, label: String) {
         // 文字盤なし: 枠・文字盤・映り込み・針の影を描かない
         val bare = face == 3
         // 枠(黒い縁)
@@ -229,6 +242,8 @@ class VuPainter(private val density: Float) {
         val minor = floatArrayOf(-15f, -8.5f, -6f, -4f, -2.5f, -1.5f, -0.5f, 0.5f, 1.5f, 2.5f)
         txt.textSize = fh * 0.135f
         txt.isFakeBoldText = false
+        // (前に描いたもの(バーなど)のそろえ方が残っていても、真ん中にそろえる)
+        txt.textAlign = Paint.Align.CENTER
         for (v in major) {
             val a = ang(v)
             p.color = if (v > 0) red else ink
@@ -270,6 +285,28 @@ class VuPainter(private val density: Float) {
         txt.textAlign = Paint.Align.RIGHT
         c.drawText("+", fx1 - fw * 0.05f, fy1 - fh * 0.08f, txt)
         txt.textAlign = Paint.Align.CENTER
+        c.restore()
+    }
+
+    private fun drawNeedle(c: Canvas, idx: Int, x0: Float, y0: Float, mw: Float, mh: Float, vu: Float, peak: Float) {
+        val bare = face == 3
+        // (窓の中の場所は drawDial と同じ)
+        val bez = max(3f * density, mw * 0.025f)
+        val fx0 = x0 + bez; val fy0 = y0 + bez; val fx1 = x0 + mw - bez; val fy1 = y0 + mh - bez
+        val fw = fx1 - fx0; val fh = fy1 - fy0
+        val cx = (fx0 + fx1) / 2
+        if (fw < 1f || fh < 1f) return
+        c.save()
+        r.set(fx0, fy0, fx1, fy1)
+        c.clipRect(r)
+        val py = fy1 + fh * 0.38f
+        val rad = py - (fy0 + fh * 0.36f)
+        val half = asin((fw * 0.36f / rad).coerceIn(0.1f, 0.95f))
+        fun ang(v: Float) = (-Math.PI / 2 - half + 2 * half * pos(v)).toFloat()
+        fun px(a: Float, k: Float) = cx + cos(a) * rad * k
+        fun py(a: Float, k: Float) = py + sin(a) * rad * k
+        val red = if (bare) 0xFFE07B70.toInt() else 0xFFC8231B.toInt()
+        p.shader = null
 
         // 針(影を少し付ける。軸は見せない)
         val a = ang(vu.coerceIn(-22f, 4.5f))
@@ -303,10 +340,11 @@ class VuPainter(private val density: Float) {
         }
         // ガラスの映り込みと、縁の内側の影
         p.style = Paint.Style.FILL
-        p.shader = sh0?.shade
+        val sh0 = shadersFor(idx, fx0, fy0, fw, fh)
+        p.shader = sh0.shade
         r.set(fx0, fy0, fx1, fy0 + fh * 0.22f)
         c.drawRect(r, p)
-        p.shader = sh0?.glass
+        p.shader = sh0.glass
         r.set(fx0, fy0, fx1, fy1)
         c.drawRect(r, p)
         p.shader = null
@@ -376,7 +414,7 @@ class VuPainter(private val density: Float) {
                 txt.color = if (m > -redFromDb) red else textColor
                 c.drawText(m.toString(), if (m == 0) w else xOf(m.toFloat()), y, txt)
             }
-            txt.textAlign = Paint.Align.CENTER
         }
+        txt.textAlign = Paint.Align.CENTER
     }
 }

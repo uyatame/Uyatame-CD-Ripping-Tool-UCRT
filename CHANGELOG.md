@@ -1,5 +1,63 @@
 # 変更履歴
 
+## v0.11.0 (2026-12-29)
+
+FIIO製プレーヤーの内蔵DACに対応し、再生画面にシグナルパスや1行歌詞などを追加したアップデートです。設定・お気に入り・プレイリスト・再生履歴はそのまま引き継がれます。
+
+### 新機能: FIIOのプレーヤーに自動で対応（試験的）
+
+FIIOのプレーヤーで聴くとき、内蔵DACの性能に合わせて自動で出力します。設定はいりません。
+
+- **DSD**: PCMに変換せず、内蔵DACへそのまま送ります（M17・M21で確認済み）。DARの「DSDに変換」でも内蔵DACへDSDのまま送れます。
+- **192 kHzを超えるPCM**: 192 kHzを超える音源の再生やDARの「PCMアップサンプリング」で、多くの機種は最大384 kHz、M25とM27は最大768 kHzで送ります（M21で384 kHzまで確認済み）。
+- 送れないときや、DSD再生でイコライザー・再生速度・細かい音量を使っているときは、これまでどおりPCMに変換して再生します。
+- 雑音が出るときは、音質設定の「DSDの再生」を「常にPCMに変換」にすると、PCMに変換して再生するようになります。
+- FIIOのプレーヤーにつないだUSB DACやBluetoothへの出力は、これまでどおりです。
+
+### 新機能: 再生画面
+
+表示項目は「設定 → 再生画面」で選べます。再生画面の「⋮」→「再生画面の設定」からも開けます。
+
+- **シグナルパス**: 左上の音質表示をタップすると、ソースからDACまでの音の通り道を図で表示します。線の色で音質、点線で変換後の区間、青い縁で音を変える処理（DSP）が分かります。「詳細」で一覧表示に切り替えられます。
+- **1行歌詞**: 曲名と再生バーの間に、今歌っている行を表示します。タップで全画面の歌詞に切り替わります。
+- **歌詞の訳と読み**: 歌詞に訳や読みの行があれば、下に小さく表示します（自動翻訳は行いません。初期設定は全画面のみ、1行歌詞への表示も設定可）。
+- **フローティング歌詞**: ほかのアプリを使っている間も、時刻付き歌詞を小さな窓で表示します（初期設定はオフ）。
+- **取り込みの照合結果**: UCRTで取り込んだ曲に、AccurateRipとCTDBの結果を表示します。タップで取り込みログを開きます（ログを保存した曲のみ）。
+- **同じ曲の聴き比べ**: ライブラリに別の音質や別の盤があるとき、同じ位置・同じ音量で切り替えられます（初期設定はオフ）。
+- **DRとラウドネス**: ダイナミックレンジ・ラウドネス・トゥルーピークを曲名の下に表示します（初期設定はオフ）。
+- **上のボタンを隠す**: 「上に出力先と音量のボタンを出す」をオフにすると、出力先と音量のボタンを隠して音質表示を広げられます（隠したボタンは「⋮」やシグナルパスから操作できます）。長い音質表示は、入りきらないときだけ横に流れます。
+
+### 改善・修正
+
+- **出力先の「最大」の表示**: FIIOのプレーヤーでは、内蔵DACの実際の上限（M21なら「最大 32bit / 384kHz / DSD256」）を表示するようにしました。
+- **ジャケット**: `file://` で始まる場所の画像（AirPlayで受信した曲など）が、環境によって読み込めないことがある問題を修正しました。
+- **再生時の負荷軽減**: イコライザー、DSDのPCM変換、DARの処理を速くしました（音質は変わりません）。スペクトラムとVUメーターの描画も軽くしました。
+
+### UCRT Legacy（Android 4.0〜5.1 向け）
+
+- フォルダーに置いたジャケット画像が、環境によって読み込めないことがある問題を修正しました。
+- イコライザーとDSDのPCM変換の処理を速くしました（音質は変わりません）。
+- 端末に合わせて周波数を変えて再生するとき（96 kHzの曲を48 kHzで出すときや、DARを使うときなど）、イコライザーの効く周波数がずれていた問題を修正しました。
+- 周波数を下げて再生するときに、高い音が雑音として混ざることがある問題を修正しました。
+
+### ダウンロード
+
+- **UCRT（Android 6.0 以上）**: `UCRT_v0.11.0.apk`
+- **UCRT Legacy（Android 4.0 以上）**: `UCRT_Legacy_v0.11.0.apk`
+
+---
+
+### English Summary
+
+Adds automatic built-in DAC support for FIIO players along with signal path, one-line lyrics, and other player screen features. Existing settings, favorites, playlists, and playback history are preserved.
+
+- **FIIO players (experimental)**: UCRT now detects FIIO players and matches the built-in DAC automatically, with no configuration needed. DSD playback and DAR "Convert to DSD" are sent without PCM conversion (tested on M17 and M21). PCM above 192 kHz (native tracks and DAR upsampling) outputs up to 384 kHz on most models and up to 768 kHz on M25 / M27 (tested up to 384 kHz on M21). If you hear noise, set "DSD playback" to "Always convert to PCM" in Sound settings.
+- **Player screen**: Tap the quality display for a signal path diagram from the source to the DAC. New options include one-line lyrics, translated / phonetic lyric lines, floating lyrics over other apps, AccurateRip / CTDB results for tracks ripped with UCRT, level-matched comparison between versions of the same track, DR / loudness / true peak, and hiding the top output and volume buttons. Customize what to show in Settings → Player screen.
+- **Output info**: The maximum format shown for FIIO players now reflects the built-in DAC instead of what is reported to Android.
+- **Artwork**: Fixed an issue where `file://` cover images could not be loaded in some environments (UCRT and UCRT Legacy).
+- **Lower playback load**: The equalizer, DSD-to-PCM conversion, and DAR run faster with identical sound. The spectrum and VU meters are also lighter to draw.
+- **UCRT Legacy**: Faster equalizer and DSD-to-PCM processing (identical sound). Fixed the equalizer applying at the wrong frequencies when the sample rate is converted for output, and fixed high-frequency noise (aliasing) when downsampling.
+
 ## v0.10.0 (2026-12-24)
 
 v0.9.0 からの大幅アップデートです。

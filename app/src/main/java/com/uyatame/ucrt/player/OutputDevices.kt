@@ -60,6 +60,8 @@ object OutputDevices {
 
     /** 「最大 24bit / 192kHz」のような表記(分からなければ空) */
     private fun specOf(d: AudioDeviceInfo): String {
+        // FIIO のプレーヤーの内蔵 DAC は、Android への申告より高い PCM と DSD をそのまま送れる
+        com.uyatame.ucrt.player.dsd.FiioDsd.maxSpec(d.type)?.let { return S(R.string.up_to) + it }
         // Android 12 からは、形式ごとに受け付ける周波数が分かる。いちばん高い周波数を受け付ける形式で表す
         // (例: Xperia のイヤホンジャックは 16bit なら 48kHz まで、float なら 192kHz まで)
         if (Build.VERSION.SDK_INT >= 31) {

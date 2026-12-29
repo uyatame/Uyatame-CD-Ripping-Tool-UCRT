@@ -68,6 +68,7 @@ class LoudnessMeter(rate: Int, private val channels: Int) {
 
     /** 音を足す(float・チャンネル交互) */
     fun feed(buf: FloatArray, frames: Int) {
+        if (channels == 2) { feedStereo(buf, frames); return }
         val ch = channels
         var p = 0
         for (f in 0 until frames) {
@@ -90,14 +91,54 @@ class LoudnessMeter(rate: Int, private val channels: Int) {
             }
             subSum += e
             p += ch
-            if (++subPos == subLen) {
-                subs.add(subSum / subLen)
-                subSum = 0.0
-                subPos = 0
-                val n = subs.size
-                if (n >= 4) blocks.add((subs[n - 1] + subs[n - 2] + subs[n - 3] + subs[n - 4]) / 4.0)
-            }
+            if (++subPos == subLen) closeSub()
         }
+    }
+
+    /** 100ms の区切りを閉じる */
+    private fun closeSub() {
+        subs.add(subSum / subLen)
+        subSum = 0.0
+        subPos = 0
+        val n = subs.size
+        if (n >= 4) blocks.add((subs[n - 1] + subs[n - 2] + subs[n - 3] + subs[n - 4]) / 4.0)
+    }
+
+    /** ステレオは、状態を手元の変数に置いて左右を同じループで計算する(速い)。計算と順番は同じなので、結果もまったく同じ */
+    private fun feedStereo(buf: FloatArray, frames: Int) {
+        val b0 = b0; val b1 = b1; val b2 = b2; val a1 = a1; val a2 = a2; val c1 = c1; val c2 = c2
+        var lz1 = z1[0]; var lz2 = z2[0]; var ly1 = y1[0]; var ly2 = y2[0]
+        var rz1 = z1[1]; var rz2 = z2[1]; var ry1 = y1[1]; var ry2 = y2[1]
+        var pk = peak
+        var p = 0
+        for (f in 0 until frames) {
+            var l = buf[p]
+            var r = buf[p + 1]
+            p += 2
+            val al = abs(l)
+            if (al <= Float.MAX_VALUE) { if (al > pk) pk = al } else l = 0f
+            val ar = abs(r)
+            if (ar <= Float.MAX_VALUE) { if (ar > pk) pk = ar } else r = 0f
+            val xl = l.toDouble()
+            val ul = b0 * xl + lz1
+            lz1 = b1 * xl - a1 * ul + lz2
+            lz2 = b2 * xl - a2 * ul
+            val vl = ul + ly1
+            ly1 = -2.0 * ul - c1 * vl + ly2
+            ly2 = ul - c2 * vl
+            val xr = r.toDouble()
+            val ur = b0 * xr + rz1
+            rz1 = b1 * xr - a1 * ur + rz2
+            rz2 = b2 * xr - a2 * ur
+            val vr = ur + ry1
+            ry1 = -2.0 * ur - c1 * vr + ry2
+            ry2 = ur - c2 * vr
+            subSum += vl * vl + vr * vr
+            if (++subPos == subLen) closeSub()
+        }
+        z1[0] = lz1; z2[0] = lz2; y1[0] = ly1; y2[0] = ly2
+        z1[1] = rz1; z2[1] = rz2; y1[1] = ry1; y2[1] = ry2
+        peak = pk
     }
 
     companion object {

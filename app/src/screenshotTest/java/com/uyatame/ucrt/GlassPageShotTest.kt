@@ -84,7 +84,7 @@ class GlassPageShotTest {
                         GlassPageBackground(mode, tint, art, paused == 0f, bd, paused)
                         CompositionLocalProvider(LocalContentColor provides pal.text, LocalArtBackdrop provides bd) {
                             Column(Modifier.fillMaxSize().padding(vertical = 32.dp)) {
-                                CalmTopBar(null, AppSettings(), false, false, {}, {}, {}, {}) {}
+                                CalmTopBar(null, AppSettings(), false, false, null, {}, {}, {}, {}, {}) {}
                                 Spacer(Modifier.height(20.dp))
                                 CalmPageDots(1) {}
                                 Spacer(Modifier.height(130.dp))

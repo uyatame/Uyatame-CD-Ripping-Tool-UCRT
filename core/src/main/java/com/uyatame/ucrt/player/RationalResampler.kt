@@ -75,6 +75,7 @@ class RationalResampler(
 
     /** 変換して out に書き、書いたフレーム数を返す */
     fun process(input: FloatArray, frames: Int, out: FloatArray): Int {
+        if (channels == 2) return processStereo(input, frames, out)
         val ch = channels
         val t = taps
         var o = 0
@@ -112,5 +113,46 @@ class RationalResampler(
         phase = p
         pos = ps
         return o / ch
+    }
+
+    /** ステレオは左右を同じループで計算する(速い)。足す順番は同じなので、結果もまったく同じ */
+    private fun processStereo(input: FloatArray, frames: Int, out: FloatArray): Int {
+        val t = taps
+        val hl = hist[0]
+        val hr = hist[1]
+        var o = 0
+        var i = 0
+        var p = phase
+        var ps = pos
+        for (f in 0 until frames) {
+            val l = input[i]
+            val r = input[i + 1]
+            i += 2
+            hl[ps] = l; hl[ps + t] = l
+            hr[ps] = r; hr[ps + t] = r
+            val newest = ps + t
+            while (p < up) {
+                val cf = cr[p]
+                var al = 0f
+                var ar = 0f
+                var k = newest
+                for (j in 0 until t) {
+                    val c = cf[j]
+                    al += c * hl[k]
+                    ar += c * hr[k]
+                    k--
+                }
+                out[o] = al
+                out[o + 1] = ar
+                o += 2
+                p += down
+            }
+            p -= up
+            ps++
+            if (ps == t) ps = 0
+        }
+        phase = p
+        pos = ps
+        return o / 2
     }
 }

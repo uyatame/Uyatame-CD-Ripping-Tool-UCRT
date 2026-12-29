@@ -333,13 +333,23 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
         value = null
         value = withContext(Dispatchers.IO) { runCatching { AudioInfo.detail(ctx, cur) }.getOrNull() }
     }
-    val lyrics by produceState<Lyrics?>(null, cur.id, vm.lyricsGen) {
+    // (first = 読み終えたか。読んでいる間に「歌詞なし」を出さないため)
+    val lyricsState by produceState<Pair<Boolean, Lyrics?>>(false to null, cur.id, cur.uri, vm.lyricsGen) {
+        value = false to null
+        value = true to withContext(Dispatchers.IO) { runCatching { LyricsLoader.load(ctx, cur) }.getOrNull() }
+    }
+    val lyrics = lyricsState.second
+    LaunchedEffect(vm.trackMap) { vm.extras.onLibrary() }
+    // UCRT で取り込んだ曲の、照合の結果(同じフォルダのログから)
+    val rip by produceState<com.uyatame.ucrt.player.RipStatus?>(null, cur.uri, s.ripStatus) {
         value = null
-        value = withContext(Dispatchers.IO) { runCatching { LyricsLoader.load(ctx, cur) }.getOrNull() }
+        if (s.ripStatus) value = withContext(Dispatchers.IO) { com.uyatame.ucrt.player.RipStatus.load(ctx, cur) }
     }
     var showLyrics by rememberSaveable { mutableStateOf(false) }
     var showSound by remember { mutableStateOf(false) }
     var showOutput by remember { mutableStateOf(false) }
+    var showPath by remember { mutableStateOf(false) }
+    var showRip by remember { mutableStateOf(false) }
     var showVolume by remember { mutableStateOf(false) }
     var showTimer by remember { mutableStateOf(false) }
     var showSpeed by remember { mutableStateOf(false) }
@@ -349,6 +359,8 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
     if (showCast) CastSheet { showCast = false }
     if (showSound) AudioSettingsSheet(vm, s) { showSound = false }
     if (showOutput) OutputDeviceSheet(vm, s) { showOutput = false }
+    if (showPath) SignalPathSheet(vm, s, detail, { showOutput = true }, { showVolume = true }, { showSound = true }) { showPath = false }
+    if (showRip) rip?.let { r -> RipLogSheet(r) { showRip = false } }
     if (showVolume) VolumeSheet(vm, { showVolume = false })
     if (showTimer) SleepTimerDialog(p, s.sleepFade, { vm.set(com.uyatame.ucrt.data.Keys.sleepFade, it) }) { showTimer = false }
     if (showSpeed) SpeedDialog(vm, s) { showSpeed = false }
@@ -412,13 +424,15 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                 // ---- 上の帯: 閉じる・ページの切り替え・メニュー ----
                 CalmTopBar(
                     detail, s, lock, inPane,
-                    onSound = { showSound = true }, onOutput = { showOutput = true }, onVolume = { showVolume = true }, onClose = onClose,
+                    rip, onRip = { showRip = true }, onPath = { showPath = true },
+                    onOutput = { showOutput = true }, onVolume = { showVolume = true }, onClose = onClose,
                 ) { close ->
                     CalmMenuItems(
                         vm, s, cur, close,
                         onTimer = { showTimer = true }, onSpeed = { showSpeed = true }, onGuide = { showGuide = true },
                         onCast = { showCast = true }, onStop = { p.stop(); onClose() },
-                        onSound = { showSound = true },
+                        onSound = { showSound = true }, onPath = { showPath = true },
+                        onOutput = { showOutput = true }, onVolume = { showVolume = true },
                     )
                 }
                 // (Liquid Glass のロック画面では大きい時計と重なり、ページも替えられないので、点は場所だけ残す)
@@ -429,7 +443,7 @@ fun NowPlayingScreen(vm: MainViewModel, s: AppSettings, onClose: () -> Unit) {
                     when (page) {
                         0 -> FavoritesPanel(vm, col)
                         1 -> CalmPlayerPage(
-                            vm, s, cur, art, lyrics, showLyrics, col,
+                            vm, s, cur, art, lyrics, lyricsState.first, showLyrics, col,
                             onToggleLyrics = { showLyrics = !showLyrics },
                             onClose = onClose,
                             onSound = { showSound = true },
@@ -646,16 +660,23 @@ internal fun SwipeCover(
 
 /** 歌詞。時刻付きなら今の行を強調して追いかけ、行をタップするとその位置へ */
 @Composable
-internal fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier: Modifier, onSeek: (Long) -> Unit) {
+internal fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifier: Modifier, subs: Boolean = true, onSeek: (Long) -> Unit) {
     val st = rememberLazyListState()
+    // 訳と読みの行(同じ時刻に続けて書かれた行)は、歌う行の下に小さく出す
+    val rows = remember(l) { com.uyatame.ucrt.player.LyricRows.of(l) }
     // 今の行が変わったときだけ描き直す(再生位置が変わるたびには描き直さない)
-    val now by remember(l) { derivedStateOf { if (l.synced) l.lines.indexOfLast { it.timeMs <= posMs() + 250 } else -1 } }
+    val now by remember(l) { derivedStateOf { if (l.synced) com.uyatame.ucrt.player.LyricRows.indexAt(rows, posMs()) else -1 } }
     LaunchedEffect(now) {
         if (now >= 0) runCatching { st.animateScrollToItem((now - 2).coerceAtLeast(0)) }
     }
     LazyColumn(state = st, modifier = modifier, contentPadding = PaddingValues(vertical = 32.dp)) {
-        itemsIndexed(l.lines) { i, line ->
+        itemsIndexed(rows) { i, line ->
             val active = i == now
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = l.synced) { onSeek(line.timeMs) }
+                    .padding(horizontal = 8.dp, vertical = if (l.synced) 7.dp else 2.dp),
+            ) {
             Text(
                 line.text.ifEmpty { if (l.synced) "♪" else "" },
                 style = if (l.synced) FluentTheme.typography.title2 else FluentTheme.typography.body1,
@@ -665,10 +686,11 @@ internal fun LyricsView(l: Lyrics, posMs: () -> Long, col: PlayerColors, modifie
                     active -> col.content
                     else -> col.sub.copy(alpha = 0.5f)
                 },
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = l.synced) { onSeek(line.timeMs) }
-                    .padding(horizontal = 8.dp, vertical = if (l.synced) 7.dp else 2.dp),
             )
+            if (subs) for (t in line.subs) {
+                Text(t, style = FluentTheme.typography.body1, color = if (active) col.sub else col.sub.copy(alpha = 0.45f), modifier = Modifier.padding(top = 2.dp))
+            }
+            }
         }
     }
 }
@@ -1286,7 +1308,8 @@ fun MarqueeText(text: String, style: androidx.compose.ui.text.TextStyle, color: 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         Text(
             text, style = style, color = color, fontWeight = weight, maxLines = 1, softWrap = false,
-            modifier = Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, repeatDelayMillis = 2000, velocity = 40.dp),
+            // (流れている間、ほかの部品まで描き直さないように、専用のレイヤーに描く)
+            modifier = Modifier.graphicsLayer {}.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = 1500, repeatDelayMillis = 2000, velocity = 40.dp),
         )
     }
 }

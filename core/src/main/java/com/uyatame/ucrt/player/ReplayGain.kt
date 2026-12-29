@@ -11,6 +11,8 @@ data class RgInfo(
     val trackPeak: Float? = null,
     val albumGain: Float? = null,
     val albumPeak: Float? = null,
+    /** 聴き比べで音の大きさをそろえるために掛ける倍率(1 = そのまま。ReplayGain を使わないときも掛ける) */
+    val trim: Float = 1f,
 ) {
     val isEmpty: Boolean get() = trackGain == null && albumGain == null
 }
@@ -45,8 +47,10 @@ object ReplayGain {
 
     private fun r128(v: Float?): Float? = v?.let { it / 256f + 5f }
 
-    /** 掛ける倍率(1 = そのまま)。値が書かれていない曲・使わない設定では 1 */
-    fun linear(i: RgInfo?): Float {
+    /** 掛ける倍率(1 = そのまま)。値が書かれていない曲・使わない設定では、聴き比べの倍率(ふだんは 1)だけ */
+    fun linear(i: RgInfo?): Float = gain(i) * (i?.trim ?: 1f)
+
+    private fun gain(i: RgInfo?): Float {
         if (mode == 0 || i == null) return 1f
         val album = mode == 2
         val g = (if (album) i.albumGain ?: i.trackGain else i.trackGain ?: i.albumGain) ?: return 1f

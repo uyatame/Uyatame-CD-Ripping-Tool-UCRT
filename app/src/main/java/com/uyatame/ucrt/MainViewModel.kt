@@ -284,6 +284,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     var playlistPick by mutableStateOf<List<String>?>(null)
     /** 曲の詳細情報を出す曲 */
     var infoItem by mutableStateOf<PlayItem?>(null)
+
+    /** 再生画面の追加の表示(DR・ラウドネス、同じ曲の聴き比べ) */
+    val extras by lazy { PlayerExtras(this) }
+    private var lastExtras: List<Any>? = null
+    internal fun launchExtras(f: suspend () -> Unit): Job = viewModelScope.launch { f() }
+    /** 設定のページを開く(再生画面の「⋮」から。Ui.kt が受け取って null に戻す) */
+    var settingsPageRequest by mutableStateOf<Int?>(null)
     /** 歌詞を編集している曲(null なら編集の画面は出ていない) */
     var lyricsEditItem by mutableStateOf<PlayItem?>(null)
     /** 歌詞を保存した回数(増えると、再生画面が歌詞を読み直す) */
@@ -610,6 +617,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             var lastMode: Int? = null
             var lastEq: Boolean? = null
+            var lastFiioProc: Boolean? = null
+            var lastFiioSpeed: Boolean? = null
             // 設定はどれか 1 つ変わるたびに全部届く(音量キーで DAC の音量を変えたときなども)ので、変わったものだけ反映する
             var lastEqState: Any? = null
             var lastExternal: Boolean? = null
@@ -675,9 +684,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (rgAutoOn) rgAutoCheck()
                 rg.preampDb = s.rgPreamp.toFloat()
                 rg.preventClipping = s.rgNoClip
-                val dsdChanged = com.uyatame.ucrt.player.AudioEngine.dsdMode != s.dsdMode ||
+                // (ReplayGain の足す量などが変わったら、聴き比べの補正も計算し直す)
+                val ex = listOf(s.trackStats, s.abCompare, rgMode, s.rgPreamp, s.rgNoClip)
+                if (ex != lastExtras) { lastExtras = ex; extras.sync(s) }
+                FloatingLyrics.sync(this@MainViewModel, s)
+                // FIIO のプレーヤーの内蔵 DAC: イコライザー・速さ・細かい音量を使い始めた・やめたら、DSD のまま送るかを選び直す
+                val fiio = com.uyatame.ucrt.player.dsd.FiioDsd
+                val fiioProc = fiio.ready && fiio.processing
+                val fiioChanged = lastFiioProc != null && lastFiioProc != fiioProc && s.dsdMode == 0
+                val fiioSpeed = fiio.info.fiio && com.uyatame.ucrt.player.AudioEngine.speed != 1f
+                val fiioSpeedChanged = lastFiioSpeed != null && lastFiioSpeed != fiioSpeed
+                lastFiioProc = fiioProc
+                lastFiioSpeed = fiioSpeed
+                val dsdChanged = fiioChanged || com.uyatame.ucrt.player.AudioEngine.dsdMode != s.dsdMode ||
                     com.uyatame.ucrt.player.AudioEngine.dsdSwap != s.dsdSwap ||
                     com.uyatame.ucrt.player.AudioEngine.builtinDop != s.builtinDop
+                val dsdModeChanged = com.uyatame.ucrt.player.AudioEngine.dsdMode != s.dsdMode
                 com.uyatame.ucrt.player.AudioEngine.dsdMode = s.dsdMode
                 com.uyatame.ucrt.player.AudioEngine.dsdSwap = s.dsdSwap
                 com.uyatame.ucrt.player.AudioEngine.builtinDop = s.builtinDop
@@ -697,7 +719,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // DAR は PCM の曲に使う(PCM アップサンプリングは通常の出力でも)。DAR の DSD 変換は DSD の出力の設定も使う。
                 // USB DAC 直接出力でイコライザーを入り切りしたときも、出力の状態(ビットパーフェクトか)を作り直す
                 val eqChanged = lastEq != null && lastEq != s.eqActive
-                val darReload = !player.isDsd && (darChanged || (mode == 2 && (eqChanged || (dsdChanged && dar == 2))))
+                val darReload = !player.isDsd && (darChanged || (mode == 2 && (eqChanged || (dsdChanged && dar == 2))) ||
+                    ((mode != 2 || !com.uyatame.ucrt.player.usb.UsbDac.active) && fiio.reloadPcm(fiioSpeedChanged, dsdModeChanged, dar, eng.chain?.inRate ?: 0)))
                 if (lastMode != null && (lastMode != mode || (dsdChanged && player.isDsd) || (devChanged && mode != 2) || darReload || rgReload)) player.reloadOutput()
                 lastMode = mode
                 lastEq = s.eqActive
@@ -732,11 +755,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             updateWidget()
             recordHistory()
             rgAutoCheck()
+            extras.onPlayer()
+            FloatingLyrics.onPlayer()
             saveModes()
             saveResume()
         }
         viewModelScope.launch(Dispatchers.IO) {
             com.uyatame.ucrt.player.RgStore.load(ctx)
+            com.uyatame.ucrt.player.TrackStatsStore.load(ctx)
             com.uyatame.ucrt.library.FeatureStore.load(ctx)
         }
         viewModelScope.launch {
@@ -1103,6 +1129,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // 終わる途中で画面が点いても、解放した再生をロック画面が見ないように、先に外す
         instance = null
         LockScreen.unregister(ctx)
+        FloatingLyrics.close(this)
+        extras.close()
         // アプリを終えるときは、サイレントモードを戻す(戻す役が居なくなり、着信音などが止まったままにならないように)
         runCatching { com.uyatame.ucrt.player.SilentMode(ctx).disable() }
         saveJob?.cancel()
@@ -1145,6 +1173,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     override fun onCleared() {
         if (instance === this) instance = null
         LockScreen.unregister(ctx)
+        FloatingLyrics.close(this)
+        extras.close()
         rgStop = true // 音の大きさの解析のスレッドも止める
         rgAutoOn = false
         UpsampleJobs.onFinished = {}

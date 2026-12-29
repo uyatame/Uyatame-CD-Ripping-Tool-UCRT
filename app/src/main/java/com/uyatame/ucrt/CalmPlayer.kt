@@ -10,6 +10,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -246,11 +247,12 @@ internal fun HrMark() {
 }
 
 /**
- * 左上の音質表示。1 行目は形式(ハイレゾなら HR の印)、2 行目は状態 → 出力先。
+ * 左上の音質表示。1 行目は形式(ハイレゾなら HR の印)、2 行目は状態 → 出力先、UCRT で取り込んだ曲なら 3 行目に照合の結果。
+ * タップでシグナルパス、3 行目はタップで取り込みログ。入りきらない行だけ横に流す。
  * 金は「音源のまま出せている」とき(ビットパーフェクト・ネイティブ DSD・DoP)だけ。注意があれば赤い印を前に付ける
  */
 @Composable
-private fun CalmQuality(detail: AudioInfo.Detail?, s: AppSettings, modifier: Modifier, onSound: () -> Unit) {
+private fun CalmQuality(detail: AudioInfo.Detail?, s: AppSettings, modifier: Modifier, rip: com.uyatame.ucrt.player.RipStatus?, onRip: () -> Unit, onPath: () -> Unit) {
     val cast = com.uyatame.ucrt.player.cast.CastManager.connected
     val air = com.uyatame.ucrt.airplay.AirPlaySendBridge.connected
     val status = AudioEngine.outputStatus
@@ -284,14 +286,25 @@ private fun CalmQuality(detail: AudioInfo.Detail?, s: AppSettings, modifier: Mod
     }
     // 再生画面に出すもの(設定 > 再生画面): 形式・状態(チップ)・DAR の中身を出さないこともできる
     val hide = PlayerShow.parseHidden(s.playerHide)
+    val onGlass = com.uyatame.ucrt.glass.LocalOnGlass.current
+    val shape = RoundedCornerShape(8.dp)
+    // 押せることが分かるように、細い枠を付ける(Liquid Glass では、ガラスの板がその役目をする)
+    // (ロック画面では、読み上げの操作からもシートを開けないようにする)
+    val lock = LocalLockMode.current
+    val edge = if (com.uyatame.ucrt.glass.LocalGlass.current.on || lock) Modifier else Modifier.border(1.dp, CalmInk.Text.copy(alpha = 0.16f), shape)
+    // (流れている間、ほかの部品まで描き直さないように、専用のレイヤーに描く)
+    val flow = Modifier.graphicsLayer {}.basicMarquee(
+        iterations = Int.MAX_VALUE, initialDelayMillis = 1500, repeatDelayMillis = 1500,
+        spacing = androidx.compose.foundation.MarqueeSpacing(40.dp), velocity = 24.dp,
+    )
     Column(
-        modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onSound).padding(horizontal = 8.dp, vertical = 2.dp)
+        modifier.clip(shape).then(edge).clickable(enabled = !lock, onClickLabel = S(R.string.sig_title), onClick = onPath).padding(horizontal = 8.dp, vertical = 2.dp)
             .semantics { contentDescription = listOfNotNull(detail?.text, head, device, warn.ifEmpty { null }).joinToString(", ") },
     ) {
-        if (PlayerShow.FORMAT !in hide) Row(verticalAlignment = Alignment.CenterVertically) {
+        if (PlayerShow.FORMAT !in hide) Row(flow, verticalAlignment = Alignment.CenterVertically) {
             Text(
                 detail?.text ?: " ", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = CalmInk.Text,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1, softWrap = false,
             )
             if (detail?.hiRes == true) {
                 Spacer(Modifier.width(6.dp))
@@ -299,10 +312,9 @@ private fun CalmQuality(detail: AudioInfo.Detail?, s: AppSettings, modifier: Mod
             }
         }
         if (PlayerShow.CHIPS !in hide) {
-            val onGlass = com.uyatame.ucrt.glass.LocalOnGlass.current
             if (onGlass && (warn.isNotEmpty() || (head != null && gold))) {
                 // ガラスの上: 金(ビットパーフェクトなど)と赤(注意)の文字は、面の色の小さな下地に乗せる
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(flow, verticalAlignment = Alignment.CenterVertically) {
                     val chip = Modifier.onGlassChip(true, LocalCalmPal.current.dark).padding(horizontal = 4.dp)
                     if (warn.isNotEmpty()) {
                         Text(
@@ -310,16 +322,31 @@ private fun CalmQuality(detail: AudioInfo.Detail?, s: AppSettings, modifier: Mod
                                 withStyle(SpanStyle(color = CalmInk.Red)) { append("● ") }
                                 withStyle(SpanStyle(color = CalmInk.Text)) { append(warn.lineSequence().first()) }
                             },
-                            fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = chip.weight(1f, fill = false),
+                            fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = chip,
                         )
                     } else {
                         Text(head.orEmpty(), fontSize = 12.sp, fontWeight = FontWeight.Bold, color = CalmInk.Gold, maxLines = 1, modifier = chip)
                     }
-                    Text(" → $device", fontSize = 12.sp, color = CalmInk.Sub, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(" → $device", fontSize = 12.sp, color = CalmInk.Sub, maxLines = 1, softWrap = false)
                 }
             } else {
-                Text(line2, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(line2, fontSize = 12.sp, maxLines = 1, softWrap = false, modifier = flow)
             }
+        }
+        if (rip != null) {
+            val color = when (rip.result.verdict) {
+                com.uyatame.ucrt.rip.RipLogReader.Verdict.GOOD -> CalmInk.Gold
+                com.uyatame.ucrt.rip.RipLogReader.Verdict.BAD -> CalmInk.Red
+                com.uyatame.ucrt.rip.RipLogReader.Verdict.UNKNOWN -> CalmInk.Sub
+            }
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = color)) { append("● ") }
+                    append(ripStatusText(rip.result))
+                },
+                fontSize = 11.sp, color = CalmInk.Sub, maxLines = 1, softWrap = false,
+                modifier = Modifier.fillMaxWidth().clickable(enabled = !lock, onClickLabel = S(R.string.rip_log_title), onClick = onRip).padding(vertical = 2.dp).then(flow),
+            )
         }
     }
 }
@@ -331,7 +358,9 @@ internal fun CalmTopBar(
     s: AppSettings,
     lock: Boolean,
     inPane: Boolean,
-    onSound: () -> Unit,
+    rip: com.uyatame.ucrt.player.RipStatus?,
+    onRip: () -> Unit,
+    onPath: () -> Unit,
     onOutput: () -> Unit,
     onVolume: () -> Unit,
     onClose: () -> Unit,
@@ -348,15 +377,15 @@ internal fun CalmTopBar(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // ロック画面では、ガラスは操作の板 1 枚だけ(音質は地に直接)
-            if (lock) CalmQuality(detail, s, Modifier.weight(1f), onSound)
+            if (lock) CalmQuality(detail, s, Modifier.weight(1f), rip, onRip, onPath)
             else Box(Modifier.weight(1f)) {
                 com.uyatame.ucrt.glass.GlassSurface(Modifier.heightIn(min = 48.dp), 24.dp, com.uyatame.ucrt.glass.GlassKind.Clear, dark = dark, press = true) {
-                    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { CalmQuality(detail, s, Modifier.padding(horizontal = 8.dp), onSound) }
+                    Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { CalmQuality(detail, s, Modifier.padding(horizontal = 8.dp, vertical = if (rip != null) 5.dp else 0.dp), rip, onRip, onPath) }
                 }
             }
             if (!lock) {
                 val clear = com.uyatame.ucrt.glass.GlassKind.Clear
-                com.uyatame.ucrt.glass.GlassPill(kind = clear, dark = dark, adaptive = false) {
+                if (s.playerTopButtons) com.uyatame.ucrt.glass.GlassPill(kind = clear, dark = dark, adaptive = false) {
                     IconButton(onOutput, Modifier.size(44.dp)) {
                         Icon(if (casting && !castBelow) AppIcons.CastConnected else outputIcon(AudioEngine.output?.kind ?: OutputKind.Auto), S(R.string.output), Modifier.size(22.dp))
                     }
@@ -375,16 +404,16 @@ internal fun CalmTopBar(
         return
     }
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        CalmQuality(detail, s, Modifier.weight(1f), onSound)
+        Box(Modifier.weight(1f)) { CalmQuality(detail, s, Modifier, rip, onRip, onPath) }
         Row(Modifier.alpha(if (lock) 0f else 1f), verticalAlignment = Alignment.CenterVertically) {
             val casting = com.uyatame.ucrt.player.cast.CastManager.connected != null || com.uyatame.ucrt.airplay.AirPlaySendBridge.connected != null
-            IconButton(onOutput, Modifier.size(44.dp), enabled = !lock) {
+            if (s.playerTopButtons) IconButton(onOutput, Modifier.size(44.dp), enabled = !lock) {
                 Icon(
                     if (casting && !castBelow) AppIcons.CastConnected else outputIcon(AudioEngine.output?.kind ?: OutputKind.Auto),
                     S(R.string.output), Modifier.size(22.dp), tint = CalmInk.Text,
                 )
             }
-            IconButton(onVolume, Modifier.size(44.dp), enabled = !lock) { Icon(AppIcons.Volume, S(R.string.volume), Modifier.size(22.dp), tint = CalmInk.Text) }
+            if (s.playerTopButtons) IconButton(onVolume, Modifier.size(44.dp), enabled = !lock) { Icon(AppIcons.Volume, S(R.string.volume), Modifier.size(22.dp), tint = CalmInk.Text) }
             if (!inPane) {
                 IconButton(onClose, Modifier.size(44.dp), enabled = !lock) { Icon(FluentIcons.ChevronDown, S(R.string.close), Modifier.size(24.dp), tint = CalmInk.Text) }
             }
@@ -427,6 +456,9 @@ internal fun CalmMenuItems(
     onCast: () -> Unit,
     onStop: () -> Unit,
     onSound: () -> Unit = {},
+    onPath: () -> Unit = {},
+    onOutput: () -> Unit = {},
+    onVolume: () -> Unit = {},
 ) {
     val lib = vm.libTrackOf(cur)
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -464,11 +496,23 @@ internal fun CalmMenuItems(
         onClick = { close(); onSpeed() },
     )
     DropdownMenuItem(text = { Text(S(R.string.sound_settings)) }, leadingIcon = { Icon(AppIcons.Tune, null) }, onClick = { close(); onSound() })
+    // 音質表示を両方とも隠していると、タップする所が無いので、ここから開けるようにする
+    if (PlayerShow.parseHidden(s.playerHide).let { PlayerShow.FORMAT in it && PlayerShow.CHIPS in it }) {
+        DropdownMenuItem(text = { Text(S(R.string.sig_title)) }, leadingIcon = { Icon(AppIcons.Upsample, null) }, onClick = { close(); onPath() })
+    }
+    DropdownMenuItem(text = { Text(S(R.string.player_screen_settings)) }, leadingIcon = { Icon(FluentIcons.Settings, null) }, onClick = { close(); vm.settingsPageRequest = 9 })
     DropdownMenuItem(text = { Text(S(R.string.gesture_guide)) }, leadingIcon = { Icon(FluentIcons.Info, null) }, onClick = { close(); onGuide() })
     DropdownMenuItem(text = { Text(S(R.string.stop_playback)) }, leadingIcon = { Icon(FluentIcons.Dismiss, null) }, onClick = { close(); onStop() })
     // ---- 出力 ----
     val casting = com.uyatame.ucrt.player.cast.CastManager.connected != null || com.uyatame.ucrt.airplay.AirPlaySendBridge.connected != null
-    if (s.featureOn(Features.CAST) || casting || vm.usbDacPresent) HorizontalDivider()
+    if (!s.playerTopButtons || s.featureOn(Features.CAST) || casting || vm.usbDacPresent) HorizontalDivider()
+    // 上の帯のボタンを消しているときは、ここから出力先と音量を開く
+    if (!s.playerTopButtons) {
+        DropdownMenuItem(
+            text = { Text(S(R.string.output)) }, leadingIcon = { Icon(outputIcon(AudioEngine.output?.kind ?: OutputKind.Auto), null) }, onClick = { close(); onOutput() },
+        )
+        DropdownMenuItem(text = { Text(S(R.string.volume)) }, leadingIcon = { Icon(AppIcons.Volume, null) }, onClick = { close(); onVolume() })
+    }
     if (s.featureOn(Features.CAST) || casting) {
         DropdownMenuItem(text = { Text(S(R.string.cast_title)) }, leadingIcon = { Icon(AppIcons.Cast, null) }, onClick = { close(); onCast() })
     }
@@ -567,7 +611,8 @@ private fun CalmSeek(
     val dur = p.durationMs.coerceAtLeast(1)
     val frac = if (live) 0f else seeking ?: (p.positionMs.toFloat() / dur).coerceIn(0f, 1f)
     val timeStyle = TextStyle(fontSize = 12.sp, fontFeatureSettings = "tnum")
-    Row(Modifier.fillMaxWidth().heightIn(min = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    // (時刻とバーは 0.25 秒ごとに変わるので、専用のレイヤーに描いて、ほかの部品まで描き直さないようにする)
+    Row(Modifier.fillMaxWidth().heightIn(min = 16.dp).graphicsLayer {}, verticalAlignment = Alignment.CenterVertically) {
         Text(fmtMs(if (live) p.positionMs else (frac * dur).toLong()), style = timeStyle, color = CalmInk.Sub, modifier = Modifier.weight(1f))
         Text(count.orEmpty(), style = timeStyle, color = CalmInk.Sub)
         Text(
@@ -591,7 +636,7 @@ private fun CalmSeek(
     val lens by androidx.compose.animation.core.animateFloatAsState(if (pressed && glass.on) 1f else 0f, glass.motion(140), label = "seek-lens")
     val dark = LocalCalmPal.current.dark
     Box(
-        Modifier.fillMaxWidth().height(32.dp).lockHotspot("seek").onSizeChanged { w = it.width.coerceAtLeast(1) }
+        Modifier.fillMaxWidth().height(32.dp).graphicsLayer {}.lockHotspot("seek").onSizeChanged { w = it.width.coerceAtLeast(1) }
             .pointerInput(live) {
                 if (live) return@pointerInput
                 awaitEachGesture {
@@ -643,6 +688,8 @@ internal fun CalmPlayerPage(
     cur: PlayItem,
     art: ImageBitmap?,
     lyrics: Lyrics?,
+    /** 歌詞を読み終えたか */
+    lyricsReady: Boolean,
     showLyrics: Boolean,
     col: PlayerColors,
     onToggleLyrics: () -> Unit,
@@ -759,7 +806,7 @@ internal fun CalmPlayerPage(
                 when {
                     showLyrics -> {
                         if (lyrics != null) {
-                            LyricsView(lyrics, { p.positionMs }, col, Modifier.fillMaxSize()) { p.seek(it) }
+                            LyricsView(lyrics, { p.positionMs }, col, Modifier.fillMaxSize(), s.lyricSubs != 0) { p.seek(it) }
                         } else {
                             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.padding(24.dp)) {
                                 Icon(AppIcons.Lyrics, null, Modifier.size(40.dp), tint = CalmInk.Sub)
@@ -863,6 +910,29 @@ internal fun CalmPlayerPage(
                         tint = when { lib == null -> CalmInk.Sub.copy(alpha = 0.3f); fav -> CalmInk.Text; else -> CalmInk.Sub },
                     )
                 }
+            }
+        }
+        // ---- 曲名の下: DR・ラウドネス、聴き比べ、1 行の歌詞(どれも設定で選ぶ) ----
+        val underTitle: @Composable () -> Unit = {
+            // 縦の画面はスクロールしないので、高さが足りないときは、大事な順(歌詞・聴き比べ・DR)に入る分だけ出す
+            // (操作のボタンが下へはみ出したり、ジャケットが消えたりしないように)
+            val fs = androidx.compose.ui.platform.LocalDensity.current.fontScale
+            val meterH = if (!meterOn || s.meterPlace != 2) 0.dp else if (s.meterShow == MeterShow.BOTH) 112.dp else 68.dp
+            // (ジャケットの下にメーターを並べるときは、その分も足りるようにする。並べ方は artArea と同じ)
+            val artMeterH = if (meterOn && s.meterPlace == 0 && !showLyrics) meterUnderArt(s.meterArrange, showSpec, showVu, s.vuStyle == 1).dp else 0.dp
+            val clockH = if (!lockMode) 0.dp else if (s.lockClock == 1) 92.dp else if (s.lockClock == 0) 100.dp else 0.dp
+            val room = if (land) 10000.dp else this@BoxWithConstraints.maxHeight - (52.dp * fs + 16.dp * fs + 42.dp + bandH + (if (lockMode) 24.dp else 58.dp) + 60.dp + meterH + artMeterH + clockH) - MIN_ART
+            // (キャスト中は音量をそろえられないので、聴き比べは出さない)
+            val casting = com.uyatame.ucrt.player.cast.CastManager.connected != null || com.uyatame.ucrt.airplay.AirPlaySendBridge.connected != null
+            val fit = underTitleFit(
+                room.value, fs,
+                lyric = s.lyricLine, subs = s.lyricSubs == 2, ab = s.abCompare && !lockMode && !casting && vm.extras.pair != null, comparing = vm.extras.comparing,
+                stats = s.trackStats && cur.cdTrack == null,
+            )
+            Column(Modifier.fillMaxWidth()) {
+                if (fit.stats) TrackStatsLine(vm)
+                if (fit.ab) AbCompareRow(vm, land || !fit.abNote)
+                if (fit.lyric) LyricLine(lyrics, lyricsReady, showLyrics, s.lyricSubs == 2, { p.positionMs }, if (lockMode) null else onToggleLyrics)
             }
         }
         // ---- 時間とシークバー ----
@@ -975,7 +1045,7 @@ internal fun CalmPlayerPage(
         // Liquid Glass のロック画面: 曲名・シークバー・操作を、1 枚の clear のガラス(角丸 32dp)にまとめる。メーターは板の外
         val lockPlate = lockMode && glassOn
         val details: @Composable ColumnScope.() -> Unit = {
-            if (!lockPlate) titleRow()
+            if (!lockPlate) { titleRow(); underTitle() }
             // 下の帯に出すメーター(曲名と時間の間、高さ 40)
             if (meterOn && s.meterPlace == 2) {
                 Spacer(Modifier.height(8.dp))
@@ -990,14 +1060,16 @@ internal fun CalmPlayerPage(
                 com.uyatame.ucrt.glass.GlassSurface(Modifier.fillMaxWidth(), 32.dp, com.uyatame.ucrt.glass.GlassKind.Clear, dark = LocalCalmPal.current.dark) {
                     Column(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 8.dp else 18.dp).padding(top = 12.dp, bottom = 4.dp)) {
                         titleRow()
-                        Spacer(Modifier.height(if (compact) 4.dp else 10.dp))
+                        underTitle()
+                        Spacer(Modifier.height(if (compact || s.lyricLine) 4.dp else 10.dp))
                         seekBlock()
                         band()
                     }
                 }
                 Spacer(Modifier.height(if (compact) 8.dp else 24.dp))
             } else {
-                Spacer(Modifier.height(if (compact) 8.dp else 16.dp))
+                // (1 行の歌詞を出しているときは、間を詰める)
+                Spacer(Modifier.height(if (s.lyricLine) 6.dp else if (compact) 8.dp else 16.dp))
                 seekBlock()
                 Spacer(Modifier.height(if (compact) 10.dp else 20.dp))
                 band()
@@ -1037,6 +1109,35 @@ internal fun CalmPlayerPage(
             }
         }
     }
+}
+
+/** 縦の画面で、最低限残すジャケットの高さ */
+private val MIN_ART = 96.dp
+
+/** 縦の画面で、ジャケットの下に並べるメーターに要る高さ(dp。すき間も入れて、いちばん低くしたとき)。arrange は設定の meterArrange */
+internal fun meterUnderArt(arrange: Int, spec: Boolean, vu: Boolean, bars: Boolean): Float {
+    fun sum(specH: Float, needleH: Float, barH: Float) =
+        10f + (if (spec) specH else 0f) + (if (spec && vu) 6f else 0f) + (if (vu) (if (bars) barH else needleH) else 0f)
+    return when {
+        arrange == 1 -> 0f
+        arrange == 2 -> sum(48f, 66f, 48f)
+        spec && vu -> sum(36f, 60f, 48f)
+        else -> sum(80f, 80f, 66f)
+    }
+}
+
+/** 曲名の下に出すもの */
+internal class UnderTitleFit(val lyric: Boolean, val ab: Boolean, val abNote: Boolean, val stats: Boolean)
+
+/** 使える高さ(dp)に、大事な順(1 行の歌詞・聴き比べ・DR・聴き比べの説明)に入る分だけ選ぶ */
+internal fun underTitleFit(room: Float, fontScale: Float, lyric: Boolean, subs: Boolean, ab: Boolean, comparing: Boolean, stats: Boolean): UnderTitleFit {
+    var left = room
+    fun take(want: Boolean, h: Float): Boolean = (want && left >= h).also { if (it) left -= h }
+    val l = take(lyric, 4f + (if (subs) 38f else 22f) * fontScale)
+    val a = take(ab, if (comparing) maxOf(46f, 24f + 18f * fontScale) else 18f + 18f * fontScale)
+    val s = take(stats, 18f * fontScale)
+    val n = take(a && comparing, 3f + 30f * fontScale)
+    return UnderTitleFit(l, a, n, s)
 }
 
 /** Calm の操作の帯の並び(設定の controlOrder。標準は ZX900 と同じ シャッフル・前・再生・次・リピート) */

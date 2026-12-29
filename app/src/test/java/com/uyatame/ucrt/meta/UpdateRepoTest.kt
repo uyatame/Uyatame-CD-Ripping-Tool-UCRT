@@ -26,6 +26,13 @@ class UpdateRepoTest {
     }
 
     @Test
+    fun onlyNotFoundTriesTheOtherName() {
+        assertEquals(true, UpdateCheck.found(200))
+        assertEquals(false, UpdateCheck.found(404))
+        for (c in listOf(403, 429, 500, 503)) assertThrows(IOException::class.java) { UpdateCheck.found(c) }
+    }
+
+    @Test
     fun nothingFoundOrOffline() {
         assertNull(UpdateCheck.firstFound { null })
         assertThrows(IOException::class.java) { UpdateCheck.firstFound { throw IOException("offline") } }

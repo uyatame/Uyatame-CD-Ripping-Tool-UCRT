@@ -373,6 +373,14 @@ fun App(vm: MainViewModel) {
             settingsPage = 0
             tab = TAB_SETTINGS
         }
+        // 再生画面の「⋮」から、設定のページを開く
+        LaunchedEffect(vm.settingsPageRequest) {
+            val page = vm.settingsPageRequest ?: return@LaunchedEffect
+            vm.settingsPageRequest = null
+            openSettings()
+            settingsPage = page
+            showPlayer = false
+        }
         // ホームをやめたあとも「アプリ」を開いたままにならないよう、ホームでなくなったら、ほかのタブへ戻す
         LaunchedEffect(isHome) { if (!isHome && tab == TAB_APPS) tab = 0 }
         // ナビゲーションの出し方: 自動では、ホームアプリのとき・タブレットのときはサイドメニュー、それ以外は下部バー

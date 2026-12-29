@@ -163,10 +163,13 @@ class DacKeepAliveService : Service() {
         super.onDestroy()
     }
 
+    /** 選び直しを、次の見回りを待たずに行う(ほかのスレッドから呼べる) */
+    internal fun refresh() { main.post { if (current === this) update() } }
+
     /** 対象の機器を選び直して、無音を流す先を合わせる */
     private fun update() {
         // UCRT が USB DAC を直接使っている間は、Android からその DAC へは出せない(UCRT の音切れ対策に任せる)
-        val want = if (UsbDac.active) null else DacKeepAlive.pick(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
+        val want = if (UsbDac.active || com.uyatame.ucrt.player.dsd.FiioDsd.active) null else DacKeepAlive.pick(am.getDevices(AudioManager.GET_DEVICES_OUTPUTS))
         if (want?.id == device?.id && (want == null) == (thread == null)) return
         stopSilence()
         device = want

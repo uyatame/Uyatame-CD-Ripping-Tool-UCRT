@@ -164,6 +164,18 @@ object AudioEngine {
         main.post { output = d }
     }
 
+    /** 今の通常の出力で、バッファが空になった回数(Android 7 から。USB DAC 直接出力では数えない) */
+    @Volatile var underruns = 0
+        internal set
+
+    /** 画面表示用: 実際に開いた出力の中身(シグナルパスの図に使う)。出力が無ければ null */
+    var chain by mutableStateOf<OutChain?>(null)
+        private set
+
+    internal fun setChain(c: OutChain?) {
+        main.post { chain = c }
+    }
+
     /** 音量キーなどで DAC の音量が変わったときに呼ばれる(設定に保存するため) */
     @Volatile var onUsbVolume: ((Int) -> Unit)? = null
 
@@ -204,6 +216,7 @@ object AudioEngine {
         AFormat.ENCODING_PCM_24BIT_PACKED -> "24bit"
         AFormat.ENCODING_PCM_32BIT -> "32bit"
         AFormat.ENCODING_PCM_FLOAT -> "float"
+        254 -> "DSD (FIIO)" // FIIO のプレーヤーだけの番号(FiioDsd)
         31 -> "DSD" // AudioFormat.ENCODING_DSD(新しい Android にだけある)
         else -> "enc$enc"
     }
@@ -213,6 +226,7 @@ object AudioEngine {
         closeUsb()
         report(false, "")
         setOutput(null)
+        setChain(null)
     }
 
     /** 今の出力方式で使わないものだけを手放す */
@@ -473,6 +487,11 @@ class AudioOutput(
     private val toFloat = PcmToFloat()
     /** 内蔵 DAC への DoP(24bit の整数のまま書く) */
     private var dopDirect = false
+    /** 32bit 整数で書くか(FIIO の内蔵 DAC へ 192 kHz を超える PCM を送るとき) */
+    private var int32 = false
+    /** int32 のまま、再生の速さが変えられた時刻(0 = 変えられていない) */
+    private var speedAt = 0L
+    private var intBuf = ByteArray(0)
     /** USB DAC 直接出力のときのイコライザー(DAC のチャンネル数で作る) */
     private var usbEq: ParamEqualizer? = null
     private var fbuf = FloatArray(0)
@@ -559,6 +578,12 @@ class AudioOutput(
                 "output: usb direct ${khz(d.rate)} ${d.channels}ch ${d.bits}bit" + (if (conv) " (x$upFactor" + (sx?.let { ", ${it.label}" } ?: "") + ")" else "") +
                     " vol=${usbDac.volume()}" + if (usbDac.hwVolume) "(usb)" else "(soft)",
             )
+            AudioEngine.setChain(
+                OutChain(
+                    if (exact) OutRoute.USB_DOP else OutRoute.USB, sampleRate, d.rate, d.bits,
+                    conv = if (conv) OutConv.PCM else OutConv.NONE, filter = sx?.label.orEmpty(),
+                ),
+            )
             // 音量を変えられない DAC で、音量が 0 のままだと PCM は無音になる(DSD は音量を掛けないので、DSD では気づけない)
             if (!exact && !usbDac.hwVolume && usbDac.volume() <= 0) AudioEngine.log("usb dac: volume is 0, PCM will be silent")
             AudioEngine.setOutput(
@@ -605,6 +630,12 @@ class AudioOutput(
                 AudioEngine.report(false, S(R.string.multichannel_source_using_standard_output))
                 runCatching { usbDac.close(reattach = true) }
             }
+            val stereo = if (channels == 1) AFormat.CHANNEL_OUT_MONO else AFormat.CHANNEL_OUT_STEREO
+            // 1.6) FIIO のプレーヤーの内蔵 DAC へ、192 kHz を超える PCM を整数で(作れなければ、下の通常の出力)
+            val high = if (exact) 0 else highEnc(outRate, target)
+            val highTrack: AudioTrack? = if (high == 0) null else runCatching {
+                build(rawFormat(outRate, stereo, high), high, outRate)
+            }.onFailure { AudioEngine.log("fiio pcm: cannot create ${khz(outRate)} 32bit (${it.message})") }.getOrNull()
             if (outRate != sampleRate) {
                 if (directFallback) {
                     AudioEngine.report(false, S(R.string.output_resampled_to_fit, khz(sampleRate), khz(outRate)))
@@ -618,7 +649,7 @@ class AudioOutput(
                     AudioEngine.report(
                         false,
                         S(R.string.dar_pcm_upsampling) + " · ${khz(sampleRate)} → ${khz(outRate)}",
-                        "DAR · PCM $how · ${khz(sampleRate)} → ${khz(outRate)} / 32 bit float · " +
+                        "DAR · PCM $how · ${khz(sampleRate)} → ${khz(outRate)} / 32 bit${if (highTrack != null) "" else " float"} · " +
                             AudioEngine.bitrateText(outRate.toLong() * 32 * channels),
                         if (forcedFrac) {
                             S(R.string.this_output_doesnt_accept_integer, khz(sampleRate), khz(outRate))
@@ -631,7 +662,6 @@ class AudioOutput(
                     )
                 }
             } else if (!AudioEngine.wantUsbDirect) AudioEngine.report(false, "")
-            val stereo = if (channels == 1) AFormat.CHANNEL_OUT_MONO else AFormat.CHANNEL_OUT_STEREO
             // 1.5) 内蔵 DAC への DoP(DoP の出力を頼まれていて、端末が 24bit PCM の直接再生を申告しているとき)。
             // float には変換せず、24bit の整数のまま書く(DoP の目印を壊さないため)
             val dopTrack: AudioTrack? = if (exact && !AudioEngine.wantUsbDirect && channels == 2 && BuiltinDop.canTry(ctx, sampleRate)) {
@@ -642,9 +672,13 @@ class AudioOutput(
                     if (min <= 0) null else newAudioTrack(attrs, f, maxOf(min * 2, sampleRate * 6))
                 }.onFailure { AudioEngine.log("dop: cannot create the 24bit track (${it.javaClass.simpleName}: ${it.message})") }.getOrNull()
             } else null
-            val enc = if (dopTrack != null) AFormat.ENCODING_PCM_24BIT_PACKED else AFormat.ENCODING_PCM_FLOAT
+            val enc = when {
+                dopTrack != null -> AFormat.ENCODING_PCM_24BIT_PACKED
+                highTrack != null -> high
+                else -> AFormat.ENCODING_PCM_FLOAT
+            }
             // 2) 通常の出力
-            val t = dopTrack ?: try {
+            val t = dopTrack ?: highTrack ?: try {
                 build(AFormat.Builder().setSampleRate(outRate).setChannelMask(stereo).setEncoding(enc).build(), enc, outRate)
             } catch (e: Exception) {
                 // 作れなかった出力の流れ作業のスレッドを止める(残ると動き続ける)
@@ -668,11 +702,23 @@ class AudioOutput(
             }
             AudioEngine.setOutput(OutputDevices.selected(ctx, AudioEngine.preferredKey) ?: OutputDevices.defaultDevice(ctx))
             track = t
+            AudioEngine.underruns = 0
+            com.uyatame.ucrt.player.dsd.FiioDsd.lastMovedAt = 0L
             outEnc = enc
             // DoP のときは、加工しないので加工なしの出力として扱う(画面にもそう出す)
             dopDirect = dopTrack != null
+            int32 = highTrack != null
             bitPerfect = dopTrack != null
             exactOk = dopTrack != null
+            AudioEngine.setChain(
+                OutChain(
+                    when { dopTrack != null -> OutRoute.BUILTIN_DOP; highTrack != null -> OutRoute.FIIO_PCM; else -> OutRoute.MIXER },
+                    sampleRate, trackRate, when (enc) { AFormat.ENCODING_PCM_FLOAT -> OutChain.FLOAT; AFormat.ENCODING_PCM_24BIT_PACKED -> 24; else -> 32 },
+                    conv = if (trackRate != sampleRate) OutConv.PCM else OutConv.NONE, filter = sx?.label.orEmpty(),
+                    mixerRate = if (dopTrack != null || highTrack != null) 0
+                    else runCatching { AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) }.getOrDefault(0),
+                ),
+            )
             OutputDevices.trackText(t)?.let { AudioEngine.log("track: $it") }
             AudioEngine.log(
                 "output: ${khz(trackRate)} ${channels}ch ${AudioEngine.encName(outEnc)}" +
@@ -697,10 +743,13 @@ class AudioOutput(
         }
         val max = AudioEngine.darMaxRate(sampleRate)
         if (max <= 0 || dev == null) return sampleRate
-        val rates = dev.rates
+        val fiio = com.uyatame.ucrt.player.dsd.FiioDsd
+        val listed = dev.rates.toList()
+        // (FIIO のプレーヤーでは、申告より高い周波数も受け付ける)
+        val rates = if (channels == 2) fiio.pcmRates(listed, dev.type) else listed
         AudioEngine.log("dar: output ${dev.name} (type ${dev.type}) ${dev.formats}")
         // Android 11 以前の通常の出力は 192 kHz まで
-        val sdkCap = if (android.os.Build.VERSION.SDK_INT >= 31) 768000L else 192000L
+        val sdkCap = if (android.os.Build.VERSION.SDK_INT >= 31 || rates.size > listed.size) 768000L else 192000L
         // 倍率の上限は、44.1 kHz の系統から 48 kHz の系統へ移るときは、その分(160/147)だけ広げる(例: ×4 なら 176.4 → 192 kHz まで)
         val maxL = max.toLong()
         // Android 12 以降でも、端末によっては 192 kHz を超える周波数を受け付けないので、実際に受け付けるかも確かめる
@@ -733,15 +782,25 @@ class AudioOutput(
         return cands.maxOrNull() ?: 48000
     }
 
+    /** FIIO のプレーヤーへ 192 kHz を超える PCM を送るときの形式(FiioDsd.pcmEncoding。当てはまらなければ 0) */
+    private fun highEnc(rate: Int, dev: OutputRoute?): Int =
+        // (直接の出力では再生の速さを変えられないので、変えているときは使わない)
+        if (AudioEngine.speed != 1f) 0 else com.uyatame.ucrt.player.dsd.FiioDsd.pcmEncoding(rate, channels, dev?.type)
+
+    /** 番号で指定した形式の AudioFormat */
+    @android.annotation.SuppressLint("WrongConstant")
+    private fun rawFormat(rate: Int, mask: Int, enc: Int): AFormat =
+        AFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(enc).build()
+
     /** 通常の出力で、その周波数の AudioTrack を本当に作れるか(作ってすぐ捨てる。結果は覚えておく) */
     private fun trackAccepts(dev: OutputRoute, rate: Int): Boolean =
-        AudioEngine.rateProbe.getOrPut("${dev.id}:$rate") {
+        AudioEngine.rateProbe.getOrPut("${dev.id}:$rate:${highEnc(rate, dev)}") {
             val ok = runCatching {
                 val mask = AFormat.CHANNEL_OUT_STEREO
-                val enc = AFormat.ENCODING_PCM_FLOAT
+                val enc = highEnc(rate, dev).takeIf { it != 0 } ?: AFormat.ENCODING_PCM_FLOAT
                 val min = AudioTrack.getMinBufferSize(rate, mask, enc)
                 if (min <= 0) return@runCatching false
-                val t = newAudioTrack(attrs, AFormat.Builder().setSampleRate(rate).setChannelMask(mask).setEncoding(enc).build(), min)
+                val t = newAudioTrack(attrs, rawFormat(rate, mask, enc), min)
                 val inited = t.state == AudioTrack.STATE_INITIALIZED
                 t.release()
                 inited
@@ -790,6 +849,8 @@ class AudioOutput(
     @Volatile private var paused = true
 
     private fun applyFade(t: android.media.AudioTrack) {
+        // (32bit 整数の出力では、書き込むときに掛けている。ここでも下げると 2 重になる)
+        if (int32) return
         val fd = AudioEngine.fadeGain().toFloat()
         if (fd != appliedFade) {
             appliedFade = fd
@@ -1033,9 +1094,17 @@ class AudioOutput(
         }
         // 再生の速さ(変わったときだけ出力に伝える。音程はそのまま)
         val sp = AudioEngine.speed
-        if (sp != appliedSpeed) {
-            appliedSpeed = sp
-            if (!setTrackSpeed(t, sp)) AudioEngine.log("speed: this output cannot change speed")
+        if (int32 && sp != 1f) {
+            // FIIO の直接の出力では速さを変えられないので、通常の出力で開き直す。ふつうは設定を変えた側(MainViewModel)がすぐに開き直す。
+            // 1 秒たっても開き直されないときだけ、書き込みの失敗として開き直す(両方が同時に開き直さないように)
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (speedAt == 0L) speedAt = now else if (now - speedAt > 1000) { failed = true; return }
+        } else {
+            speedAt = 0L
+            if (sp != appliedSpeed) {
+                appliedSpeed = sp
+                if (!setTrackSpeed(t, sp)) AudioEngine.log("speed: this output cannot change speed")
+            }
         }
         // スリープタイマーのフェードアウト(出力の音量で下げる。変わったときだけ)
         applyFade(t)
@@ -1152,12 +1221,17 @@ class AudioOutput(
         if (n <= 0) return
         if (dopBuf.size < n) dopBuf = ByteArray(n)
         src.get(dopBuf, 0, n)
+        writeBytes(t, dopBuf, n, stop)
+    }
+
+    /** 整数のバイト列を、そのまま書く */
+    private fun writeBytes(t: AudioTrack, b: ByteArray, n: Int, stop: () -> Boolean) {
         var off = 0
         while (off < n && !stop() && !failed && !released) {
             // 待たずに書ける分だけ書く(止められたときに、書き込みの待ちでスレッドが残らないように)
-            val w = t.write(dopBuf, off, n - off, AudioTrack.WRITE_NON_BLOCKING)
+            val w = t.write(b, off, n - off, AudioTrack.WRITE_NON_BLOCKING)
             if (w < 0) {
-                AudioEngine.log("dop write error $w")
+                AudioEngine.log("write error $w (${AudioEngine.encName(outEnc)})")
                 failed = true
                 return
             }
@@ -1170,6 +1244,14 @@ class AudioOutput(
         for (k in 0 until samples) {
             val v = buf[k]
             if (v > 1f) buf[k] = 1f else if (v < -1f) buf[k] = -1f else if (v.isNaN()) buf[k] = 0f
+        }
+        if (int32) {
+            // 直接の出力では AudioTrack の音量が効かないことがあるので、フェードアウトはここで掛ける
+            val need = samples * 4
+            if (intBuf.size < need) intBuf = ByteArray(need)
+            val n = floatToSlots(buf, samples, AudioEngine.fadeGain().toFloat(), 4, intBuf, 0, null, 32)
+            writeBytes(t, intBuf, n, stop)
+            return
         }
         var off = 0
         while (off < samples && !stop() && !failed && !released) {
@@ -1196,6 +1278,7 @@ class AudioOutput(
         underrunCheckAt = now + 2000
         if (android.os.Build.VERSION.SDK_INT < 24) return
         val u = runCatching { t.underrunCount }.getOrDefault(0)
+        if (u != lastUnderrun) AudioEngine.underruns = u
         if (u > lastUnderrun) {
             AudioEngine.log("underrun: +${u - lastUnderrun} (total $u)")
             lastUnderrun = u
@@ -1208,6 +1291,12 @@ class AudioOutput(
 
     /** 出力を開いてから 3 秒後の状態をログに出す(音が出ないときの調査用) */
     private fun scheduleCheck() {
+        // (進み方は、鳴り始めてからの 1.5 秒で測る)
+        var head0 = 0L
+        var at0 = 0L
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (!released) { head0 = headFrames(); at0 = android.os.SystemClock.elapsedRealtime() }
+        }, 1500)
         android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
             if (released) return@postDelayed
             // (調べている間に別のスレッドが手放すと、例外になることがある。記録のためだけなので無視する)
@@ -1219,6 +1308,7 @@ class AudioOutput(
                     (if (t != null) " playState=${t.playState} routed=$routed" else " usb-direct streaming=${usbDac.streaming}") +
                     (if (bitPerfect) " bit-perfect" else ""),
             )
+            if (t != null) com.uyatame.ucrt.player.dsd.FiioDsd.notePcm(sampleRate, trackRate, outEnc, headFrames() - head0, android.os.SystemClock.elapsedRealtime() - at0)
             }
         }, 3000)
     }

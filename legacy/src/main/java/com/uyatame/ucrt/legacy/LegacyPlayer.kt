@@ -759,7 +759,8 @@ class LegacyPlayer(ctx: Context) {
                         val skipTo = base + seek * rate / 1000
                         if (skipTo > 0) d.seekSample(skipTo)
                         c.skipBefore = skipTo
-                        dsp?.start(c.outRate, c.outChannels, t)
+                        // (イコライザーは、周波数を変える前の音に掛ける)
+                        dsp?.start(c.inRate, c.outChannels, t)
                         startTrack(c, seek)
                         formatText = formatOf(name, d, c)
                         errorRun = 0
@@ -1143,7 +1144,8 @@ class LegacyPlayer(ctx: Context) {
             }
             outRate = r
             upsampler = u
-            resampler = if (r != inRate && u == null) RationalResampler(inRate, r, outChannels) else null
+            // 周波数を下げるときは、下げる割合に合わせてフィルターを長くする(短いと、出せない高い音が、聞こえる音に折り返して混ざる。本家と同じ)
+            resampler = if (r != inRate && u == null) RationalResampler(inRate, r, outChannels, taps = 24 * ((inRate + r - 1) / r).coerceIn(1, 16)) else null
         }
 
         /** mixed に入れて、フレームの数を返す(end のサンプルより後ろは捨てる) */

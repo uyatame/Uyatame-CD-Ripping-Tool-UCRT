@@ -823,6 +823,37 @@ private fun PlayerScreenPage(vm: MainViewModel, s: AppSettings) {
             UOutlinedButton({ vm.set(Keys.playerHide, "") }) { Text(S(R.string.player_show_all)) }
         }
     }
+    Section(S(R.string.player_layout)) {
+        SwitchRow(S(R.string.player_top_buttons), S(R.string.player_top_buttons_desc), s.playerTopButtons) { vm.set(Keys.playerTopButtons, it) }
+        SwitchRow(S(R.string.rip_status), S(R.string.rip_status_desc), s.ripStatus) { vm.set(Keys.ripStatus, it) }
+        SwitchRow(S(R.string.track_stats), S(R.string.track_stats_desc), s.trackStats) { vm.set(Keys.trackStats, it) }
+        SwitchRow(S(R.string.ab_compare), S(R.string.ab_compare_desc), s.abCompare) { vm.set(Keys.abCompare, it) }
+    }
+    Section(S(R.string.player_lyrics)) {
+        SwitchRow(S(R.string.lyric_line), S(R.string.lyric_line_desc), s.lyricLine) { vm.set(Keys.lyricLine, it) }
+        Segmented(S(R.string.lyric_subs), listOf(S(R.string.lyric_subs_off), S(R.string.lyric_subs_full), S(R.string.lyric_subs_line)), s.lyricSubs.coerceIn(0, 2)) {
+            vm.set(Keys.lyricSubs, it)
+        }
+        Text(S(R.string.lyric_subs_desc), style = FluentTheme.typography.caption1, color = FluentTheme.colors.foreground2)
+        val ctx = LocalContext.current
+        // (許可の画面から戻ってきたときに見直す)
+        val life = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle.currentStateFlow.collectAsState().value
+        val allowed = remember(life, s.floatLyrics) { FloatingLyrics.allowed(ctx) }
+        SwitchRow(S(R.string.float_lyrics), S(R.string.float_lyrics_desc), s.floatLyrics) {
+            vm.set(Keys.floatLyrics, it)
+            if (it && !FloatingLyrics.allowed(ctx)) LockScreen.openOverlaySettings(ctx)
+        }
+        if (s.floatLyrics) {
+            if (!allowed) {
+                Text(S(R.string.float_lyrics_permission), style = FluentTheme.typography.caption1, color = FluentTheme.colors.warningForeground1)
+                UOutlinedButton({ LockScreen.openOverlaySettings(ctx) }) { Text(S(R.string.lock_screen_overlay_allow)) }
+            }
+            SwitchRow(S(R.string.float_lyrics_lock), S(R.string.float_lyrics_lock_desc), s.floatLyricsLock) { vm.set(Keys.floatLyricsLock, it) }
+            Segmented(S(R.string.float_lyrics_size), listOf(S(R.string.float_size_s), S(R.string.float_size_m), S(R.string.float_size_l)), s.floatLyricsSize.coerceIn(0, 2)) {
+                vm.set(Keys.floatLyricsSize, it)
+            }
+        }
+    }
     // 背景(アンビエント・和紙・ジャケット・なし)
     Section(S(R.string.bg_title)) {
         Segmented(S(R.string.bg_title), (0..3).map { playerBgLabel(it) }, s.playerBg) { vm.set(Keys.playerBg, it) }

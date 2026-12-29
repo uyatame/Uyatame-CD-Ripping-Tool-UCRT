@@ -45,21 +45,52 @@ object ArtSource {
             }
         }
         if (bytes == null && coverUri != null) {
-            bytes = ctx.contentResolver.openInputStream(Uri.parse(coverUri))?.use { i ->
-                // (壊れた・大きすぎるファイルでメモリを使い切らないように、32 MB まで)
+            val uri = Uri.parse(coverUri)
+            // (壊れた・大きすぎるファイルでメモリを使い切らないように、32 MB まで)
+            var tooBig = false
+            fun readCapped(i: java.io.InputStream): ByteArray? = i.use {
                 val o = java.io.ByteArrayOutputStream()
                 val buf = ByteArray(1 shl 16)
                 while (true) {
-                    val n = i.read(buf)
+                    val n = it.read(buf)
                     if (n < 0) break
-                    if (o.size() + n > 32 * 1024 * 1024) return@use null
+                    if (o.size() + n > MAX_BYTES) { tooBig = true; return@use null }
                     o.write(buf, 0, n)
                 }
                 o.toByteArray()
             }
+            // file:// はまずファイルを直接読む (ContentResolver が file スキームで例外になる環境があるため)。
+            // 直接読めなければ従来どおり Resolver で読み、そちらも読めなければ例外にする
+            bytes = if (uri.scheme.equals("file", ignoreCase = true)) {
+                // URI 経由でパスが化ける環境 (win.apk 等では file:// の全体が
+                // エンコードされてパスが空になる) に備え、生文字列のデコードも含め候補を試す
+                val p0 = uri.path ?: ""
+                val rawStr = coverUri.substring(5).removePrefix("//")
+                val decoded = runCatching { Uri.decode(rawStr) }.getOrDefault(rawStr)
+                var direct: ByteArray? = null
+                for (c in fileCandidates(p0, decoded)) {
+                    val f = java.io.File(c)
+                    // (大きすぎると分かっていれば、32 MB 読んでから捨てることをしない)
+                    if (runCatching { f.length() }.getOrDefault(0L) > MAX_BYTES) { tooBig = true; break }
+                    direct = runCatching { readCapped(f.inputStream()) }.getOrNull()
+                    // (大きすぎるなら、別の書き方で同じファイルを読み直さない)
+                    if (direct != null || tooBig) break
+                }
+                if (tooBig) null else direct ?: ctx.contentResolver.openInputStream(uri)?.let { readCapped(it) }
+            } else {
+                ctx.contentResolver.openInputStream(uri)?.let { readCapped(it) }
+            }
         }
         return bytes
     }
+
+    private const val MAX_BYTES = 32 * 1024 * 1024
+
+    /** file:// の場所として試すパス(同じものは 1 回だけ)。Windows 風の区切りと「/C:/…」の頭の「/」も直して試す */
+    internal fun fileCandidates(path: String, decoded: String): List<String> = listOf(path, decoded).flatMap { p ->
+        val s = p.replace('\\', '/')
+        listOf(p, s, if (s.length > 3 && s[0] == '/' && s[2] == ':') s.substring(1) else s)
+    }.filter { it.isNotEmpty() }.distinct()
 
     /**
      * 画像を size(px)前後の大きさで読む。大きな画像は、まず 2 のべき乗で間引いて読み、それでも大きければ縮める。

@@ -68,19 +68,23 @@ jobs:
       - name: Build debug APK
         run: ./gradlew --no-daemon assembleDebug
 
+      # 非公開のリポジトリは置ける量に上限があり(APK は 1 回で約 25 MB)、たまると「Artifact storage quota has been hit」で置けなくなる。
+      # 非公開では 1 日、公開では 14 日で消す。置けなかったときも、テストとビルドの結果はそのままにする(失敗にしない)
       - name: Upload debug APK
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: UCRT-debug-apk
           path: |
             app/build/outputs/apk/debug/*.apk
             legacy/build/outputs/apk/debug/*.apk
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 1 || 14 }}
 
       - name: Upload test reports
         if: failure()
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: test-reports
           path: app/build/reports/tests/
-          retention-days: 14
+          retention-days: ${{ github.event.repository.private && 1 || 14 }}

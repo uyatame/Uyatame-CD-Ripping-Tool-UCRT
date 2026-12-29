@@ -54,6 +54,8 @@ data class PlayItem(
     val artFallbackUri: String? = null,
     /** 再生リストの中で 1 曲ずつ区別するための番号(同じ曲を 2 回入れても別物として扱う) */
     val id: Long = PlayItem.nextId(),
+    /** 聴き比べで音の大きさをそろえるために掛ける量(dB。0 = そのまま) */
+    val trimDb: Float = 0f,
 ) {
     companion object {
         private val counter = java.util.concurrent.atomic.AtomicLong()
@@ -458,7 +460,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     init {
         UsbDac.init(ctx)
-        UsbDac.onChanged = { main.post { if (AudioEngine.wantUsbDirect && current != null) reloadOutput() } }
+        UsbDac.onChanged = { main.post { if ((AudioEngine.wantUsbDirect || com.uyatame.ucrt.player.dsd.FiioDsd.active) && current != null) reloadOutput() } }
         UsbDac.onDetached = {
             main.post {
                 if (current != null) {
@@ -671,6 +673,32 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
         if (!shuffle) original = q
         changed()
         rejoinIfStale()
+    }
+
+    /**
+     * 今の曲を、同じ曲の別の版に差し替える(聴き比べ)。位置と、再生・一時停止はそのまま。
+     * 再生リストの中の番号(id)も引き継ぐ(再生回数を 2 回数えないように)。差し替えられなければ false
+     */
+    fun swapCurrent(item: PlayItem): Boolean {
+        val cur = current ?: return false
+        if (cur.cdTrack != null || airplayRx) return false
+        syncSwitches()
+        val now = current ?: return false
+        // (差し替えようとした間に、次の曲へ移っていたら何もしない)
+        if (now.id != cur.id) return false
+        val n = item.copy(id = cur.id)
+        queue = queue.map { if (it.id == cur.id) n else it }
+        original = original.map { if (it.id == cur.id) n else it }
+        startCurrent(positionMs.coerceIn(0L, (n.durationMs - 500).coerceAtLeast(0L)), isPlaying)
+        return true
+    }
+
+    /** 聴き比べで掛けた音量の補正を、今の曲以外から外す */
+    fun clearTrims() {
+        val id = current?.id
+        fun f(l: List<PlayItem>) = if (l.none { it.trimDb != 0f && it.id != id }) l else l.map { if (it.id != id && it.trimDb != 0f) it.copy(trimDb = 0f) else it }
+        queue = f(queue)
+        original = f(original)
     }
 
     /** 再生リストの i 番目から再生する */
@@ -1022,7 +1050,7 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
      */
     private fun openOutput(rate: Int, channels: Int, bits: Int, rg: RgInfo? = null): PcmOut {
         awaitRetired()
-        if (AudioEngine.wantUsbDirect && AudioEngine.darMode == 2 && channels in 1..2) {
+        if ((AudioEngine.wantUsbDirect || (com.uyatame.ucrt.player.dsd.FiioDsd.ready && AudioEngine.speed == 1f)) && AudioEngine.darMode == 2 && channels in 1..2) {
             com.uyatame.ucrt.player.dar.DsdConvertOutput.open(ctx, attrs, rate, channels, rg)?.let { return it }
             AudioEngine.log("dar: DSD conversion not available for ${AudioEngine.khz(rate)}, playing as PCM")
         }
@@ -1038,6 +1066,15 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
 
     /** 曲の ReplayGain の値(使わない設定なら読まない) */
     private fun rgOf(item: PlayItem): RgInfo? {
+        val base = rgTags(item)
+        if (item.trimDb == 0f) return base
+        return (base ?: RgInfo()).copy(trim = Math.pow(10.0, item.trimDb / 20.0).toFloat())
+    }
+
+    /** 設定の ReplayGain で、その曲に掛かる量(dB。使わない設定・値の無い曲は 0) */
+    fun gainShiftDb(item: PlayItem): Float = (20.0 * Math.log10(ReplayGain.linear(rgTags(item)).toDouble().coerceAtLeast(1e-6))).toFloat()
+
+    private fun rgTags(item: PlayItem): RgInfo? {
         if (ReplayGain.mode == 0) return null
         val u = item.uri ?: return null
         // 曲に書かれた値を優先し、無ければアプリで解析した値を使う
@@ -1378,6 +1415,8 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                     AudioEngine.log("dsd: built-in DAC DoP not available at $rate Hz")
                 } else AudioEngine.log("dsd: built-in DAC does not report direct playback at ${info.rate / 16} Hz")
             }
+            // 2.7) FIIO のプレーヤーの内蔵 DAC(イコライザーなどを使っているときは、効くように PCM に変換する)
+            if (mode == 0 && !UsbDac.active && !com.uyatame.ucrt.player.dsd.FiioDsd.processing) com.uyatame.ucrt.player.dsd.FiioDsd.open(ctx, attrs, info.rate, info.label(), ch)?.let { return it }
             // 3) PCM に変換
             val conv = com.uyatame.ucrt.player.dsd.DsdToPcm(info.rate, ch)
             val o = AudioOutput(ctx, attrs, conv.outRate, ch, 24)
@@ -1420,6 +1459,14 @@ class PlayerController(private val ctx: Context, scope: CoroutineScope) {
                 val noVolume = s.label != "PCM" && UsbDac.active && !UsbDac.hwVolume
                 val warn = if (noVolume) S(R.string.dsd_plays_at_full_volume) else ""
                 AudioEngine.report(s.bitPerfect, info.label() + " · " + how, warn = warn)
+                // (PCM に変換して鳴らすときは、AudioOutput が知らせた中身のまま)
+                val route = when (s) {
+                    is com.uyatame.ucrt.player.dsd.NativeDsdSink -> OutRoute.USB_DSD
+                    is com.uyatame.ucrt.player.dsd.FiioDsdSink -> OutRoute.FIIO_DSD
+                    is com.uyatame.ucrt.player.dsd.DopSink -> if (UsbDac.active) OutRoute.USB_DOP else OutRoute.BUILTIN_DOP
+                    else -> null
+                }
+                if (route != null) AudioEngine.setChain(OutChain(route, info.rate, info.rate, 1, dsd = SignalPath.dsdMult(info.rate)))
                 if (noVolume && !dsdVolumeWarned) {
                     dsdVolumeWarned = true
                     main.post { onNotice?.invoke(warn) }

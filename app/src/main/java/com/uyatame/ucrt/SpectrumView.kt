@@ -23,7 +23,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.unit.Dp
 import com.uyatame.ucrt.player.SpectrumAnalyzer
 import com.uyatame.ucrt.player.SpectrumTap
@@ -197,7 +200,8 @@ fun SpectrumView(
     )
     val paints = remember(color) { SpectrumPaint(color, hi) }
     Canvas(
-        modifier.fillMaxWidth().height(height).then(
+        // (専用のレイヤーに描く。同じ画面のジャケットや文字まで、動くたびに描き直さないように)
+        modifier.fillMaxWidth().height(height).graphicsLayer {}.then(
             if (onStyle == null) Modifier
             else Modifier.clickable(remember { MutableInteractionSource() }, null) { onStyle((style + 1) % SpectrumStyle.COUNT) },
         ),
@@ -270,6 +274,20 @@ object MeterShow {
     const val SPECTRUM = 0
     const val VU = 1
     const val BOTH = 2
+}
+
+/** 文字盤を描いたときの大きさ・見せ方・色(変わったら描き直す) */
+private class DialKey {
+    private var size = Size.Unspecified
+    private var face = -1
+    private var color = 0
+
+    /** 前と違えば覚えて true */
+    fun changed(s: Size, f: Int, c: Int): Boolean {
+        if (s == size && f == face && c == color) return false
+        size = s; face = f; color = c
+        return true
+    }
 }
 
 /**
@@ -347,8 +365,12 @@ fun VuMeterView(
     }
     val argb = android.graphics.Color.argb((color.alpha * 255).toInt(), (color.red * 255).toInt(), (color.green * 255).toInt(), (color.blue * 255).toInt())
     val targb = android.graphics.Color.argb((textColor.alpha * 255).toInt(), (textColor.red * 255).toInt(), (textColor.green * 255).toInt(), (textColor.blue * 255).toInt())
+    // 針の文字盤(動かない部分)は、大きさ・見せ方・色が変わったときだけ描いて使い回す
+    val dials = rememberGraphicsLayer()
+    val dialKey = remember(painter, dials) { DialKey() }
     Canvas(
-        modifier.fillMaxWidth().height(height).then(
+        // (スペクトラムと同じく、専用のレイヤーに描く)
+        modifier.fillMaxWidth().height(height).graphicsLayer {}.then(
             if (onStyle == null) Modifier
             else Modifier.clickable(remember { MutableInteractionSource() }, null) { onStyle(if (style == 0) 1 else 0) },
         ),
@@ -362,7 +384,11 @@ fun VuMeterView(
         if (style == 1) {
             painter.drawBars(nc, size.width, size.height, meter.peak[0], meter.peak[1], meter.hold[0], meter.hold[1], argb, targb, redDb.toFloat(), hold)
         } else {
-            painter.drawNeedles(nc, size.width, size.height, meter.needle[0], meter.needle[1], meter.peak[0], meter.peak[1])
+            if (dialKey.changed(size, painter.face, argb)) dials.record {
+                painter.drawDials(drawContext.canvas.nativeCanvas, size.width, size.height)
+            }
+            drawLayer(dials)
+            painter.drawMoving(nc, size.width, size.height, meter.needle[0], meter.needle[1], meter.peak[0], meter.peak[1])
         }
     }
 }

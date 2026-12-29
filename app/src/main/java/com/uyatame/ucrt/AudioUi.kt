@@ -175,6 +175,7 @@ fun ResamplerChoice(vm: MainViewModel, s: AppSettings, enabled: Boolean = true) 
 /** DAR(PCM の曲を高い周波数の PCM や DSD にして DAC へ送る) */
 @Composable
 fun DarPanel(vm: MainViewModel, s: AppSettings) {
+    val fiio = com.uyatame.ucrt.player.dsd.FiioDsd
     Section(S(R.string.dar_upsampling_dsd_conversion), help = "dar") {
         val options = listOf(
             S(R.string.off) to
@@ -232,7 +233,7 @@ fun DarPanel(vm: MainViewModel, s: AppSettings) {
         Text(
             S(R.string.dar_applies_to_pcm_tracks),
             style = FluentTheme.typography.caption1,
-            color = if (s.darMode != 0 && (s.sourceDirect || (s.darMode == 2 && s.outputMode != 2))) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
+            color = if (s.darMode != 0 && (s.sourceDirect || (s.darMode == 2 && s.outputMode != 2 && !(s.dsdMode == 0 && fiio.info.usable)))) FluentTheme.colors.dangerForeground1 else FluentTheme.colors.foreground2,
         )
     }
 }

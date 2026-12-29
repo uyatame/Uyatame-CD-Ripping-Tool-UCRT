@@ -299,6 +299,24 @@ data class AppSettings(
     val darInteger: Boolean = true,
     /** 再生画面に出さないもの(名前を「,」でつなぐ。空 = すべて出す。PlayerShow) */
     val playerHide: String = "",
+    /** 再生画面の上に、出力先と音量のボタンを出す(オフなら閉じると「⋮」だけにして、音質表示を広げる) */
+    val playerTopButtons: Boolean = true,
+    /** 曲名と再生バーの間に、歌詞を 1 行出す */
+    val lyricLine: Boolean = true,
+    /** 歌詞の訳と読み: 0 = 出さない、1 = 全画面の歌詞だけ、2 = 1 行の歌詞にも */
+    val lyricSubs: Int = 1,
+    /** 上の音質表示に、取り込みの照合の結果(AccurateRip・CTDB)を出す */
+    val ripStatus: Boolean = true,
+    /** 曲名の下に、DR・ラウドネス・ピークを出す(出す曲は裏で測る) */
+    val trackStats: Boolean = false,
+    /** 同じ曲の別の版があるとき、聴き比べの切り替えを出す */
+    val abCompare: Boolean = false,
+    /** ほかのアプリの上に歌詞の小窓を出す */
+    val floatLyrics: Boolean = false,
+    /** 歌詞の小窓を固定する(触っても動かず、下のアプリを操作できる) */
+    val floatLyricsLock: Boolean = false,
+    /** 歌詞の小窓の文字の大きさ: 0 = 小、1 = 中、2 = 大 */
+    val floatLyricsSize: Int = 1,
     /** 使わない機能(名前を「,」でつなぐ。空 = すべて使う。Features) */
     val featuresOff: String = "",
     /** 最初の設定(保存先・ライブラリ・許可の案内)を終えたか */
@@ -495,6 +513,15 @@ object Keys {
     val resamplerPhase = intPreferencesKey("resamplerPhase")
     val resamplerSteep = booleanPreferencesKey("resamplerSteep")
     val playerHideArt = booleanPreferencesKey("playerHideArt")
+    val playerTopButtons = booleanPreferencesKey("playerTopButtons")
+    val lyricLine = booleanPreferencesKey("lyricLine")
+    val lyricSubs = intPreferencesKey("lyricSubs")
+    val ripStatus = booleanPreferencesKey("ripStatus")
+    val trackStats = booleanPreferencesKey("trackStats")
+    val abCompare = booleanPreferencesKey("abCompare")
+    val floatLyrics = booleanPreferencesKey("floatLyrics")
+    val floatLyricsLock = booleanPreferencesKey("floatLyricsLock")
+    val floatLyricsSize = intPreferencesKey("floatLyricsSize")
     /** 前の版(test0.11〜0.12)のガラスの 4 段。引き継ぎのときだけ読む */
     val oldGlassLevel = intPreferencesKey("glassLevel")
     val look = intPreferencesKey("look")
@@ -686,6 +713,15 @@ private fun toSettings(p: Preferences): AppSettings {
         resamplerPhase = p[Keys.resamplerPhase] ?: d.resamplerPhase,
         resamplerSteep = p[Keys.resamplerSteep] ?: d.resamplerSteep,
         playerHideArt = p[Keys.playerHideArt] ?: d.playerHideArt,
+        playerTopButtons = p[Keys.playerTopButtons] ?: d.playerTopButtons,
+        lyricLine = p[Keys.lyricLine] ?: d.lyricLine,
+        lyricSubs = (p[Keys.lyricSubs] ?: d.lyricSubs).coerceIn(0, 2),
+        ripStatus = p[Keys.ripStatus] ?: d.ripStatus,
+        trackStats = p[Keys.trackStats] ?: d.trackStats,
+        abCompare = p[Keys.abCompare] ?: d.abCompare,
+        floatLyrics = p[Keys.floatLyrics] ?: d.floatLyrics,
+        floatLyricsLock = p[Keys.floatLyricsLock] ?: d.floatLyricsLock,
+        floatLyricsSize = (p[Keys.floatLyricsSize] ?: d.floatLyricsSize).coerceIn(0, 2),
         look = (p[Keys.look] ?: d.look).coerceIn(0, 1),
         glassTinted = p[Keys.glassTinted] ?: d.glassTinted,
         glassReduce = p[Keys.glassReduce] ?: d.glassReduce,

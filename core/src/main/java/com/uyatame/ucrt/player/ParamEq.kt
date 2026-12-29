@@ -174,6 +174,7 @@ internal class ParamEqualizer(private val sampleRate: Int, private val channels:
         val n = c.size
         if (n == 0) return
         val frames = samples / channels
+        if (channels == 2) { processStereo(buf, frames); return }
         if (tmp.size < frames) tmp = DoubleArray(frames)
         val t = tmp
         for (ch in 0 until channels) {
@@ -200,5 +201,45 @@ internal class ParamEqualizer(private val sampleRate: Int, private val channels:
             }
             for (f in 0 until frames) buf[f * channels + ch] = t[f].toFloat()
         }
+    }
+
+    private var tmpR = DoubleArray(0)
+
+    /**
+     * ステレオは左右を同じループで計算する。左右の計算は互いに関係しないので CPU が並べて進められ、1 チャンネルずつより速い。
+     * それぞれのチャンネルの計算と順番は process と同じなので、結果もまったく同じ
+     */
+    private fun processStereo(buf: FloatArray, frames: Int) {
+        if (tmp.size < frames) tmp = DoubleArray(frames)
+        if (tmpR.size < frames) tmpR = DoubleArray(frames)
+        val l = tmp
+        val r = tmpR
+        for (f in 0 until frames) { l[f] = buf[f * 2].toDouble(); r[f] = buf[f * 2 + 1].toDouble() }
+        val l1 = z1[0]; val l2 = z2[0]; val r1 = z1[1]; val r2 = z2[1]
+        for (k in c.indices) {
+            val k5 = c[k]
+            val b0 = k5[0]; val b1 = k5[1]; val b2 = k5[2]; val a1 = k5[3]; val a2 = k5[4]
+            var p1 = l1[k]; var p2 = l2[k]
+            var q1 = r1[k]; var q2 = r2[k]
+            for (f in 0 until frames) {
+                val x = l[f]
+                val y = b0 * x + p1
+                p1 = b1 * x - a1 * y + p2
+                p2 = b2 * x - a2 * y
+                l[f] = y
+                val u = r[f]
+                val v = b0 * u + q1
+                q1 = b1 * u - a1 * v + q2
+                q2 = b2 * u - a2 * v
+                r[f] = v
+            }
+            val okL = Math.abs(p1) < 1e12 && Math.abs(p2) < 1e12
+            l1[k] = if (okL) p1 else 0.0
+            l2[k] = if (okL) p2 else 0.0
+            val okR = Math.abs(q1) < 1e12 && Math.abs(q2) < 1e12
+            r1[k] = if (okR) q1 else 0.0
+            r2[k] = if (okR) q2 else 0.0
+        }
+        for (f in 0 until frames) { buf[f * 2] = l[f].toFloat(); buf[f * 2 + 1] = r[f].toFloat() }
     }
 }

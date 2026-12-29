@@ -40,10 +40,11 @@ object UpdateCheck {
      */
     internal val REPOS = listOf("uyatame/USB-CD-Ripping-Tool-UCRT", REPO)
 
-    /** REPOS を順に見て、最初に読めたもの。fetch はリポジトリの名前から中身(無ければ null)。つながらないとき(例外)は次を試さない */
+    /** REPOS を順に見て、最初に読めたもの。fetch はリポジトリの名前から中身(無ければ null)。つながらない・断られたとき(例外)は次を試さない */
     internal fun firstFound(fetch: (String) -> String?): String? = REPOS.firstNotNullOfOrNull(fetch)
 
-    /** GitHub の API を読む。path はリポジトリより後ろ。どの名前でも 200 が返らなければ null */
+    /** GitHub の API を読む。path はリポジトリより後ろ。どの名前でも見つからなければ null */
+    @Throws(java.io.IOException::class)
     private fun api(path: String, userAgent: String): String? = firstFound { repo ->
         val c = URL("https://api.github.com/repos/$repo/$path").openConnection() as HttpURLConnection
         c.setRequestProperty("User-Agent", userAgent)
@@ -51,14 +52,23 @@ object UpdateCheck {
         c.connectTimeout = 10000
         c.readTimeout = 15000
         try {
-            if (c.responseCode != 200) null else c.inputStream.bufferedReader().use { it.readText() }
+            if (!found(c.responseCode)) null else c.inputStream.bufferedReader().use { it.readText() }
         } finally {
             c.disconnect()
         }
     }
+
+    /** 応答の番号: 200 は読める、404 はその名前では見つからない(次の名前を試す)。回数の制限(403・429)や障害なら、次も同じなので例外にする */
+    internal fun found(code: Int): Boolean = when (code) {
+        200 -> true
+        404 -> false
+        else -> throw java.io.IOException("GitHub API: HTTP $code")
+    }
+
+    /** リリースのページ。名前を変える前から開けるように、今の名前のまま(変えたあとは GitHub が新しい名前へ転送する) */
     const val RELEASES_PAGE = "https://github.com/$REPO/releases/latest"
 
-    /** 最新のリリース。リリースが無い・つながらないときは null */
+    /** 最新のリリース。リリースが無ければ null。つながらない・断られたときは例外 */
     fun latest(appVersion: String): ReleaseInfo? {
         val j = JSONObject(api("releases/latest", "UCRT/$appVersion") ?: return null)
         if (j.optBoolean("draft") || j.optBoolean("prerelease")) return null
@@ -77,7 +87,7 @@ object UpdateCheck {
     /**
      * UCRT Legacy の最新のリリース。v0.9.0 からは、本家と同じリリース(タグ v<版>)に Legacy の APK(名前が UCRT_Legacy_ で始まる)も置く。
      * それより前の Legacy だけのリリース(タグ legacy-v<版>。α版などのプレリリースも含む)も見て、いちばん新しい版を返す。
-     * 無い・つながらないときは null
+     * 無ければ null。つながらない・断られたときは例外
      */
     fun latestLegacy(appVersion: String): ReleaseInfo? {
         return pickLegacy(api("releases?per_page=30", "UCRT-Legacy/$appVersion") ?: return null)
